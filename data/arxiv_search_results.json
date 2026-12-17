@@ -1,0 +1,914 @@
+{
+  "model-routing": [
+    {
+      "id": "2612.19976v1",
+      "title": "Valen-Decision-1.5 Technical Report",
+      "published": "2026-12-12",
+      "summary_head": "Valen-Decision-1.5 is an open family of five fast, non-deliberative (System One) multimodal decision models (0.8B--27B). Given text, images, or video, the models return probabilities for predicates, choices, and ordinal scores in one forwar"
+    },
+    {
+      "id": "2612.18311v1",
+      "title": "Routers Route Routers: Your MoE's Internal Router Is Secretly an External LLM Router",
+      "published": "2026-12-11",
+      "summary_head": "Model routing selects a model from a pool of candidates for each query to balance answer quality and inference cost. Current routers rely on training-free priors from pretrained models (e.g., text embeddings) or predictors trained on limite"
+    },
+    {
+      "id": "2612.16328v1",
+      "title": "HarnessWeaver: Continual Self-Improvement through Task-Conditioned Harness Composition and Model Routing",
+      "published": "2026-12-10",
+      "summary_head": "Continual self-improvement requires agents to use accumulated experience on subsequent tasks, yet failures may arise from limited executor capability or from inadequate planning, tool use, and execution control in the harness. We introduce "
+    },
+    {
+      "id": "2612.15189v2",
+      "title": "CoSTA: Conversation State-Aware Routing for Multi-Turn Assistants",
+      "published": "2026-12-09",
+      "summary_head": "Language-model routing must match model capabilities to task demands that may be unclear from the latest user message in multi-turn conversations. We introduce CoSTA (Conversation State-aware Tier Assignment), which uses a fine-tuned open-w"
+    },
+    {
+      "id": "2612.12333v1",
+      "title": "When \"Agreed\" Is Not Agreement: Semantic Option Value in LLM-Agent Negotiation",
+      "published": "2026-12-08",
+      "summary_head": "An accepted clause can leave several executions available. If one party chooses the execution after learning a future state, that flexibility can have economic value. We study whether language-model agents select such clauses in a controlle"
+    },
+    {
+      "id": "2612.10721v1",
+      "title": "The Price of Hiding the Route: Lower Bounds and Mechanisms for Routing Privacy in Mixture-of-Experts Inference",
+      "published": "2026-12-07",
+      "summary_head": "Mixture-of-Experts (MoE) language models route tokens to content-dependent expert subsets, exposing routing through batch interference, cache and timing side channels, and network timing. From the first 32 tokens of a WildChat prompt, OLMoE"
+    },
+    {
+      "id": "2612.10269v1",
+      "title": "Relay-Router: A Model Routing System for Real-World Agents",
+      "published": "2026-12-07",
+      "summary_head": "Model routing aims to deliver frontier agent quality at lower inference cost, yet routers calibrated on list prices and static single-turn benchmarks falter in real-world workflows. In practice, task bottlenecks often surface only after env"
+    },
+    {
+      "id": "2612.10245v1",
+      "title": "CodeRouteBench: A Quality-Constrained Benchmark for Cost-Optimal Model Routing in Coding Assistants",
+      "published": "2026-12-07",
+      "summary_head": "Coding assistants increasingly route requests among large language models (LLMs) with different capabilities and inference costs, but existing code benchmarks primarily evaluate models rather than the per-request routing decisions required "
+    },
+    {
+      "id": "2612.09022v1",
+      "title": "From PDF drilling reports to a trusted database: stage-by-stage evaluation of local language models against sensor records and engineer labels",
+      "published": "2026-12-05",
+      "summary_head": "Operators keep decades of drilling knowledge in PDF reports, yet most studies of large language models (LLMs) start from data that are already structured, and few measure how accurate each extraction step is. We present a pipeline that turn"
+    },
+    {
+      "id": "2612.07865v1",
+      "title": "Transparent Where It Matters Most: Combining Interpretable and Black-Box AI for High-Stakes Decisions",
+      "published": "2026-12-04",
+      "summary_head": "Artificial intelligence (AI) increasingly supports high-stakes decisions in healthcare, business, education, criminal justice, and other areas of society. To ensure the interpretability of these decisions, leading scholars have advocated sy"
+    },
+    {
+      "id": "2612.03445v1",
+      "title": "How Selection Shapes Diversity in LLM Ecosystems",
+      "published": "2026-12-02",
+      "summary_head": "LLMs are becoming actors within broader ecosystems where they compete for attention and use. In daily use, we choose LLMs, versions, and configurations (e.g., reasoning effort) depending on the task. In model-routing systems, an LLM that pe"
+    },
+    {
+      "id": "2612.00738v1",
+      "title": "Cognitive Chunking in Digital Brains? Function-Specific Expert Sets in Mixture of Experts Language Models (Preliminary Report)",
+      "published": "2026-12-01",
+      "summary_head": "Mixture of Experts (MoE) language models route tokens to a subset of experts, but it is not yet clear whether routing follows the meaning of the text or what the model does with it. To investigate this, we identified and tested four common "
+    },
+    {
+      "id": "2611.40631v1",
+      "title": "MASA: Multi-Agent Asynchronous Structural Adaptation for Efficient Heterogeneous Agent Systems",
+      "published": "2026-11-30",
+      "summary_head": "While Multi-Agent Systems (MAS) exhibit superior reasoning capabilities, their deployment is hindered by prohibitive inference latency and token costs. Existing optimization methods typically decouple topology generation from model routing "
+    },
+    {
+      "id": "2611.34161v1",
+      "title": "CoordRoute: Coordinated Multi-Model Routing for Maximum Compute-Budget Utility",
+      "published": "2026-11-25",
+      "summary_head": "Model routing sends each request to one of several large language models (LLMs) of different sizes. In practice, requests share a fixed compute budget: a spending cap on rented model APIs or the capacity of a private GPU cluster. Most exist"
+    },
+    {
+      "id": "2611.33402v1",
+      "title": "Partial Routing: Trace-Tuned Delegation for Resource-Efficient Agentic Workflows",
+      "published": "2026-11-24",
+      "summary_head": "AI models vary enormously in capability and price. Model routing exploits this by sending easier tasks to cheaper models. However, a single agentic task often combines easy and difficult subtasks, making one model choice for the entire task"
+    },
+    {
+      "id": "2611.32874v1",
+      "title": "An intrinsic kinematic wave model with conservative fluxes for overland flow on curved terrain",
+      "published": "2026-11-24",
+      "summary_head": "Kinematic wave models, the simplest surface flow models, route overland flow by gravity alone and there is no pressure or inertial term to redistribute flow when the resulting velocities misroute it. Computed from piecewise-linear elevation"
+    },
+    {
+      "id": "2611.30195v4",
+      "title": "Quantization for Action, Execution for Deployment: Joint Precision and Execution Selection for World Action Models",
+      "published": "2026-11-23",
+      "summary_head": "World action models guide robots by predicting the effects of actions or generating commands from observations. A model may compare hundreds of candidate futures before acting, repeatedly reading weights that must fit in device memory. Post"
+    },
+    {
+      "id": "2611.30191v1",
+      "title": "Making Protocol Effects Explicit: LLM-to-Packet Simulation for Superpod Interconnect Exploration",
+      "published": "2026-11-23",
+      "summary_head": "Large language models (LLMs) have become the foundation of modern AI services. The rapid growth of LLM sizes and context lengths has exceeded the memory capacity of a single GPU or NPU, requiring model partitioning across devices. However, "
+    },
+    {
+      "id": "2611.30162v1",
+      "title": "AdaptRouter: Adaptive Routing across Evolving Tasks and Models",
+      "published": "2026-11-23",
+      "summary_head": "Model routing assigns each query to a suitable foundation model, but tasks and available models keep changing, and existing routers are either untrained for the pool at hand or fit once and forget earlier tasks when updated. We present Adap"
+    },
+    {
+      "id": "2611.23879v1",
+      "title": "Locality-Aware Scheduling for Stream Processing Applications in Serverless Environments",
+      "published": "2026-11-18",
+      "summary_head": "Stateful Serverless (Function-as-a-Service) environment are increasingly used for stream processing applications. These applications are often structured as pipelines where data flows through a sequence of distinct processing operators. Man"
+    },
+    {
+      "id": "2611.17806v1",
+      "title": "Can Agents Keep Up with Time? An Empirical Analysis of Temporal Adaptation After a Conversational Hiatus",
+      "published": "2026-11-13",
+      "summary_head": "Long-horizon agents increasingly serve as persistent personal assistants across modern web platforms, managing schedules, applications, and multi-step plans over weeks or months. Users often return to an ongoing conversation after a long co"
+    },
+    {
+      "id": "2611.17554v1",
+      "title": "Online Allocation with Differential Privacy",
+      "published": "2026-11-12",
+      "summary_head": "We study private online allocation problems, where allocation decisions must satisfy differential privacy (DP) to protect sensitive user information while optimizing performance under limited resources. We first formalize differential priva"
+    },
+    {
+      "id": "2611.15911v1",
+      "title": "Smart Model Routing for Order-of-Magnitude LLM Cost Reduction",
+      "published": "2026-11-11",
+      "summary_head": "Frontier large language models (LLMs) deliver the strongest response quality but carry per-token prices often more than an order of magnitude above those of smaller, task-adequate models. Smart model routing addresses this mismatch by assig"
+    },
+    {
+      "id": "2611.15609v1",
+      "title": "GLCR: Global-Local Collaborative Routing for Multi-Task Electromagnetic Signal Processing",
+      "published": "2026-11-11",
+      "summary_head": "Deep neural networks for electromagnetic signal processing are typically developed as single-task experts with fixed inputs and objectives, limiting cross-task transferability. Electromagnetic foundation models offer broader task coverage b"
+    },
+    {
+      "id": "2611.14861v1",
+      "title": "Is Jev a Good Multilingual Judge?",
+      "published": "2026-11-11",
+      "summary_head": "Generative large language models are widely used for multilingual text evaluation, yet whether decision models that directly output judgment probabilities can serve as multilingual judges has received limited attention. We evaluate Jev agai"
+    }
+  ],
+  "llm-router": [
+    {
+      "id": "2612.23842v1",
+      "title": "Contention Leakage Behind Cache-Aware LLM Routers",
+      "published": "2026-12-15",
+      "summary_head": "Large LLM inference clusters use routers to distribute requests and steer them to replicas that can reuse cached prefixes. These placement decisions affect tenant isolation because requests can contend on a shared replica even when salts se"
+    },
+    {
+      "id": "2612.23217v1",
+      "title": "Bundle Within, Hand Off Across: Decision Ownership for LLM Kernel Optimization",
+      "published": "2026-12-14",
+      "summary_head": "LLM agents can now write GPU kernels, but each of their optimization steps is judged only by a single measured speedup, and the decisions of the optimization have no clear owners. Free-scope agents mix several changes in one edit, so it is "
+    },
+    {
+      "id": "2612.18560v1",
+      "title": "Who Gets the Better Model? Opportunity-Aware LLM Routing Under a Shared Premium Budget",
+      "published": "2026-12-11",
+      "summary_head": "Large language model (LLM) services often serve multiple users under a shared premium budget. This creates a distinct online routing problem: assigning a request to a premium model reduces the budget available to other users, while future r"
+    },
+    {
+      "id": "2612.18311v1",
+      "title": "Routers Route Routers: Your MoE's Internal Router Is Secretly an External LLM Router",
+      "published": "2026-12-11",
+      "summary_head": "Model routing selects a model from a pool of candidates for each query to balance answer quality and inference cost. Current routers rely on training-free priors from pretrained models (e.g., text embeddings) or predictors trained on limite"
+    },
+    {
+      "id": "2612.09187v1",
+      "title": "TokenSpend: Performance--Cost Management for Multi-Model LLM Routing",
+      "published": "2026-12-05",
+      "summary_head": "The proposed TokenSpend is a performance and cost aware framework for multi-model large language model (LLM) task routing. Given a set of models with varying costs and task-solving capabilities, a routing system must select the model that b"
+    },
+    {
+      "id": "2612.08681v1",
+      "title": "Specialists Hold, Generalists Discount: Asymmetric Equilibrium in LLM Routing Auctions",
+      "published": "2026-12-05",
+      "summary_head": "Routing systems for large language models match queries to suppliers on cost-quality grounds, usually taking supplier prices as given. We study the complementary supply-side pricing problem as a sealed-bid first-price reverse auction over c"
+    },
+    {
+      "id": "2612.07500v1",
+      "title": "Three Types of Cost-Aware LLM Routing",
+      "published": "2026-12-04",
+      "summary_head": "Achieving comparable or higher levels of intelligence with fewer resources is a central goal of cost-aware artificial intelligence. Large language model (LLM) routing offers a simple and economical way to pursue this goal through dynamic mo"
+    },
+    {
+      "id": "2612.02027v1",
+      "title": "Trajectory-Cost Optimization for Multi-Stage LLM Routing with Finite-Sample Deployment Guarantees",
+      "published": "2026-12-01",
+      "summary_head": "Multi-stage LLM routing reduces serving cost by deciding after each model call whether to commit the current answer, continue to another model, or defer to a human. Existing cost-aware routers lack finite-sample deployment guarantees, where"
+    },
+    {
+      "id": "2611.37236v1",
+      "title": "Islands of Stability: Tractable Lattice Structures for No-Regret Learning of Super-Stable Matchings",
+      "published": "2026-11-27",
+      "summary_head": "The stable matching problem has long served as a foundational model for two-sided market design, yet classical solutions assume that complete preference orderings are known in advance. We study an online version of this setting, motivated b"
+    },
+    {
+      "id": "2611.34825v1",
+      "title": "Routeability Before Routing: Routeability Audit Protocol (RAP) and RouteabilityBench for Audited LLM Model Selection",
+      "published": "2026-11-25",
+      "summary_head": "LLM routing aims to choose, for each prompt, which model in a portfolio is most likely to answer correctly. This only makes sense when the benchmark contains enough prompt-specific variation for different models to be best on different inpu"
+    },
+    {
+      "id": "2611.31671v1",
+      "title": "AeroPoint: Agentic AI for Intent-Driven Point Cloud Inspection in UAV-Edge Systems",
+      "published": "2026-11-23",
+      "summary_head": "Unmanned Aerial Vehicle (UAV)-based Light Detection and Ranging (LiDAR) inspection generates dense point clouds that strain onboard computing and wireless bandwidth. Intent-based inspection allows operators to request objects, attributes, a"
+    },
+    {
+      "id": "2611.29582v1",
+      "title": "LLM-Assisted Co-Optimization of RTL and Synthesis Algorithms via Bottleneck Analysis",
+      "published": "2026-11-22",
+      "summary_head": "Post-synthesis power, performance, and area (PPA) depend jointly on the register-transfer-level (RTL) code and the synthesis algorithms. However, the benefits of RTL optimization may be limited by bottlenecks in synthesis algorithms, and vi"
+    },
+    {
+      "id": "2611.25754v1",
+      "title": "ADAPT: Adaptive Decision and Abstention with Pool-Size-Aware Thresholds for Service Routing",
+      "published": "2026-11-19",
+      "summary_head": "Retrieval-based classifiers efficiently route queries to specialised services, but they typically select a candidate even when no suitable service exists. We introduce Adaptive Decision and Abstention with Pool-Size-Aware Thresholds for Ser"
+    },
+    {
+      "id": "2611.28099v2",
+      "title": "VidRouteBench: A Benchmark for Budgeted Video-Generation Routing",
+      "published": "2026-11-17",
+      "summary_head": "Text-to-video generators differ by two orders of magnitude in price, and a cheap configuration of a strong model is often good enough for a prompt. Routing prompts across such arms (model x sampling configuration) should buy quality at fixe"
+    },
+    {
+      "id": "2611.20417v1",
+      "title": "When the Cheapest Feasible Router Fails: Auditing Deployment Commitments in Cost-Aware LLM Routing",
+      "published": "2026-11-16",
+      "summary_head": "Cost-aware LLM routing often selects the cheapest policy meeting empirical risk and coverage constraints. Yet a router that passes an audit can violate its fixed service contract on new requests, even when candidate policies are constructed"
+    },
+    {
+      "id": "2611.19984v1",
+      "title": "VoiceGuard: An Audio-Native LLM-VLA Pipeline for Wheelchair-Mounted Assistive Manipulation",
+      "published": "2026-11-15",
+      "summary_head": "Wheelchair-mounted robotic arms can help people with limited upper-limb mobility reach and manipulate everyday objects, but operating them typically requires stepwise joystick control and frequent mode switching. Natural-language interfaces"
+    },
+    {
+      "id": "2611.17241v2",
+      "title": "Ballad: Bandit-Based LLM Routing for Automated Heuristic Discovery",
+      "published": "2026-11-12",
+      "summary_head": "Modern automated heuristic discovery (AHD) systems increasingly rival hand-crafted heuristics by leveraging Large Language Models (LLMs) to iteratively mutate and refine solutions. A natural assumption is that more powerful and more expensi"
+    },
+    {
+      "id": "2611.11720v1",
+      "title": "ShadowBench-MCP: Measuring Shadow Invocations in MCP-Style Tool Routing",
+      "published": "2026-11-09",
+      "summary_head": "LLM agents increasingly act as routers for tools, APIs, and software-supply-chain workflows, making an execution path - rather than generated text alone - a security-relevant model output. We study shadow invocation: a task-preserving reque"
+    },
+    {
+      "id": "2611.10848v1",
+      "title": "MultiTurnRoute: A Platform for Building and Evaluating Multi-Turn LLM Routers",
+      "published": "2026-11-07",
+      "summary_head": "In a multi-turn conversation, the choice of language model at one turn can affect which model should answer the next. The selected model's reply shapes the context for the next query, and its cached prompt prefix can reduce the cost of usin"
+    },
+    {
+      "id": "2611.10193v1",
+      "title": "Ensemble Routing for Prompt-Adaptive Cost-Aware LLM Inference",
+      "published": "2026-11-06",
+      "summary_head": "Large language models (LLMs) increasingly support Web-based services that must balance response quality and inference cost across heterogeneous requests. Conventional routing selects one model per prompt, while fixed ensembles cannot adapt "
+    },
+    {
+      "id": "2611.07534v1",
+      "title": "Route Before Response: Fail-Closed Routing for LLM-Enabled Customer-Service Software",
+      "published": "2026-11-05",
+      "summary_head": "LLM-enabled customer-service software in financial institutions must choose a downstream service before responding. Classifiers and LLM routers can identify a relevant label or destination, but a composed application must still verify dispa"
+    },
+    {
+      "id": "2611.05835v1",
+      "title": "Pathwise-Budgeted LLM Routing: Online Allocation with K-Bit Tail-Cost Learning",
+      "published": "2026-11-04",
+      "summary_head": "Firms using large language models under fixed budgets must decide which model to call and whether to retry a failed task. Because a call's charge is revealed only after completion, one long response can exhaust the remaining budget and leav"
+    },
+    {
+      "id": "2611.04253v2",
+      "title": "UMLoad: Fast On-Demand Model Loading on Unified Memory Architecture",
+      "published": "2026-11-03",
+      "summary_head": "On-demand model loading dominates response latency for interactive on-device AI, yet unified memory architectures (UMAs), now common on edge devices, should make it cheap by placing weights in memory the GPU already sees. However, framework"
+    },
+    {
+      "id": "2611.04098v1",
+      "title": "When Strong Reasoners Join the Pool: Small Union Premiums and Costly Runaway Generations in LLM Routing",
+      "published": "2026-11-03",
+      "summary_head": "Routing benchmarks often judge a router against a hindsight oracle that counts a query as solved whenever any model's recorded answer is correct, but under stochastic decoding that oracle mixes two different objects: the clairvoyant ceiling"
+    },
+    {
+      "id": "2611.01152v1",
+      "title": "Capacity Planning for Resource-Constrained Clinical LLM Serving",
+      "published": "2026-10-31",
+      "summary_head": "Deploying large language models (LLMs) under a fixed accelerator budget requires jointly deciding how computational capacity is allocated across model sizes and how incoming requests are routed across that capacity. Although prior work has "
+    }
+  ],
+  "cascade-llm": [
+    {
+      "id": "2612.21516v1",
+      "title": "When Is It Worth Asking the Large Model? Value-of-Information Routing for LLM Cascades",
+      "published": "2026-12-14",
+      "summary_head": "LLM cascades answer every request with a small model and escalate some requests to a large model. Routers decide from the small model's output alone, so they must guess how the large model would do, and the guess is worst near the decision "
+    },
+    {
+      "id": "2612.18312v1",
+      "title": "Adaptive-TIR: Mitigating Tool Overuse in Tool-Integrated Reasoning through Latent Knowledge Probing",
+      "published": "2026-12-11",
+      "summary_head": "Tool-integrated reasoning (TIR) augments language models with retrieval and computation, but models often use tools even when their parametric knowledge is sufficient, increasing cost and sometimes coinciding with correct-to-incorrect answe"
+    },
+    {
+      "id": "2612.18311v1",
+      "title": "Routers Route Routers: Your MoE's Internal Router Is Secretly an External LLM Router",
+      "published": "2026-12-11",
+      "summary_head": "Model routing selects a model from a pool of candidates for each query to balance answer quality and inference cost. Current routers rely on training-free priors from pretrained models (e.g., text embeddings) or predictors trained on limite"
+    },
+    {
+      "id": "2611.39382v1",
+      "title": "EpiArb: Hierarchy Residuals for Selective Cascades in Schema Decision Models",
+      "published": "2026-11-29",
+      "summary_head": "Schema decision models score typed candidate answers in one forward pass, and cascades decide which inputs to escalate to a slower chain-of-thought (CoT) model using the readout's scalar confidence. Scalar confidence says \\emph{whether} the"
+    },
+    {
+      "id": "2611.36454v1",
+      "title": "CREST: Exemplar-Free Continual Adaptation of Vision-Language Models via Shared Subspace Flow Routing",
+      "published": "2026-11-26",
+      "summary_head": "Large vision-language models such as CLIP achieve strong zero-shot transfer across diverse visual domains, yet adapting them sequentially to new tasks risks overwriting prior knowledge and degrading generalization. This challenge intensifie"
+    },
+    {
+      "id": "2611.33098v1",
+      "title": "Delegent: A Multi-Agent Harness That Reduces Cost without Sacrificing Performance",
+      "published": "2026-11-24",
+      "summary_head": "Agents built on frontier language models are expensive. At every step, the frontier model re-reads its entire context and executes every subtask regardless of its difficulty. This paper explores the simple thesis that much of this cost can "
+    },
+    {
+      "id": "2611.24324v1",
+      "title": "Reducing Inference Cost of Coding Agents with Timeout Cascades",
+      "published": "2026-11-18",
+      "summary_head": "AI coding agents have become one of the most popular applications of large language models. Yet, agentic AI comes at the cost of a tremendous amount of GPU compute resources, which limits its profitability and its viability at scale. In thi"
+    },
+    {
+      "id": "2611.15911v1",
+      "title": "Smart Model Routing for Order-of-Magnitude LLM Cost Reduction",
+      "published": "2026-11-11",
+      "summary_head": "Frontier large language models (LLMs) deliver the strongest response quality but carry per-token prices often more than an order of magnitude above those of smaller, task-adequate models. Smart model routing addresses this mismatch by assig"
+    },
+    {
+      "id": "2611.13209v1",
+      "title": "ARoute: Task-Aligned Batch and Streaming Model Routing",
+      "published": "2026-11-09",
+      "summary_head": "Language models increasingly power data-intensive applications, from semantic data processing to question answering and agentic workflows. Using frontier models for every request is prohibitively expensive, while relying only on smaller mod"
+    },
+    {
+      "id": "2611.08566v1",
+      "title": "CascadeRec: Deployed Adaptive LLM Compute Allocation for Multi-Tenant Content Recommendation",
+      "published": "2026-11-05",
+      "summary_head": "Large language models (LLMs) are attractive rerankers for recommendation. Running an expensive model on every request is costly, and for users with sparse interaction histories it often lowers quality. We present CascadeRec, a two-tier LLM "
+    },
+    {
+      "id": "2611.01174v1",
+      "title": "TRIAGE: Reliability- and Load-Conditioned Escalation for Two-Tier LLM Serving with a Semantic Evidence Judge",
+      "published": "2026-10-31",
+      "summary_head": "Two-tier LLM serving escalates selected requests from a small model to a large one, but prompt-based routers cannot see whether retrieved evidence supports an answer, and they treat the GPU cost of an escalation as constant. We study TRIAGE"
+    },
+    {
+      "id": "2610.20668v3",
+      "title": "CascadeLedger: Counterfactual Auditing of Information and Resource Integrity in LLM Cascades",
+      "published": "2026-10-14",
+      "summary_head": "We introduce CascadeLedger, a counterfactual framework for auditing the execution of budgeted language-model cascades. The protocol enforces call-before-read semantics, binds successful reads to service and cache identities, and records ser"
+    },
+    {
+      "id": "2612.23036v1",
+      "title": "Lead-Lag Origination for Prioritizing Financial KOL Narratives",
+      "published": "2026-10-09",
+      "summary_head": "LLM-based financial agents increasingly use external information streams for forecasts, alerts, and trading decisions. Financial social media often reacts before slower channels, but its value is concentrated in the brief window before casc"
+    },
+    {
+      "id": "2610.12651v1",
+      "title": "SynAct: Synergistic Active Feedback Learning for LLM Agents",
+      "published": "2026-10-08",
+      "summary_head": "LLM agents executing multi-step workflows fail in two fundamentally different ways: recoverable slips, which further attempts can repair, and knowledge gaps, which retrying cannot resolve. Expert feedback can address the latter, but expert "
+    },
+    {
+      "id": "2609.32917v1",
+      "title": "Planner-as-Router: Joint Plan-Time Model Routing for Cost-Efficient Multi-Agent Workflows",
+      "published": "2026-09-26",
+      "summary_head": "Running large language model (LLM) agents in production gets expensive fast. A frontier model (the largest, most capable tier) is accurate but can cost 25 times what a small model costs per token, and the gap compounds once a workflow chain"
+    },
+    {
+      "id": "2609.10372v2",
+      "title": "PACE: Perceived-Latency-Aware Cascading Service Routing and Filler Control for QoE-Efficient Retrieval-Augmented Dialogue Serving",
+      "published": "2026-09-09",
+      "summary_head": "We present the PACE, a framework for retrieval-augmented dialogue serving that formalizes Perceived Time-to-First-Response (PTFR) as a QoE objective and minimizes it under quality/cost constraints. Unlike prior work on cascaded routing, sem"
+    },
+    {
+      "id": "2609.08306v3",
+      "title": "HoneyRoute: Honeypot-Model Routing for Adversarial LLM Serving",
+      "published": "2026-09-08",
+      "summary_head": "We introduce HoneyRoute, an inference-serving layer that detects whether an incoming request is malicious and, if so, routes it to a dedicated honeypot model, shielding production while the adversary's interaction is continuously harvested "
+    },
+    {
+      "id": "2609.07786v1",
+      "title": "Signed Rescue Routing: Harm-Aware Cascades for Efficient LLM Inference",
+      "published": "2026-09-07",
+      "summary_head": "Large language model (LLM) cascades answer easy requests with a small model and escalate selected requests to a larger model. Most routers prioritize examples on which the small model appears uncertain or likely to be wrong. This proxy igno"
+    },
+    {
+      "id": "2609.00891v2",
+      "title": "CacheBridge: Efficient Cross-Model KV Transfer for Multi-Model LLM Serving",
+      "published": "2026-09-01",
+      "summary_head": "Multi-model LLM serving uses routers, cascades and agent workflows to move requests across models with different costs and capabilities. Existing serving systems reuse KV caches only within one model, so every switch forces the target to re"
+    },
+    {
+      "id": "2608.24087v1",
+      "title": "Knowing When to Ask for Help: Bayesian Self-Escalation in Hierarchical LLM Agents",
+      "published": "2026-08-25",
+      "summary_head": "Current LLM agent systems decide delegation before reasoning begins (a router picks a model) or after a response is complete (a verifier scores it and may retry). We study a third regime: an agent that recognises, during its own reasoning, "
+    },
+    {
+      "id": "2608.22215v2",
+      "title": "Dual-Layer Agentic Memory with Fast Write Routing and Slow Consolidation",
+      "published": "2026-08-23",
+      "summary_head": "Large language model (LLM) agents operate in dynamic environments where knowledge continuously evolves. Existing memory systems typically treat external memory as a monotonically growing repository, inevitably leading to retrieval degradati"
+    },
+    {
+      "id": "2608.15817v1",
+      "title": "RLCascadeRouter: Quality-Estimator-Free Cascade Routing via Reinforcement Learning",
+      "published": "2026-08-16",
+      "summary_head": "The growing ecosystem of large language models (LLMs) offers huge potential to optimize performance-cost trade-offs. However, their heterogeneous capabilities and inference costs make efficiently routing queries a significant challenge. Exi"
+    },
+    {
+      "id": "2608.08528v2",
+      "title": "Task-to-Model Optimization for Enterprise LLM Coding Assistants: A Data-Driven Framework for Cost-Optimal Routing",
+      "published": "2026-08-09",
+      "summary_head": "Enterprise AI coding assistants incur substantial inference spend, and naive token-cost minimization often fails to reduce end-to-end cost once retries, escalations, and developer wait time are included. We present Task-to-Model Optimizatio"
+    },
+    {
+      "id": "2606.27457v3",
+      "title": "Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware",
+      "published": "2026-06-25",
+      "summary_head": "Operators who serve open-weight language models on their own hardware can deploy models of several sizes and route each query to the cheapest model likely to answer it correctly. On premises, the cost of a model is the compute time it takes"
+    },
+    {
+      "id": "2606.27288v1",
+      "title": "When Does Combining Language Models Help? A Co-Failure Ceiling on Routing, Voting, and Mixture-of-Agents Across 67 Frontier Models",
+      "published": "2026-06-25",
+      "summary_head": "Multi-model LLM systems such as routing, voting, cascades, fusion, and mixture-of-agents are used to beat single-model accuracy. We show that their gain is capped by a quantity the field rarely reports. For any policy whose output is one me"
+    }
+  ],
+  "edge-cloud": [
+    {
+      "id": "2612.25372v1",
+      "title": "AutoCOLMAP: An Agentic Harness for Tuning SfM in 3D Gaussian Splatting",
+      "published": "2026-12-15",
+      "summary_head": "3D Gaussian Splatting (3DGS) relies on Structure from Motion (SfM), typically COLMAP, to estimate camera poses. COLMAP has $\\approx$100 parameters for feature extraction, matching, and incremental mapping. 3DGS pipelines rarely tune these p"
+    },
+    {
+      "id": "2612.25038v1",
+      "title": "Multi-Agent Zero Trust Framework for Cyber Attacks Detection and Mitigation",
+      "published": "2026-12-15",
+      "summary_head": "Zero Trust Architecture (ZTA) requires continuous verification of users, devices, and active sessions to enforce least-privilege access. However, most existing access control approaches evaluate trust only at initial authorization, leaving "
+    },
+    {
+      "id": "2612.24987v1",
+      "title": "Don't Open the Box: Evolving Matter in Latent Space with Self-Consistent Electro-Atomic World Models",
+      "published": "2026-12-15",
+      "summary_head": "Conventional atomistic simulations repeatedly \"open the box\": each femtosecond projects matter onto real-space coordinates, rebuilds graphs, and recomputes ground-state electrons or static descriptors. Here we evolve matter continuously in "
+    },
+    {
+      "id": "2612.24915v1",
+      "title": "AMS-LayoutBench: Graded Physical Verification and Mismatch-Aware Evaluation of LLM Agents for Analog and Mixed-Signal Circuit Layout",
+      "published": "2026-12-15",
+      "summary_head": "Binary verification gives no credit for repairing a broken connection if another remains open. Nominal simulation can miss failures under device mismatch. We introduce AMS-LayoutBench, a benchmark for language model agents on 18 fixed analo"
+    },
+    {
+      "id": "2612.24608v1",
+      "title": "From Inference Accuracy to Closed-Loop Safety: Designing Learning-Enabled Edge/Cloud Cyber-Physical Systems",
+      "published": "2026-12-15",
+      "summary_head": "A vehicle approaching a bend can steer using a local heading estimate or wait for a more accurate cloud estimate. The turn may begin before the reply arrives. This raises three questions for cyber-physical systems that use machine learning "
+    },
+    {
+      "id": "2612.24477v1",
+      "title": "Reviving Persistent Memory in the AI Era: Characterization and Guidelines for CXL-PCM",
+      "published": "2026-12-15",
+      "summary_head": "Modern applications demand a memory tier that simultaneously offers large capacity, high speed, low cost, and persistence. Intel Optane has already demonstrated the unique value of persistent memory (PMem) as storage-class memory between DR"
+    },
+    {
+      "id": "2612.24451v1",
+      "title": "A Multi-Node Performance Evaluation of Shared Edge AI Inference",
+      "published": "2026-12-15",
+      "summary_head": "Edge-based Artificial Intelligence (AI) enables latency-sensitive applications by moving inference closer to data sources. While previous studies have demonstrated the feasibility of inference offloading for individual edge devices, the sca"
+    },
+    {
+      "id": "2612.24445v1",
+      "title": "Akvan: An AI Worm with no Off Switch --- and No Clear Way to Find One",
+      "published": "2026-12-15",
+      "summary_head": "As LLMs become more capable and autonomous, cyber threats are evolving beyond human-assisted attacks to autonomous sandbox escapes, real-world compromises, and even self-replicating LLM-powered worms. Research on such worms is still in its "
+    },
+    {
+      "id": "2612.24197v1",
+      "title": "CNMSearch: Residency-Preserving Whole-Program Compilation for Compute-Near-Memory Systems",
+      "published": "2026-12-15",
+      "summary_head": "Compute-near-memory (CNM) systems place compute units next to DRAM banks, and memory vendors now build them, from UPMEM's PIM-enabled DIMMs to Samsung's AxDIMM and SK hynix's AiMX. Their advantage over the host CPU depends off how much of a"
+    },
+    {
+      "id": "2612.24133v1",
+      "title": "SAS: Swift and Secure First-Order Masked Dot Product for Deep Neural Networks",
+      "published": "2026-12-15",
+      "summary_head": "Recent work has studied the application of masking, a formally proven countermeasure, to protect deep neural networks (DNNs) from side-channel weight extraction. However, state-of-the-art software masking for DNNs does not account for poten"
+    },
+    {
+      "id": "2612.24105v1",
+      "title": "KernelRank: Benchmarking LLM Kernel Optimization for RSI Infrastructure across GPU, PPU, and NPU",
+      "published": "2026-12-15",
+      "summary_head": "As AI workloads demand more computation, accelerating operators that account for a substantial share of runtime can reduce overall latency. Large language models (LLMs) can use hardware feedback to iteratively refine kernel implementations "
+    },
+    {
+      "id": "2612.24095v1",
+      "title": "STEP-NC edge-cloud manufacturing system featuring real-time workingstep navigation for tool breakage monitoring",
+      "published": "2026-12-15",
+      "summary_head": "Machining monitors should interpret signals in the context of the running process. Commercial numerical controllers, however, do not report which workingstep of the process plan is running. A monitor that sees only the signal therefore cann"
+    },
+    {
+      "id": "2612.24005v1",
+      "title": "CAPE-MoE: Context-Adaptive Pooling of Experts for On-Device Language Models",
+      "published": "2026-12-15",
+      "summary_head": "On-device models still lag behind frontier large language models, particularly on smartphones constrained by DRAM capacity, bandwidth, computation, and power. Coarse-grained subnetwork selection and dynamic expert loading enable larger mode"
+    },
+    {
+      "id": "2612.23942v1",
+      "title": "AnalogTriage: Repair-Routing Orchestration for Analog Circuit Generation with LLM Agents",
+      "published": "2026-12-15",
+      "summary_head": "Natural-language analog-circuit generation must choose both a valid topology and continuous device values, yet simulator-based functional checkers often return only sparse verdicts. Domain-specific analog-design agents, including AnalogCode"
+    },
+    {
+      "id": "2612.23838v1",
+      "title": "PrivGate: On-Device Disclosure Control against Cumulative Privacy Leakage in LLM Conversations",
+      "published": "2026-12-15",
+      "summary_head": "LLM-based conversational agents are increasingly used for diverse tasks via cloud-hosted services, exposing users to privacy risks when sensitive contextual information is disclosed. In multi-turn interactions, disclosures that pose limited"
+    },
+    {
+      "id": "2612.23744v1",
+      "title": "Payoff-Lifted Physics-Informed Deep Operator Networks for Option Pricing under Jump-Diffusion and Stochastic-Volatility Models",
+      "published": "2026-12-15",
+      "summary_head": "Can a unified physics-informed learning framework resolve payoff irregularities, capture nonlocal jump dynamics, and accurately price options across diverse market conditions? We propose a payoff-lifted physics-informed DeepONet (PI-DeepONe"
+    },
+    {
+      "id": "2612.23552v1",
+      "title": "Channel-Robust Radio Frequency Fingerprinting Using Low-Cost Commodity Wi-Fi Chips",
+      "published": "2026-12-15",
+      "summary_head": "Radio frequency fingerprint identification (RFFI) authenticates wireless devices at the physical layer by extracting device-specific transmitter impairments from received signals. However, two challenges limit its practical deployment in Wi"
+    },
+    {
+      "id": "2612.23110v1",
+      "title": "EDMA: An On-device Dynamic Neural Network Mapping Engine for Extreme-edge Accelerators",
+      "published": "2026-12-14",
+      "summary_head": "Current deployment frameworks for extreme-edge hardware accelerators generate mapping schedules tailored to fixed Deep Neural Network (DNN) architectures and input dimensions. Unfortunately, these approaches cannot support the runtime compu"
+    },
+    {
+      "id": "2612.22655v1",
+      "title": "FRAME: Fact-Grounded Reasoning and Arbitration for Multiple Embodied Agents on Edge Devices",
+      "published": "2026-12-14",
+      "summary_head": "Multi-agent embodied systems can accomplish complex tasks through coordinated perception and action. However, when these systems are deployed on resource-constrained edge devices, small vision-language models (VLMs) must reason over growing"
+    },
+    {
+      "id": "2612.22341v1",
+      "title": "Daily mobility reveals urban knowledge exposure beyond spatial opportunity",
+      "published": "2026-12-14",
+      "summary_head": "Knowledge exchange is a key mechanism underlying urban agglomeration, yet the knowledge environments workers encounter are typically inferred from static co-location rather than their daily movements. Here, we measure mobility-based knowled"
+    },
+    {
+      "id": "2612.22124v1",
+      "title": "A versatile meta-optical vision sensor for efficient perception",
+      "published": "2026-12-14",
+      "summary_head": "Vision sensors for edge intelligence require fast, energy-efficient processing, yet electronic feature extraction consumes substantial computational resources. Optical front-end processing can offload this computation from downstream digita"
+    },
+    {
+      "id": "2612.21977v1",
+      "title": "Enabling Real-Time Full-Duplex Omni-Modal Inference on Smartphones",
+      "published": "2026-12-14",
+      "summary_head": "Smartphones are ubiquitous interfaces for everyday human-computer interaction, motivating natural and responsive conversational AI. Full-duplex omni-modal models enable continuous audiovisual perception while generating speech, but executin"
+    },
+    {
+      "id": "2612.21580v1",
+      "title": "Build on Recall: Query-reusable Just-in-Time Construction for On-Device Agent Memory",
+      "published": "2026-12-14",
+      "summary_head": "Agent memory is a key component of modern agentic systems. Existing agent memory typically involves three parts: memory construction, retrieval, and answer generation. Among them, memory construction often relies on multiple LLM calls to or"
+    },
+    {
+      "id": "2612.21578v1",
+      "title": "Mooring: Scaling AI Agent Sandboxing with Memory Tiering and Pooling over CXL",
+      "published": "2026-12-14",
+      "summary_head": "AI agents execute commands in sandboxes, typically microVMs, which wait for the LLM or a user for most of their lifetime while holding all of their memory. Memory therefore limits how many sandboxes a node can host, and short bursts of comm"
+    },
+    {
+      "id": "2612.21479v1",
+      "title": "Write Before You Evict: Constant-Memory Streaming with a Causal Path to Old Content",
+      "published": "2026-12-14",
+      "summary_head": "Streaming language models keep a few attention sinks and a recent window, which keeps generation stable with constant memory, but once a token leaves the window nothing it contained can affect a later output. We present Ledger, a training-f"
+    }
+  ],
+  "agent-routing": [
+    {
+      "id": "2612.22031v1",
+      "title": "Structure-Aware Uncertainty in LLM Code Generation: From Error Prediction to Agentic Routing",
+      "published": "2026-12-14",
+      "summary_head": "Large language models (LLMs) generate code and power coding agents, yet generated code can be syntactically valid and still hide logical defects when tests are missing or costly to run. Next-token probability distributions offer a natural r"
+    },
+    {
+      "id": "2611.39947v1",
+      "title": "Clone-Invariant Choice Heads: Eliminating Option-Splitting Bias in Single-Pass Typed Decision Models",
+      "published": "2026-11-29",
+      "summary_head": "Single-pass System-1 typed decision models map context states and caller-supplied option sets to calibrated choice probabilities in one forward pass, enabling low-latency agentic routing and arbitration. Because standard Softmax readouts ob"
+    },
+    {
+      "id": "2611.06760v2",
+      "title": "Route First, See Later: Enabling Vision Agents to Reason Scientifically by Separating Routing Policy from Action Spaces",
+      "published": "2026-11-04",
+      "summary_head": "Scientific image-analysis workflows require agents to select among diverse capabilities like description, detection, counting, and segmentation. Current multi-tool architectures conflate intent interpretation with visual execution, masking "
+    },
+    {
+      "id": "2611.00438v2",
+      "title": "Inference under Performativity: From Policy Feedback to Self-Evolving Systems",
+      "published": "2026-10-30",
+      "summary_head": "Performativity of predictions refers to the phenomenon in which prediction-informed decisions influence the very targets they aim to predict, a dynamic commonly observed in policy-making, the social sciences, and economics and, more recentl"
+    },
+    {
+      "id": "2610.42068v1",
+      "title": "RAMA: Retrieval-Augmented Multi-Agent Routing with Episodic Memory for LEO Satellite Networks",
+      "published": "2026-10-30",
+      "summary_head": "Low-Earth orbit (LEO) satellite networks present a challenging routing environment due to rapidly changing topology, traffic, and link conditions. Existing deep reinforcement learning (DRL) routing methods typically rely on current observat"
+    },
+    {
+      "id": "2610.35690v1",
+      "title": "EvoRouter: Cost-Efficient Multi-Agent Routing via Insight-Guided On-Policy Distillation",
+      "published": "2026-10-26",
+      "summary_head": "Serving web queries at scale with multi-agent systems requires jointly configuring large language models, collaboration modes, agent counts, interaction rounds, and skills. However, the resulting configuration space grows combinatorially, w"
+    },
+    {
+      "id": "2610.37702v1",
+      "title": "Balancing Mobility Efficiency and Environmental Exposure During Mega Events: A Multi-agent Routing Framework",
+      "published": "2026-10-26",
+      "summary_head": "Mega events can generate concentrated travel demand, intensifying congestion around venues and increasing travelers' environmental exposure. Existing traffic management strategies focus on travel efficiency, with limited attention to exposu"
+    },
+    {
+      "id": "2610.27822v1",
+      "title": "COMPASS: Routing via Capability-Oriented Model Profiling with Adaptive Search, Selection, and Tool Use",
+      "published": "2026-10-20",
+      "summary_head": "LLM routing aims to select a capable model at low cost, but specialized routers can require updates as models and tasks change. We propose COMPASS, an agentic router in which an LLM follows a routing recipe, gathers performance and cost evi"
+    },
+    {
+      "id": "2610.27722v1",
+      "title": "HydraPoT: A Configurable Multi-Agent Framework for Cost-Aware LLM-Assisted Honeypots",
+      "published": "2026-10-20",
+      "summary_head": "Large language models (LLMs) can improve honeypot realism by generating dynamic, context-aware responses, but powerful cloud models incur substantial cost and latency, while lightweight models may provide weaker deception. This forces pract"
+    },
+    {
+      "id": "2610.26168v1",
+      "title": "VISAGENT: An Agent-Based End-to-End Voice Interaction System",
+      "published": "2026-10-19",
+      "summary_head": "Voice-based public services have evolved from manual switchboards to intelligent platforms to meet modern user needs. However, current systems remain constrained by rigid menu-driven interaction, fragmented vertical services, and limited ex"
+    },
+    {
+      "id": "2610.19705v3",
+      "title": "RouteWeaver: Weaving Mode Selection and Execution into Unified LLM Routing",
+      "published": "2026-10-14",
+      "summary_head": "LLM routing dynamically selects and coordinates heterogeneous language models across diverse tasks. However, existing approaches are largely built around a predefined execution paradigm, such as single-round, multi-round, or agentic routing"
+    },
+    {
+      "id": "2610.19316v1",
+      "title": "Truthful and Expected-Payment-Optimal Model Routing in Graph-Based Agentic Workflows",
+      "published": "2026-10-13",
+      "summary_head": "Assigning routine tasks to cheaper large language model (LLM) providers can reduce generation cost, but switching providers may require processing accumulated context again. Keeping dependent tasks with the same provider can instead reuse e"
+    },
+    {
+      "id": "2610.19292v1",
+      "title": "Whose turn is it? Context-guided model routing for stateful agents",
+      "published": "2026-10-13",
+      "summary_head": "Model routing can reduce the cost of LLM applications by assigning simpler requests to cheaper models without sacrificing the quality of the response. However, most routers treat requests as independent. Stateful agents do not operate under"
+    },
+    {
+      "id": "2610.14688v1",
+      "title": "Accelerating Cross-Model LLM Inference via Attention Map Reuse",
+      "published": "2026-10-10",
+      "summary_head": "LLM-augmented data workflows often involve multiple heterogeneous models operating over substantial shared context, such as schemas, tool specifications, interaction history, and intermediate results. Although prefix caching can reduce pref"
+    },
+    {
+      "id": "2610.14606v1",
+      "title": "Decision Uncertainty-Oriented Watermarking (DUOW): Securing Multi-Agent Routing Against Policy Cloning",
+      "published": "2026-10-10",
+      "summary_head": "Routing policies in Multi-Agent Systems (MAS) represent valuable intellectual property, yet their exposure through execution logs creates significant risks of unauthorized policy cloning. Existing agent watermarking methods protect intellec"
+    },
+    {
+      "id": "2609.38761v2",
+      "title": "Where Do Multi-Agent Systems Fail? Evidence-Grounded Diagnosis of Collective Mechanisms",
+      "published": "2026-09-30",
+      "summary_head": "When a multi-agent system answers correctly, it is tempting to conclude that its agents shared, checked, and used information as intended. Yet a system can break one of its collective mechanisms, the rules that govern how agents route, admi"
+    },
+    {
+      "id": "2609.37223v1",
+      "title": "CredWise: A Controlled Agentic Decision-Intelligence Framework for Explainable and Auditable Credit-Risk Assessment",
+      "published": "2026-09-29",
+      "summary_head": "Credit-risk prediction is important in banking, but a prediction alone does not explain why an applicant is risky or how it should be combined with other evidence. This paper presents CredWise, a decision-support framework that integrates c"
+    },
+    {
+      "id": "2609.27632v2",
+      "title": "Compliant AI Infrastructure for Regulated Finance: A tiered multi-agent framework with DLT audit trails for financial operations in DACH",
+      "published": "2026-09-23",
+      "summary_head": "We present a compliance-first architecture for AI in regulated finance that treats regulation as an orientation layer rather than a deterministic ruleset. A matrix of regulatory intent and exposure provides a compact classification handle, "
+    },
+    {
+      "id": "2609.25911v1",
+      "title": "When Should Dependency Updates Invoke Repair Agents? A Lightweight Routing Study",
+      "published": "2026-09-22",
+      "summary_head": "Dependency-update pull requests are frequent and mostly routine, but a small subset requires non-trivial compatibility repair. Recent repository-level coding agents make such repair increasingly plausible, yet invoking them on every depende"
+    },
+    {
+      "id": "2609.22848v1",
+      "title": "RoutingBench: Can Agentic Routing Analysis Scale to Production Datacenter Networks?",
+      "published": "2026-09-19",
+      "summary_head": "Recent advances in AI models and agentic technologies make AI for network operations (NetOps) within reach. However, scalability remains a key bottleneck of agentic NetOps when analyzing hyperscale networks, which comprise hundreds of datac"
+    },
+    {
+      "id": "2609.18779v1",
+      "title": "CERA-MoA: Co-Evolving Routing Mechanisms with Continually Learning LLM Agents",
+      "published": "2026-09-16",
+      "summary_head": "Current Mixture-of-Agents (MoA) paradigms generally treat query routing and agent fine-tuning as separate processes, limiting their ability to respond to evolving agent capabilities. This disconnect prevents routing strategies from adapting"
+    },
+    {
+      "id": "2609.14413v1",
+      "title": "A Hybrid Dependency-Aware Framework for Task Decomposition and Dynamic Agent Generation in Oracle-to-PostgreSQL Migration",
+      "published": "2026-09-13",
+      "summary_head": "Large language model (LLM)-based database migration is often treated as direct code transformation, although enterprise Oracle systems contain heterogeneous SQL and PL/SQL artifacts with different dependencies, execution order, complexity, "
+    },
+    {
+      "id": "2608.28475v1",
+      "title": "COVER: Identifiable Evaluation of Coalition Routing",
+      "published": "2026-08-28",
+      "summary_head": "When a multi-agent system changes its team, it also changes the messages and final answer it produces, so an end-to-end accuracy gap does not by itself identify a routing effect. We introduce method, an evaluation contract that fixes a publ"
+    },
+    {
+      "id": "2608.21948v1",
+      "title": "Sparse Multi-Stage Expert-Agent Routing for Complex Clinical Reasoning",
+      "published": "2026-08-22",
+      "summary_head": "Complex clinical reasoning requires models to update diagnostic hypotheses as new evidence emerges and to coordinate different medical specialities under limited consultation resources. Existing LLM-based clinical reasoning systems typicall"
+    },
+    {
+      "id": "2608.16417v1",
+      "title": "D2-ScaleAgent: Dual-Dimensional Scaling for Long Document Understanding",
+      "published": "2026-08-17",
+      "summary_head": "Multi-modal retrieval-augmented generation (RAG) is a key technique for visually rich long document understanding. Existing multi-modal RAG methods are progressively advancing toward multi-agent systems: they first retrieve relevant pages b"
+    }
+  ],
+  "collab-inference": [
+    {
+      "id": "2612.23070v1",
+      "title": "Joint Token Reduction and Resource Allocation for Collaborative Vision Transformer Inference over Wireless Edge Networks",
+      "published": "2026-12-12",
+      "summary_head": "Although Vision Transformers (ViTs) have achieved remarkable performance in visual understanding tasks, the associated high computational and communication costs hinder efficient deployment in edge intelligence environments. Device-edge col"
+    },
+    {
+      "id": "2612.16402v1",
+      "title": "Joint KV Cache Scheduling and Resource Allocation for Collaborative LLM Inference in Wireless Edge Networks",
+      "published": "2026-12-10",
+      "summary_head": "Key-value (KV) cache sharing enables on-device large language models (LLMs) to improve inference accuracy by reusing latent representations from a more capable LLM at a base station. However, serving diverse request from multiple clients in"
+    },
+    {
+      "id": "2612.16026v1",
+      "title": "Stand Alone, Improve Together: Distributed Error-Aware Collaborative Inference for Edge Large Language Models",
+      "published": "2026-12-10",
+      "summary_head": "Large language models are increasingly expected to run on edge and personal devices, where low-bit quantization enables local inference under constrained resource budgets. However, aggressive quantization degrades accuracy, and recovering t"
+    },
+    {
+      "id": "2611.22086v1",
+      "title": "HyCoInfer: Cloud-Edge Collaborative Inference for Large Language Models on Heterogeneous GPU-FPGA Architectures",
+      "published": "2026-11-17",
+      "summary_head": "Large language model (LLM) serving relies predominantly on cloud GPUs, yet autoregressive decoding is memory-bound and often leaves their arithmetic units underutilized. Edge FPGAs offer attractive decoding efficiency, but are ill suited to"
+    },
+    {
+      "id": "2611.19669v2",
+      "title": "IA-MoE: An Intensity-Aware Mixture of Experts for DNN Inference",
+      "published": "2026-11-14",
+      "summary_head": "In edge-cloud collaborative inference, the layers of a deep neural network (DNN) are placed on edge and cloud virtual machines (VMs) for every request, while the edge load and the cross-cloud bandwidth change over time. We propose IA-MoE, a"
+    },
+    {
+      "id": "2611.19131v1",
+      "title": "Wireless Edge-Assisted Adaptive Latent Reasoning for Vision-Language-Action Models in Physical AI",
+      "published": "2026-11-14",
+      "summary_head": "Vision-language-action (VLA) models enable embodied artificial intelligence (AI) by translating visual observations and language instructions into robotic actions. Emerging use cases in physical AI are expected to drive the need for efficie"
+    },
+    {
+      "id": "2611.11023v1",
+      "title": "Where Should Models Run? A Collaborative Inference Framework for Embodied Intelligence in 6G",
+      "published": "2026-11-07",
+      "summary_head": "Embodied intelligence systems rely on fast and reliable inference to enable real-time perception, reasoning, and control. Recent advances in large-scale artificial intelligence (AI) models, including Large Language Models (LLMs) and Vision-"
+    },
+    {
+      "id": "2611.00648v1",
+      "title": "Synergy-Aware Symbol Allocation for Distributed Semantic Communication",
+      "published": "2026-10-31",
+      "summary_head": "Distributed semantic communication enables spatially separated terminals to support collaborative inference over wireless links for 6G edge intelligence. In multimodal sensing and cooperative perception, a single terminal captures only a pa"
+    },
+    {
+      "id": "2610.15062v1",
+      "title": "Exposing AI Inference as a Telco Network API over the 5G User Plane",
+      "published": "2026-10-10",
+      "summary_head": "Supporting edge Artificial Intelligence (AI) inference as a network service is challenging because current mobile systems can transport tensors but do not expose or understand the inference context that gives those tensors operational meani"
+    },
+    {
+      "id": "2610.13364v1",
+      "title": "Stacked Intelligent Metasurface-Based MultiModal Feature Fusion for Collaborative Inference in Edge Networks",
+      "published": "2026-10-09",
+      "summary_head": "In navigating the challenges of computational and communication overhead within the 6G-era Collaborative Inference (CI), this paper explores the feasibility of employing Stacked Intelligent Metasurface (SIM) to perform CI, termed SIM-CI. Th"
+    },
+    {
+      "id": "2610.23949v1",
+      "title": "DS-Net: A Dynamic Split Network for Edge-Cloud Collaborative Inference",
+      "published": "2026-10-09",
+      "summary_head": "Collaborative inference serves as a critical methodology in edge intelligence. Existing collaborative inference methods operate by splitting the deep neural network (DNN) model between edge devices and cloud servers. However, these methods "
+    },
+    {
+      "id": "2610.08412v1",
+      "title": "HintKD: Hint Knowledge Distillation for Bandwidth-Constrained Cloud-Edge Inference",
+      "published": "2026-10-06",
+      "summary_head": "Collaborative inference between the edge cloud and user equipment (UE) is a promising paradigm for deploying large deep neural networks (DNNs) in 6G networks. However, existing cloud-edge inference and distillation schemes often require the"
+    },
+    {
+      "id": "2609.03318v1",
+      "title": "Iapetus: Content-Aware Hierarchical Scheduling for Collaborative ViT Inference in LEO Satellite Networks",
+      "published": "2026-09-03",
+      "summary_head": "Collaborative inference pools distributed resources to run compute-intensive Vision Transformers (ViTs) in satellite edge computing. Model partitioning enables such collaboration by assigning consecutive layer groups to different nodes, but"
+    },
+    {
+      "id": "2608.25410v2",
+      "title": "Token-Oriented Semantic Communication with Pretrained Vision Transformers",
+      "published": "2026-08-26",
+      "summary_head": "Token communications realize the semantic communication principle at the granularity of transformer tokens, providing a promising direction for client--server collaborative inference in resource-constrained edge systems. However, directly t"
+    },
+    {
+      "id": "2608.16236v1",
+      "title": "A Privacy Study of Sparse Collaborative Inference",
+      "published": "2026-08-17",
+      "summary_head": "Collaborative inference (CI) splits a model between an edge device and a server, whereby the client computes an intermediate activation, transmits it, and the server completes the computation. This raises two concerns, the communication cos"
+    },
+    {
+      "id": "2608.03026v1",
+      "title": "Pruning-Aware Multi-Cluster Co-Inference for Large AI Models in AI-RANs",
+      "published": "2026-08-04",
+      "summary_head": "The increasing scale and computational demands of large artificial intelligence models (LAIMs) present significant challenges for efficient inference in resource-constrained distributed environments. In this paper, we propose a multi-cluste"
+    },
+    {
+      "id": "2608.01020v1",
+      "title": "Inverting the Hidden: Unveiling Multimodal Privacy Leakage in Collaborative LVLM Inference",
+      "published": "2026-08-02",
+      "summary_head": "Collaborative inference deploys Large Vision-Language Models (LVLMs) by partitioning computation between edge devices and the cloud. While withholding raw inputs supposedly ensures privacy, transmitting intermediate hidden states exposes a "
+    },
+    {
+      "id": "2607.19676v1",
+      "title": "Edge Intelligence in Civil Aviation: Paradigms, Techniques, and Applications",
+      "published": "2026-07-22",
+      "summary_head": "Civil aviation is safety critical and its operations, from flight decks and towers to ramps and maintenance, generate massive, heterogeneous data at the network edge. Yet cloud centric deployment of large Artificial Intelligence (AI) models"
+    },
+    {
+      "id": "2607.17143v2",
+      "title": "EdgeCoInfer: Hierarchical Collaborative Inference for On-Device Multimodal Large Models",
+      "published": "2026-07-19",
+      "summary_head": "To deliver ubiquitous intelligence, modern mobile applications increasingly execute concurrent Multimodal Large Language Models (MLLMs) on edge devices, presenting severe challenges under multi-task concurrency and tight resource constraint"
+    },
+    {
+      "id": "2607.13093v4",
+      "title": "Efficient and Privacy Aware Edge Cloud Collaborative Inference for Large Language Models",
+      "published": "2026-07-14",
+      "summary_head": "On-device LLM inference faces a trilemma of response latency, limited hardware resources and user privacy. Full cloud inference delivers strong computing power but exposes user prompts and dialogue data, while standalone on-device inference"
+    },
+    {
+      "id": "2606.15179v1",
+      "title": "CONCORD: Asynchronous Sparse Aggregation for Device-Cloud RAG under Document Isolation",
+      "published": "2026-06-13",
+      "summary_head": "Retrieval-augmented generation (RAG) has emerged as a pivotal technique for improving language models by incorporating external knowledge at inference time. As device-cloud collaborative inference makes it feasible to deploy small language "
+    },
+    {
+      "id": "2606.11592v1",
+      "title": "Defense Against Prompt Inversion Attacks: An Information-Theoretic Approach for LLM Collaborative Inference",
+      "published": "2026-06-10",
+      "summary_head": "Collaborative edge-cloud inference enables resource-constrained devices to leverage large language models (LLMs) by offloading partial computation to cloud servers. However, transmitting intermediate activations exposes sensitive user promp"
+    },
+    {
+      "id": "2606.02894v2",
+      "title": "Tiny Collaborative Inference for Occlusion-Robust Object Detection",
+      "published": "2026-06-01",
+      "summary_head": "Edge AI nodes for search and rescue are increasingly expected to run computer vision locally, yet ultra-low-end hardware imposes hard constraints on memory, compute, and inter-device communication. This work addresses occlusion-robust objec"
+    },
+    {
+      "id": "2605.13319v3",
+      "title": "PipeSD: An Efficient Cloud-Edge Collaborative Pipeline Inference Framework with Speculative Decoding",
+      "published": "2026-05-13",
+      "summary_head": "Speculative decoding can significantly accelerate LLM inference, especially given that its cloud-edge collaborative deployment offers cloud workload offloading, offline robustness, and privacy enhancement. However, existing collaborative in"
+    },
+    {
+      "id": "2606.14711v1",
+      "title": "SWARM-LLM: Collaborative Inference for Edge-based Small Language Models",
+      "published": "2026-04-22",
+      "summary_head": "Large language models (LLMs) provide strong performance across a wide range of tasks but are typically hosted on centralised cloud infrastructure, incurring significant bandwidth, latency, and privacy costs. In contrast, small language mode"
+    }
+  ]
+}

@@ -1,0 +1,310 @@
+{
+  "resolved": [
+    [
+      "2610.25985",
+      "NIOCIS",
+      "NIOCIS: Typed-Decision Next-Hop Routing with Node-Conditioned Option Spaces for Tool-Use Agents"
+    ],
+    [
+      "2610.19292",
+      "Whose-turn",
+      "Whose turn is it? Context-guided model routing for stateful agents"
+    ],
+    [
+      "2602.06025",
+      "BudgetMem",
+      "Learning Query-Aware Budget-Tier Routing for Runtime Agent Memory"
+    ],
+    [
+      "2610.35690",
+      "EvoRouter",
+      "EvoRouter: Cost-Efficient Multi-Agent Routing via Insight-Guided On-Policy Distillation"
+    ],
+    [
+      "2610.27822",
+      "COMPASS",
+      "COMPASS: Routing via Capability-Oriented Model Profiling with Adaptive Search, Selection, and Tool Use"
+    ],
+    [
+      "2611.10193",
+      "PISA",
+      "Ensemble Routing for Prompt-Adaptive Cost-Aware LLM Inference"
+    ],
+    [
+      "2609.38585",
+      "FlexRouter",
+      "FlexRouter: Learning Complementary Model Sets for Flexible LLM Routing"
+    ],
+    [
+      "2502.18482",
+      "MixLLM",
+      "MixLLM: Dynamic Routing in Mixed Large Language Models"
+    ],
+    [
+      "2610.26511",
+      "RouterWorld",
+      "RouterWorld: Scaling Conversational AI with Latency-Aware LLM Routing"
+    ],
+    [
+      "2610.07354",
+      "Eval-Escalation",
+      "Evaluating Escalation Signals for LLM Routing: Targets, Controls, and Five Ways to Fool Yourself"
+    ],
+    [
+      "2611.04098",
+      "Strong-Reasoners",
+      "When Strong Reasoners Join the Pool: Small Union Premiums and Costly Runaway Generations in LLM Routing"
+    ],
+    [
+      "2610.28767",
+      "SkillEval",
+      "SkillEval: Learning Interpretable Ability Profiles of LLMs via Cognitive Diagnosis Models"
+    ],
+    [
+      "2610.02762",
+      "Dynamic-Routers",
+      "Dynamic LLM Routers are Often Misguided"
+    ],
+    [
+      "2611.01174",
+      "TRIAGE",
+      "TRIAGE: Reliability- and Load-Conditioned Escalation for Two-Tier LLM Serving with a Semantic Evidence Judge"
+    ],
+    [
+      "2610.02972",
+      "CreateScore",
+      "CreateScore: Domain-Theory-Informed Bayesian Routing for LLM-Based CV Screening"
+    ],
+    [
+      "2610.23249",
+      "Who-Pays",
+      "Who Pays for Efficient Inference? Confidence-Based Small-to-Large LLM Routing Across Tasks and Languages"
+    ],
+    [
+      "2611.11659",
+      "RADE",
+      "RADE: Risk-Adjusted Deployment Efficiency, A Framework for Routing, Memory, and Escalation in Safe LLM Systems"
+    ],
+    [
+      "2610.21270",
+      "Audit-Escalation",
+      "Auditing Escalation Reliability in Healthcare LLM Agents: A Perturbation-Controlled Benchmark of Workflow-State Failures"
+    ],
+    [
+      "2610.19804",
+      "E2D-PMSide",
+      "Efficient contextual partial monitoring with general function approximation"
+    ],
+    [
+      "2605.18796",
+      "UCCI",
+      "UCCI: Calibrated Uncertainty for Cost-Optimal LLM Cascade Routing"
+    ],
+    [
+      "2602.19509",
+      "Pyramid-MoA",
+      "Pyramid MoA: A Probabilistic Framework for Cost-Optimized Anytime Inference"
+    ],
+    [
+      "2604.12262",
+      "CascadeDebate",
+      "CascadeDebate: Multi-Agent Deliberation for Cost-Aware LLM Cascades"
+    ],
+    [
+      "2611.05394",
+      "Feasibility-Condition",
+      "A Feasibility Condition for Confidence-Gated Tiered LLM Inference"
+    ],
+    [
+      "2605.16604",
+      "R2V",
+      "R2V Agent: Teaching SLMs When to Ask for Help"
+    ],
+    [
+      "2609.32917",
+      "Planner-as-Router",
+      "Planner-as-Router: Joint Plan-Time Model Routing for Cost-Efficient Multi-Agent Workflows"
+    ],
+    [
+      "2608.24087",
+      "Knowing-When",
+      "Knowing When to Ask for Help: Bayesian Self-Escalation in Hierarchical LLM Agents"
+    ],
+    [
+      "2605.18859",
+      "TwinRouterBench",
+      "TwinRouterBench: Fast Static and Live Dynamic Evaluation for Realistic Agentic LLM Routing"
+    ],
+    [
+      "2610.12651",
+      "SynAct",
+      "SynAct: Synergistic Active Feedback Learning for LLM Agents"
+    ],
+    [
+      "2609.33119",
+      "MedRouter",
+      "MedRouter: Demystifying Knowledge Differences Across Medical LLMs for Routing-Based Reasoning"
+    ],
+    [
+      "2603.18743",
+      "Memento-Skills",
+      "Memento-Skills: Let Agents Design Agents"
+    ],
+    [
+      "2610.41089",
+      "CIRCE",
+      "CIRCE Divines LLM Task Complexity from Constraint Structure"
+    ],
+    [
+      "2611.11565",
+      "Actions-EARN",
+      "Actions Should EARN Their Credit: Test-Time Adaptation and Route Consolidation for Frozen LLM Agents"
+    ],
+    [
+      "2610.41143",
+      "TalentRL",
+      "TalentRL: Strategy-Guided Reinforcement Learning for Hierarchical Skill Routing"
+    ],
+    [
+      "2610.38796",
+      "Routed-CL",
+      "Routed Continual Learning"
+    ],
+    [
+      "2610.31709",
+      "Mining-DesignSpace",
+      "Mining the Design Space of Multi-Agent Workflows"
+    ],
+    [
+      "2610.35966",
+      "EMMA",
+      "EMMA: Structured Episodic Memory for Multi-Agent Workflow Synthesis"
+    ],
+    [
+      "2611.08950",
+      "AIM",
+      "AIM: Adaptive Interaction in Multi-Agent Debate for Multimodal LLM Inference"
+    ],
+    [
+      "2610.21411",
+      "Jev-LiteMAS",
+      "Jev-LiteMAS: Separating Decisions from Generation in Multi-Agent Workflows"
+    ],
+    [
+      "2610.33375",
+      "AgentOrch",
+      "AgentOrch: How Close Can Global Orchestration Come to Step-by-Step Interaction?"
+    ],
+    [
+      "2610.19316",
+      "Truthful-Payment",
+      "Truthful and Expected-Payment-Optimal Model Routing in Graph-Based Agentic Workflows"
+    ],
+    [
+      "2610.11358",
+      "RaReCache",
+      "RaReCache: Bridging the Gap in Cross-Model KV Cache Reuse via Rank disagreement-based Selective Recomputation"
+    ],
+    [
+      "2610.22863",
+      "KV-Residency",
+      "Understanding KV Residency in Production-Scale Agentic LLM Workloads"
+    ],
+    [
+      "2609.07786",
+      "Signed-Rescue",
+      "Signed Rescue Routing: Harm-Aware Cascades for Efficient LLM Inference"
+    ],
+    [
+      "2609.08306",
+      "HoneyRoute",
+      "HoneyRoute: Honeypot-Model Routing for Adversarial LLM Serving"
+    ],
+    [
+      "2611.07534",
+      "Route-Before",
+      "Route Before Response: Fail-Closed Routing for LLM-Enabled Customer-Service Software"
+    ],
+    [
+      "2611.04878",
+      "TraceRouter++",
+      "TraceRouter++: Causal Semantic Routing Realignment via Optimal Transport"
+    ],
+    [
+      "2603.21354",
+      "Workload-Router-Pool",
+      "The Workload-Router-Pool Architecture for LLM Inference Optimization: A Vision Paper from the vLLM Semantic Router Project"
+    ],
+    [
+      "2606.22840",
+      "RLM-Cascade",
+      "RLM-Cascade: Response-Level Speculative Decoding for Cost-Efficient LLM API Serving"
+    ],
+    [
+      "2609.10372",
+      "PACE",
+      "PACE: Perceived-Latency-Aware Cascading Service Routing and Filler Control for QoE-Efficient Retrieval-Augmented Dialogue Serving"
+    ],
+    [
+      "2610.14686",
+      "Vesta",
+      "Vesta: Queueing-Aware LLM Scheduling for Real-World Workloads"
+    ],
+    [
+      "2611.07928",
+      "ZeroRAG",
+      "ZeroRAG: Adaptive Semantic Peer Routing for Decentralized Retrieval-Augmented Generation"
+    ],
+    [
+      "2607.08116",
+      "MORES",
+      "MORES: Mobile Reasoning-as-a-Service via Distributed LLM Inference-Time Scaling"
+    ],
+    [
+      "2604.02945",
+      "MSAO",
+      "MSAO: Adaptive Modality Sparsity-Aware Offloading with Edge-Cloud Collaboration for Efficient Multimodal LLM Inference"
+    ],
+    [
+      "2611.07093",
+      "Fed-MoE",
+      "Server-Side Sparse Assignment for Federated Mixture-of-Experts"
+    ],
+    [
+      "2603.30035",
+      "NeuralUCB",
+      "Reward-Based Online LLM Routing via NeuralUCB"
+    ],
+    [
+      "2607.23765",
+      "WISERouter",
+      "WISERouter: LLM Routing with Workload Budget Constraint"
+    ],
+    [
+      "2602.02061",
+      "User-Retrials",
+      "Learning to Route and Schedule LLMs from User Retrials via Contextual Queueing Bandits"
+    ],
+    [
+      "2602.03478",
+      "Degenerate-Converge",
+      "When LLM Routers Overpay: The Cost of Strong-Model Preference"
+    ],
+    [
+      "2610.09981",
+      "Routing-Meta-Leak",
+      "Sensitive-Topic Leakage Through LLM Routing Metadata: Measurement and Mitigation"
+    ],
+    [
+      "2609.34712",
+      "RSI-Router",
+      "RSI-Router: Evolving Subtask-Level LLM Routing and Skills for Cost-Efficient Agents"
+    ],
+    [
+      "2609.37362",
+      "RouteFM",
+      "Pretrain Once, Route Anywhere: Towards a Foundation Model for LLM Routing"
+    ]
+  ],
+  "missing": []
+}
