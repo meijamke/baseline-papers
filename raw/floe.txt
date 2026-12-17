@@ -1,0 +1,756 @@
+Floe: Federated Specialization for Real-Time LLM–SLM Inference
+Chunlin Tian
+Kahou Tam
+Yebo Wu
+Shuaihang Zhong
+Li Li
+Nicholas D. Lane
+ChengZhong Xu
+Abstract
+Deploying large language models (LLMs) in real-time systems remains challenging due to their substantial computational demands and privacy concerns.
+We propose Floe, a hybrid federated learning framework designed for latency-sensitive, resource-constrained environments. Floe combines a cloud-based black-box LLM with lightweight small language models (SLMs) on edge devices to enable low-latency, privacy-preserving inference. Personal data and fine-tuning remain on-device, while the cloud LLM contributes general knowledge without exposing proprietary weights. A heterogeneity-aware LoRA adaptation strategy enables efficient edge deployment across diverse hardware, and a logit-level fusion mechanism enables real-time coordination between edge and cloud models.
+Extensive experiments demonstrate that Floe enhances user privacy and personalization. Moreover, it significantly improves model performance and reduces inference latency on edge devices under real-time constraints compared with baseline approaches.
+Index Terms: Federated learning, Privacy-Preserving, Edge-Cloud Collaboration.
+I Introduction
+Large Language Models (LLMs) [1] have become indispensable for natural language processing tasks [2, 3], yet their reliance on centralized cloud infrastructure creates critical challenges in data privacy, latency, and personalized adaptation (Figure 1.1a-1.2a). Federated Language Models [4, 5] address privacy concerns by decentralizing training while maintaining data locality. However, vanilla FedLLM faces three real-world limitations.
+First, proprietary restrictions hinder practical deployment: state-of-the-art LLMs like Gemini Ultra [6] ([1] ([7] remain closed-source due to their immense development investments, with closed-source models consistently outperforming open-source alternatives [7]. Second, hardware constraints limit feasibility: even open-source LLMs (e.g., DeepSeek [8], LLaMA [9]) require prohibitive resources, deploying LLaMA-65B in FP16 precision requires approximately 130 GB of memory, while full-parameter fine-tuning (FFT) exceeds 800 GB [10]. Third, edge heterogeneity complicates training: divergent device capabilities, memory limits, and runtime variance create system-level bottlenecks.
+To address these challenges, federated language model protocols [5] have been proposed, yet they remain fragmented in tackling the full scope of constraints. Existing methods focus on isolated aspects with notable limitations: 1) Parameter-efficient fine-tuning (PEFT) approaches [11, 12] reduce training overhead but require edge devices to store full LLM copies (e.g., billions of parameters), incurring prohibitive memory costs. 2) Compression-based solutions [13, 14, 15] lower resource demands but risk domain knowledge loss due to lossy tuning and require computationally intensive preprocessing [16].
+Moreover, most PEFT-based and compression-based approaches require access to intermediate layer parameters, undermining LLM intellectual property protection.
+3) Cryptography-enhanced frameworks [17, 18, 19, 20] protect model IP through ownership verification but introduce communication overhead and fail to guarantee edge device security against attacks. Although small language models (SLMs) [6, 21] now enable on-device deployment, they lack the advanced capabilities and tool integration (Figure 1.1b-1.2b) inherent to LLMs, which rely on massive training data and computational power. This situation presents a research question: How can we balance performance and privacy through collaborative yet privacy-preserving integration of LLMs and SLMs?
+Designing a high-performance federated language models framework for personalized edge-device customization faces three critical challenges: 1) Privacy-preserving Collaboration: Protecting data and model ownership requires keeping raw user data (edge) and LLM parameters (cloud) private. The challenge lies in harnessing decentralized edge data and compute resources to enhance downstream performance without accessing local data or LLM internals. 2) Model Synergy: LLMs offer strong generalization but are hindered by their massive parameter counts on resource-limited edge devices. Meanwhile, SLMs support on-device inference but lack LLMs’ advanced reasoning and tool integration capabilities. Another key challenge is designing a collaborative framework that merges LLM generalization with SLM task-specific specialization for scalable performance. 3) Heterogeneity-aware Orchestration: Edge environments exhibit system heterogeneity, data heterogeneity, and runtime variance. The third challenge is to orchestrate collaborative training that balances accuracy, efficiency, and robustness under these dynamic constraints.
+In this paper, we propose Floe, an efficient federated language model framework that harmonizes a central cloud-hosted black-box LLM with edge-deployed lightweight SLMs to enhance downstream task performance while ensuring data privacy, LLM intellectual property, and managing edge device resource constraints. As shown in Figure 1.3, Floe operates in two phases: fine-tuning and inference. During fine-tuning, SLMs serve as the global base model, augmented by Low-Rank Adaptation (LoRA) [22, 23] adapters for collaborative parameter aggregation to diversify training data and expand device participation. To address hardware and runtime heterogeneity, Floe introduces heterogeneity-aware adaptive-rank LoRA adapters, which dynamically adjust to varying resource budgets. Additionally, a parameter-free Mixture-of-Experts (MoE) router [24] mitigates data heterogeneity by intelligently routing tasks to specialized experts. In the inference phase, personalized SLMs on resource-constrained devices leverage local user profiles and activity logs, while the cloud LLM provides high-level knowledge (e.g., strategic planning, outlines, and “dark knowledge”). The SLMs then integrate this contextual guidance to generate tailored outputs. Extensive experiments demonstrate the effectiveness and practical feasibility of Floe. To the best of our knowledge, Floe is the first federated language model framework across edge devices while logically protecting LLM intellectual property and user privacy through collaborative LLM-SLM generation. Overall, we highlight our contributions as follows:
+•
+We propose Floe, a federated language model framework that bridges collaboration between cloud-hosted LLMs and edge-deployed SLMs, jointly addressing intellectual property protection, data privacy, and performance enhancement.
+•
+To tackle data/system heterogeneity and runtime variance in edge environments, we design heterogeneity-aware adaptive-rank LoRA adapters and a parameter-free MoE router, balancing model accuracy and training efficiency under resource constraints.
+•
+We evaluate Floe through extensive experiments on real-world edge devices, demonstrating superior accuracy and practical feasibility.
+II Related work
+II-A Large Language Models
+II-A1 Training Process
+Large Language Models (LLMs) [1, 9, 6] achieve remarkable performance through scaling, typically undergoing two-stage training: (1) Auto-regressive pre-training on broad public datasets (e.g., Wikipedia, web texts) to acquire general knowledge, and (2) supervised fine-tuning on domain-specific data (e.g., medical [25], legal [26], financial [3]) for downstream task specialization. However, public datasets suffer from quality limitations, require extensive curation, and risk depletion by 2026 [27], prompting reliance on privately-held data for LLM advancement. While individual parties often possess limited data, collaborative aggregation across distributed private datasets could unlock unprecedented LLM capabilities.
+II-A2 Inference Process
+The inference pipeline of LLMs follows a structured process from input to output generation [28, 29, 30, 31], as illustrated in Figure 2: (1) Tokenization : Raw text is encoded into token IDs. (2) Model Inference : The model iteratively predicts next-token probability distributions. (3) Decoding : Logits are processed via greedy selection, sampling [9], or advanced strategies to balance diversity and quality. (4) Termination : Generation stops upon reaching a token limit or end token. While closed-source LLMs restrict parameter access, their APIs (e.g., OpenAI API [29]) expose logits for downstream use. Recent works [32, 28, 33] demonstrate that ensembling logits from multiple models improves performance. For instance, Contrastive Decoding [34] enhances outputs by selecting tokens that maximize log-likelihood gaps between expert and amateur models. This raises a critical question: Can we fine-tune LLMs during decoding by modifying logits without accessing black-box model parameters?
+II-B Federated Fine-tuning of LLMs
+Federated Learning (FL) [35] enables privacy-preserving collaborative model training across decentralized devices. Its standard workflow comprises four phases: (1) global model broadcasting from server to clients, (2) local client-side training, (3) model update aggregation from clients to server, and (4) server-side global model updating. To address data scarcity and enhance LLM generalization in downstream tasks, recent studies [11, 12, 36, 37] have explored FL-based LLM fine-tuning, leveraging distributed private data while maintaining data locality.
+However, existing solutions tend to decouple the issue, concentrating only on specific aspects. Effectively fine-tuning a black-box LLM across multiple devices in real-world scenarios should satisfy the following design requirements.
+II-B1 Memory constraints and model ownership
+Full parameter fine-tuning (FFT) of LLMs imposes prohibitive resource requirements, exemplified by LLaMA-65B’s 800GB memory demand for training [9, 10, 38, 39]. As shown in Table I, edge devices face severe computational constraints compared to server-grade GPUs, rendering FFT impractical in decentralized settings. To address this challenge, parameter-efficient fine-tuning (PEFT) methods have emerged, which freeze pre-trained LLM weights and adapt only lightweight modules during federated training. Representative approaches include prompt-based tuning (e.g., PromptFL [40], FedSP[41]) and LoRA (e.g., FederatedScope-LLM [11], FedIT [42]). While these techniques reduce computational overhead and communication costs, deploying LLMs during training remains memory-intensive for edge devices. For instance, even in FP16 precision, LLaMA-65B requires 130GB for model weights, and LLaMA-7B consumes 14GB, exceeding the capacity of most edge hardware. Second, these approaches inherently require “white-box” access to the full model parameters to apply the LoRA adapters, making them incompatible with the proprietary, black-box LLMs that dominate the state-of-the-art.
+Compression-based [13, 14, 43, 44] and model-splitting [45, 46, 47] approaches reduce resource demands but require white-box access to model parameters or transfer intermediate activations, thereby compromising intellectual property protection and introducing additional privacy risks.
+Furthermore, these methods require access to intermediate layer parameters, failing to protect LLM intellectual property. Cryptographic solutions like FedIPR [20] propose watermarking-based ownership verification, but introduce communication overheads and cannot guarantee edge-device security against attacks.
+As shown in Table II, while SLMs enable edge deployment with superior performance in specialized domains (e.g., AceMath-7B-Instruct [48] achieves 63.37% on MATH[49]), they underperform in general tasks (BBH: 29.99%, MMLU: 26.48%) due to limited capacity and training data. In contrast, LLMs retain superior general knowledge but cannot be locally deployed on memory-constrained devices. This dichotomy motivates Floe, which harmonizes both architectures for lightweight, privacy-preserving, and high-performance federated language models.
+II-B2 Data heterogeneity
+presents a significant challenge in FL [53, 54], which hinders statistical efficiency. For traditional discriminative tasks, data heterogeneity usually refers to the in-domain (ID) data distribution across different clients. To address these issues, several strategies have been proposed in traditional FL, FedProx [55] enhances the stability of the FL process through the addition of a proximal term. Favor [56] employs an estimation of data distribution based on discrepancies in uploaded model weights, utilizing statistical utility (non-IID level) as a criterion for selecting a high-quality subset of devices. Recent studies [57] indicate that architectures based on self-attention, such as Transformers, exhibit enhanced robustness to distribution shifts, thereby improving FL performance. As illustrated in Figure 3, we explore the fine-tuning of Llama-7B using CodeAlpaca [11, 58] across various Non-IID levels, evaluated via the Humaneval [59] benchmark. We employ a Latent Dirichlet Allocation (LDA) based partition strategy to simulate data heterogeneity. The levels Non-IID (1,2,3) correspond to Dirichlet concentration parameters of [60]) to evaluate the task embeddings on the multi-takes dataset Flan [61]. Figure 6 presents a heatmap that visualizes the similarity of task embeddings across different tasks. The results indicate that embeddings within the same domain exhibit higher similarity, highlighting the presence of data heterogeneity across different tasks. This underscores the need for Floe to reconcile two priorities: (1) leveraging cross-domain commonalities through federated learning, and (2) accommodating device-specific characteristics via personalization, thereby mitigating data heterogeneity’s impact on model performance and efficiency.
+II-B3 System heterogeneity
+arising from performance and efficiency variations across diverse hardware platforms, is especially pronounced in edge environments with thousands of distinct System-on-Chips that exhibit heterogeneous compute and storage capabilities.
+Profiling results (Figure 4) reveal three observations: (1) hardware disparities significantly affect latency; (2) foreground workloads exacerbate runtime variance; and (3) LoRA rank selection introduces non-trivial computational trade-offs. These findings motivate our heterogeneity-aware rank adaptation.
+Traditional approaches [62, 54, 63] address system heterogeneity through device selection strategies but fail to reduce per-device training overhead. For LLMs, high memory demands further restrict eligible device pools. Recent methods [64, 65] propose dynamic model compression: ZeroFL [64] partitions weights into active/inactive subsets for inference and sparse updates during backpropagation, while FedMef [65] preserves post-pruning accuracy via budget-aware parameter extrusion. However, as discussed in Section II-B1, compression introduces additional computational overhead, degrades domain-specific knowledge, and undermines privacy through intermediate parameter exposure. In contrast, SLMs mitigate these challenges by streamlining architectures and training data to focus on core task requirements. This motivates Floe to develop an adaptive heterogeneity-aware mechanism that dynamically accommodates system heterogeneity and runtime variance while maintaining model performance and privacy.
+III Floe: Fine-tuning Phase
+We now discuss how we leverage the derived principles to design a high-performance federated language model fine-tuning framework. Specifically, we first introduce the architecture and overall workflow of Floe. After that, we discuss each component in detail.
+III-A System Overview
+Figure 6 depicts Floe’s federated fine-tuning architecture, which adopts a client-server design with specialized small language models (SLMs) deployed on edge devices (data owners). The process comprises four key stages: ➊ To minimize tuning overhead and communication costs, LoRA modules are used as the collaborative fine-tuning component. ➋ Heterogeneity Adaptation: Each device freezes its SLM parameters and dynamically adjusts its LoRA trainer within local memory/latency constraints to accommodate hardware and runtime variance. ➌ Model Upload: After local training, devices upload their personalized LoRA modules (encoding task-specific adaptations) to the central server. ➍ Hierarchical Aggregation: The server clusters LoRA modules based on embedding similarity, and aggregates them via a task-specific aggregator to update the global LoRA module.
+III-B Heterogeneity-aware LoRA Trainer
+The participating devices in federated fine-tuning often exhibit heterogeneous hardware configurations (e.g., varying compute capabilities and memory budgets) and runtime variances.
+Consequently, a uniform configuration cannot efficiently accommodate heterogeneous devices. While 1B-3B SLMs are classified as ’small’ relative to cloud LLMs, performing FFT on them remains infeasible for edge hardware due to excessive memory overheads. Aligning with LoRA’s resource-dependent design philosophy, we employ a heterogeneity-aware LoRA trainer to bridge this gap, ensuring feasibility and maximizing participation across constrained edge devices.
+In vanilla LoRA, low-rank matrices A (initialized with Kaiming Uniform [66]) and B (zero-initialized) are sequentially applied to each layer to adapt residual weights. The forward computation is defined as:
+(1)
+where
+(2)
+subject to two constraints: 1) Memory Budget: [62, 54]). The function PredictLatency(r) is implemented as a look-up table (LUT) based on the offline profiling data. This allows the trainer to directly retrieve the pre-measured training duration for the specific device and rank, ensuring precise deadline compliance.
+To intuitively illustrate the dynamic rank adaptation, we present the selection decision boundaries in Figure 7. This adaptive design ensures efficient resource utilization while maintaining training progress synchronization across heterogeneous edge devices. It is orthogonal to compression-like methods, enabling further reduction in additional parameters and computation overhead.
+To regulate local data leakage, Floe can employ configurable Local Differential Privacy [67, 68, 69]. Gaussian noise is injected into the aggregated updates to satisfy differential privacy. The perturbed gradient is given by [67, 68]. Higher noise (
+III-C Task-specific Router/Aggregator
+To address cross-task heterogeneity under privacy and resource constraints, we design a task-specific LoRA aggregation strategy that extends beyond naive averaging. Each LoRA module
+(3)
+To quantify functional divergence and form semantically coherent groups, we adopt a clustering-based aggregation mechanism. We first apply a k-means clustering algorithm to the embeddings
+(4)
+Unlike traditional federated methods that enforce a single shared model across diverse clients, this clustered aggregation preserves per-task specialization while mitigating negative transfer, especially under non-IID conditions and misaligned user intents (see Section II-B2). As visualized in Figure 6, this method produces efficient, task-specific updates well-suited for federated LLM fine-tuning under privacy constraints.
+While Floe currently utilizes a deadline-based synchronous protocol, the framework naturally supports asynchronous extension to handle extreme device unavailability.
+Unlike global model aggregation which blocks for all clients, Floe’s Task-Specific Aggregator allows for Cluster-wise Asynchronous Updates. The server can update a specific cluster center staleness-aware weighting mechanism is introduced. Let 4 with a time-decayed weighted aggregation:
+(5)
+where
+III-D Convergence Analysis
+We provide a theoretical guarantee for Floe’s training process. Since Floe employs a clustering-based aggregation strategy, we analyze the convergence within a specific task cluster
+III-D1 Assumptions
+We adopt standard assumptions for non-convex Federated Learning:
+•
+Assumption 1 (L-Smoothness):
+•
+Assumption 2 (Bounded Variance): Stochastic gradients are unbiased with bounded variance
+•
+Assumption 3 (Bounded Dissimilarity): The non-IID degree is bounded by
+•
+Assumption 4 (Rank Approximation Error): The adaptive LoRA rank
+III-D2 Main Result
+Let
+Theorem 1.
+(Convergence). Under Assumptions 1-4, if
+(6)
+Proof:
+We start with the
+(7)
+The error term decomposes into the standard stochastic variance Task-Specific Aggregator explicitly minimizes
+IV Floe: Inference Phase
+This section describes the Floe inference pipeline, which seamlessly integrates: Cloud-hosted LLMs leverage their broad generalization capabilities for high-level knowledge, and on-device SLMs specialize in privacy-sensitive user instructions via local context adaptation. To optimize performance in heterogeneous task environments, we propose a parameter-free MoE router that dynamically merges LoRA modules, enabling adaptive task routing without introducing additional trainable parameters.
+IV-A Privacy Detector
+To ensure that sensitive prompts never reach the cloud LLM, Floe deploys a lightweight on-device Privacy Detector. Executing ahead of the router in Figure 8, it decides—within sub-millisecond latency—whether a request must remain on the local SLM.
+The detector is a two-stage heuristic tuned for speed and coverage. Stage 1: applies rule-based screening: regular expressions catch numeric identifiers (phone numbers, credit-card numbers, national IDs) while a compact named-entity list flags tokens tied to health, finance, location, or family relations. the privacy flag is set to true, and the prompt bypasses the cloud.
+Prompts that clear Stage 1 enter Stage 2, a semantic back-off. The text is embedded with the BGE-base model [60]; cosine similarity is then computed against five centroids covering location and user-profile domains. Scores above the tuned threshold
+IV-B Prompt-wise MoE-based Router Plugin
+In practical settings, the assumption that a single, universal solution—such as directly averaging the LoRA modules for all downstream tasks—will suffice is inadequate. This inadequacy arises because end-user requests span a diverse range of prompts, each associated with distinct tasks. Consequently, as shown in Figure 9, an MoE [24] router has been developed to dynamically and effectively merge LoRA modules for each mixed-task prompt. This approach significantly extends the plug-and-play capabilities of Floe.
+An MoE layer comprises a router network, denoted as
+(8)
+where [70], Switch Transformer [71]), we propose a parameter-free, prompt-driven router tailored for edge deployment. This design eliminates additional training and synchronization overhead, enabling efficient specialization without compromising latency or memory budgets. Given a mixed-task prompt
+(9)
+This static, pre-computed embedding
+(10)
+and applies a softmax to derive the gating weights:
+(11)
+This method has three key advantages for real-world deployment: (1) No communication overhead—gate weights need not be learned or synchronized;
+(2) Low latency—matching completes in under 1 ms on Jetson-class devices;
+(3) Interpretability—each LoRA expert aligns with a known domain (e.g., medical, legal), supporting transparent, domain-specific control.
+Moreover, when downstream tasks evolve or new domains emerge, traditional MoE requires expensive retraining of the router. In contrast, our soft MoE enables flexible plug-and-play updates—experts can be added, removed, or replaced without modifying or retraining the core routing mechanism.
+IV-C Logit-level LLM–SLM Alignment
+To leverage complementary strengths, Floe performs logit-level fusion between the cloud LLM (general knowledge) and the on-device SLM (personalized context). For each decoding step
+(12)
+where
+(13)
+where
+(14)
+where
+(15)
+This logit-level interpolation preserves the general reasoning capability of the LLM while incorporating user-specific adaptations from the SLM, without exposing proprietary model parameters or transmitting raw private data.
+IV-D Real-Time Robustness and Fallback Strategy
+While the hybrid LLM-SLM architecture leverages global knowledge from the cloud, reliance on remote logits inevitably introduces dependencies on network stability and API availability. To ensure strict real-time guarantees despite these external variances, Floe employs a two-tier mitigation strategy.
+First, the Privacy Detector serves as a natural traffic offloader. By processing privacy-sensitive and often latency-critical user instructions (e.g., personal context management) entirely on the edge, Floe insulates the most frequent user interactions from network jitter.
+Second, for non-private queries that require cloud collaboration, we introduce a timeout-based fallback mechanism to mitigate tail latency. During the token-wise generation, the on-device SLM and cloud LLM inference occur in parallel. If the cloud logits 15. This effectively enables the system to “fall back” to the local SLM prediction for the current token, prioritizing fluid user experience over global knowledge integration when network conditions degrade. This mechanism also optimizes cost efficiency by preventing indefinite waiting times and effectively managing API quota consumption.
+V Experiment
+V-A Experiment Setup
+V-A1 Infrastructure
+We deploy Floe on a server–client testbed consisting of one NVIDIA A40 GPU (server) and 15 heterogeneous Jetson devices (clients, 10 Jetson Nano and 5 Jetson Orin NX). Background workloads are injected to simulate runtime variance [72, 73]. We utilize Codecarbon [74] for tracking latency and energy consumption during the fine-tuning process.
+V-A2 Models and Datasets
+To validate Floe’s performance and efficiency, we adopt a hybrid experimental setup combining commercial API-based and open-source models. For closed-source LLMs, we use GPT-4-Turbo [1] as the cloud-hosted backbone and fine-tune lightweight edge SLMs (TinyLlama [75]) for personalized adaptation. For open-source experiments, we deploy Gemma-7B [6] as the server-hosted LLM and Gemma-2B as the collaborative SLM. Our evaluation leverages two datasets: (1) CoGenesis [76], a real-world user interaction dataset for privacy-sensitive tasks partitioned by User IDs to reflect real-world data islands, and (2) Flanv2 [61], a multi-task benchmark spanning 10 distinct clusters [77] which are distributed across clients to simulate task-level non-IID heterogeneity: Struct-to-Text Conversion, Translation, Commonsense Reasoning, Sentiment Analysis, Closed-Book QA, Paraphrase Detection, Coreference Resolution, Reading Comprehension, Commonsense-Enhanced Reading Comprehension, Natural Language Inference.
+V-A3 Evaluation Metrics
+We assess Floe through two critical dimensions:
+(1) Downstream Task Performance: Using the Big-Bench Hard (BBH) [78] benchmark, which contains 23 challenging multi-domain reasoning tasks from the BIG-Bench suite, we measure the customized model’s world knowledge and problem-solving capabilities. Results on CoGenesis are validated using its dedicated test set.
+(2) System Efficiency: We quantify latency and energy consumption using the WikiText2 [79] dataset, reflecting real-world deployment constraints on edge devices.
+V-A4 Baselines
+We compare Floe with the following baselines for evaluation purposes.
+(1) SLM-base  [6]: Directly evaluates the untuned small open-source Gemma-2B on the BBH benchmark.
+(2) SLM-Local: Local device (data owner) uses a single LoRA module to independently fine-tune the Gemma-2B model using its private dataset, without any coordination, then evaluated on BBH benchmark.
+(3) SLM-FedAvg  [80]:
+Using Gemma-2B as the global model, each local device independently trains LoRA modules on its own data. The server then applies the federated averaging method to directly average the updated LoRA parameters from all devices.
+(4) SLM-FedProto  [81]: To address data heterogeneity by mitigating the divergence between local and global class prototypes, thereby aligning the locally generated prototypes with their global counterparts.
+(5) LLM-base  [6]: The untuned Gemma-7B model is directly evaluated on the BBH benchmark.
+(6) LLM-FedAvg: Using Gemma-2B as the proxy model, and Gemma-7B as the base LLMs. After local tuning, the server (model owner) directly merges all updated LoRA with equal weight. Subsequently, the server employs proxy inference to evaluate the performance on the BBH dataset benchmark.
+(7) LLM-FedMoE  [82]:
+To address the issue of assigning equal importance to all LoRA parameters, a router network comprising a dense layer with trainable parameters is used. This network evaluates the importance of each LoRA and selects the top-3 most significant LoRA modules for the corresponding inputs.
+V-A5 Hyperparameter Settings and Reproducibility
+For local training, we train each LoRA module according to Stanford-Alpaca [83] format on NVIDIA Jetson Nano for a spectrum of tasks with 3 epochs. We set the learning rate to
+V-B Overall Performance
+RQ1: Can Floe effectively proxy fine-tune closed-source LLMs using smaller models while maintaining excellent performance on multi-task downstream inputs?
+Table III presents the overall comparison results of all schemes evaluated on the multi-task benchmark (BBH). It is evident that Floe significantly outperforms other baselines across various tasks. Notably, Floe improves performance accuracy by 14.2% compared to the standard small model and by 3.6% over the conventional LLM. Moreover, Floe proves particularly effective in handling complex mixed-task inputs, outperforming FedAvg by 2.6% and FedMoE by 1.3%.
+Unlike traditional models, obtaining even small accuracy improvements for LLMs can require significant training overhead.
+Floe’s gain is achieved with significantly lower system cost.
+As shown in Table IV, the hybrid system (LLM + SLM) outperforms standalone models in most tasks. For instance, combining GPT-4-turbo with an SLM achieves scores of 7.84 in Instructions and 7.65 in Paper Abstracts, surpassing both vanilla GPT-4-turbo (6.46/7.94) and TinyLlama-1.1B (7.66/7.32). Notably, GPT-3.5-turbo paired with an SLM exceeds GPT-4-turbo’s standalone performance in Emails (6.43 vs. 3.79). While TinyLlama-1.1B outperforms GPT-3.5-turbo in Instructions and Paper Abstracts, hybrid systems further amplify performance, particularly in Emails, likely due to the SLM’s ability to refine domain-specific nuances. These results validate the hybrid architecture’s ability to balance scalability (LLMs) and efficiency (SLMs) for edge deployments.
+The key factor driving this performance is that Floe utilizes smaller models to fine-tune on local data, employing logit offset to proxy fine-tune inaccessible black-box LLMs. Additionally, Floe incorporates personalized LoRA modules to address data heterogeneity across different tasks, offering a more tailored approach compared to the generic one-for-all solution. Furthermore, Floe uses a prompt-wise MoE-based router to effectively handle the properties of diverse real-world requests.
+V-C System Effectiveness
+RQ2: How does Floe enhance system efficiency, particularly in reducing training energy consumption and latency?
+To evaluate the system efficiency of Floe, we examine the detailed statistics of different compression methods, including average model performance on BBH benchmark, perplexity, memory requirements, parameters, MACs (multiply accumulate operations), communication and computation latency, and energy consumption. The experiments are conducted on WikiText-2 and are executed on NVIDIA A40 for vanilla Gemma-7B, and NVIDIA Jetson Nano for other models, monitoring both energy consumption and duration with the Monsoon Power Monitor. 20% and 50% denote the model compression ratios; subsequently, the compressed models are deployed as global collaborative models for training.
+As shown in Figure 10, compared to traditional model compression, Floe only needs fewer parameters to fine-tune while occupying less memory footprint and obtaining the highest accuracy.
+The underlying driver is that traditional methods broadcast a lossy version as the shared model, yet the required memory remains significantly large. Meanwhile, the small model effectively speeds up the overall runtime, and Floe achieves significant energy savings. Assuming a network bandwidth of 100MBps, Floe reduces 99% upload and download latency, due to its compact size and the efficient use of LoRA modules. This reduction is particularly beneficial for clients with limited network capacity.
+It is also extremely user-friendly for resource-constrained devices, particularly those powered by batteries. Notably, while model compression enhances privacy by not exposing full parameters, it still necessitates access to all model parameters during the compression process.
+This highlights Floe benefits in boosting system efficiency and resource optimization, offering a practical solution for deploying advanced machine learning in resource-constrained environments.
+V-D Ablation Study
+To explore the impact of the distinct modules of Floe, we develop three model variants: (1)
+RQ3: What impact does the device-specific model pruner have on the heterogeneity memory budgets?
+Taking a closer look at the strategies employed by the device-specific pruner, Figure 11 illustrates the model fine-tuning scenarios on hardware-heterogeneous edge devices. As shown in Figure 11 left, i.e., 11 right, by adaptive rank of the model following the memory budgets of the edge devices, the range of available devices of deployment is expanded. This enhancement boosts the robustness and scalability of Floe, expanding its utility across a broader array of resource-constrained environments.
+RQ4: What impact do the personalized LoRA scheme and MoE router have on the heterogeneity data and mixed-task inputs?
+As shown in Figure 12, we present the performance magnitudes of
+RQ5: Can Floe generalize to open-source and closed-source model pairs?
+To validate Floe’s adaptability beyond the Gemma family, we extended our evaluation to the state-of-the-art Llama-3 ecosystem and the closed-source Gemini-1.5-Flash API. As detailed in Table V, pairing the server-hosted Llama-3.1-70B with edge-optimized Llama-3.2 models reveals that performance gains scale with local capacity: the 3B model achieves a substantially higher boost (+5.6%) compared to the 1B variant (+3.3%), suggesting that stronger local experts can more effectively leverage global logits. Furthermore, the framework demonstrates robust compatibility with external APIs, delivering consistent improvements (+2.6%) even when utilizing the lightweight Gemini-1.5-Flash backend, thereby confirming Floe’s effectiveness across diverse open-source and proprietary architectures.
+V-E Hyperparameter Sensitivity
+Number of experts. To thoroughly investigate the relationship between model performance and the number of LoRA modules, we systematically vary the quantity of LoRA components during proxy inference and evaluate their downstream task performance on the challenging BBH benchmark. As illustrated in Figure 14, increasing the number of LoRA modules generally correlates with measurable improvements in task outcomes, demonstrating a clear trend toward enhanced model capability. This phenomenon can be explained by the increased architectural flexibility afforded by a larger pool of LoRA modules, which creates an expanded configuration space for dynamic parameter adaptation. Specifically, the greater diversity of low-rank matrices enables more precise specialization of neural network pathways in response to the heterogeneous input distributions characteristic of mixed-task scenarios.
+The observed performance gains stem from two synergistic mechanisms: (1) The expanded module pool allows the router network to select task-optimal combinations of LoRA components, effectively creating a hierarchical adaptation process where different sub-modules specialize in distinct input patterns or knowledge domains. (2) The increased configuration granularity prevents the parameter interference issues common in monolithic adaptation approaches, as specialized LoRA modules can independently adjust their rank-decomposed weightings without disrupting other functional components. This modular architecture not only enhances adaptability to complex input structures but also maintains parameter efficiency by focusing computational resources on task-critical pathways.
+Routing alignment accuracy. To explicitly evaluate the decision-making quality of the MoE-Router (beyond downstream perplexity), we measured its routing alignment accuracy. We mapped the BBH tasks into the discovered latent cluster domains (e.g., Logical Reasoning, Knowledge, Linguistics) and tracked the Top-1 expert selection frequency. The router achieves an average alignment accuracy of 87.6% across all tasks. Specifically, for distinct domains like “Boolean Expressions” and “Object Counting,” the routing accuracy exceeds 92%, indicating high stability. Misclassifications primarily occur in ambiguous tasks (e.g., “Date Understanding”), yet the soft-gating mechanism mitigates this by blending experts, preventing catastrophic performance drops.
+Dynamic reweighting. To decode the decision logic of the alignment network, Fig. 13 visualizes the distribution of fusion weights Specialization Hypothesis: the fine-tuned SLM typically yields lower entropy (higher confidence) than the zero-shot Cloud LLM. Consequently, the network prioritizes the local expert for domain-specific tokens, while reserving the Cloud LLM (
+Impact of Network Latency
+To empirically validate the robustness of token-level communication, we evaluated the end-to-end generation latency on a Jetson Orin NX device while simulating varying network Round-Trip Times (RTT) ranging from 0ms to 500ms. As illustrated in Figure 16,
+for masked region (RTT
+V-F Privacy Evaluation
+We evaluate the effectiveness of the two-stage privacy detector described above using a labeled subset of the CoGenesis dataset, consisting of 3,000 real-world prompts annotated as either sensitive (e.g., containing personal-related content) or non-sensitive. The detector achieves an F1 score of 94.3%, with 97.1% precision and 91.7% recall, demonstrating strong accuracy in privacy classification.
+Importantly, over 93% of prompts identified as sensitive are correctly routed to the on-device SLM, fully bypassing the cloud LLM and preventing any personal data from leaving the edge. These results validate the design of the detector: the rule-based Stage 1 offers low-latency coverage of explicit entities (e.g., phone numbers, medical terms), while the semantic Stage 2 reliably captures paraphrased or implicit privacy cues via cosine similarity to category centroids. This combination ensures both efficiency and robustness in privacy-sensitive prompt routing.
+V-G Case Study
+RQ7: How does Floe perform in practice inputs compared to the vanilla models?
+We present a comparative analysis of output samples generated Floe. As demonstrated in the case studies of Figure 15, Floe consistently produces responses that surpass baseline models across multiple quality dimensions. Specifically, the generated text exhibits enhanced fluency through more natural syntactic structures, improved relevance via precise contextual alignment with input prompts, and increased informativeness characterized by richer detail density and conceptual depth. This performance advantage stems from our novel methodology that synergistically combines two key innovations: (1) Proxy fine-tuning enables effective knowledge distillation by leveraging federated learning principles, where the small-scale model acts as a local knowledge integrator that captures task-specific patterns while preserving privacy constraints. This process creates a robust initialization point for subsequent adaptation. (2) The prompt-wise MoE routing mechanism implements dynamic architecture selection, wherein a trainable router network adaptively activates the most appropriate LoRA modules based on input characteristics. This granular parameter-efficient approach allows precise control over knowledge fusion from different expert modules, resulting in optimized output quality without compromising computational efficiency. The combination of these techniques creates a hierarchical knowledge transfer framework that enhances both the semantic coherence and functional adaptability.
+VI Limitations
+Despite its promising results, Floe still faces several important limitations. (1) The two-stage Privacy Detector is a heuristic, not a formal privacy guarantee. As identified in our evaluation (Section V.F), the detector achieves 91.7% recall, which implies that a percentage of sensitive queries may be misclassified as “General Task Requests”. In such cases, this sensitive information would be unintentionally leaked to the cloud-hosted LLM. There is an inherent trade-off in tuning the detector’s similarity threshold (
+VII Conclusion
+This paper introduces Floe, a high-performance federated learning framework that synergizes cloud-hosted black-box LLMs with edge-deployed lightweight SLMs to address privacy preservation, resource constraints, and model ownership challenges in decentralized LLM fine-tuning and inference. The framework ensures data privacy and minimizes memory overhead by retaining sensitive user data and personalization on edge devices, while leveraging the LLM’s general knowledge through a novel logits-based coordination mechanism. To accommodate edge hardware diversity, Floe employs a heterogeneity-aware LoRA fine-tuning strategy that dynamically adapts model parameters to varying resource budgets. Additionally, a parameter-efficient prompt-wise MoE router enhances adaptability to diverse input distributions.
+Unlike prior approaches that focus solely on accuracy, Floe offers a deployment-friendly and scalable solution, making it well-suited for real-time, privacy-critical applications on resource-constrained devices.
+Acknowledgments
+This research received support from the Science and Technology Development Fund of Macau (0107/2024/RIA2), Joint Science and Technology Research Project with Hong Kong and Macau in Key Areas of Nansha District’s Science and Technology Plan (EF2024-00180-IOTSC) and the Multi-Year Research Grant of University of Macau (MYRG-GRG2023-00211-IOTSC-UMDF, MYRG-GRG2024-00180-IOTSC). Please ask Dr. Li Li (llili@um.edu.mo) for correspondence.
+References
+[1]
+OpenAI (2023)
+GPT-4 technical report.
+CoRR abs/2303.08774.
+External Links: Link,
+Document,
+2303.08774
+Cited by: §I,
+§II-A1,
+§V-A2.
+[2]
+microsoft
+Your Everyday AI Companion — Microsoft Bing.
+Microsoft.
+Note: https://www.bing.com/new
+Cited by: §I.
+[3]
+S. Wu, O. Irsoy, S. Lu, V. Dabravolski, M. Dredze, S. Gehrmann, P. Kambadur, D. S. Rosenberg, and G. Mann (2023)
+BloombergGPT: A large language model for finance.
+CoRR abs/2303.17564.
+External Links: Link,
+Document,
+2303.17564
+Cited by: §I,
+§II-A1.
+[4]
+W. Kuang, B. Qian, Z. Li, D. Chen, D. Gao, X. Pan, Y. Xie, Y. Li, B. Ding, and J. Zhou (2024)
+Federatedscope-llm: a comprehensive package for fine-tuning large language models in federated learning.
+In Proceedings of the 30th ACM SIGKDD Conference on Knowledge Discovery and Data Mining,
+pp. 5260–5271.
+Cited by: §I.
+[5]
+Y. Wu, C. Tian, J. Li, H. Sun, K. Tam, Z. Zhou, H. Liao, Z. Guo, L. Li, and C. Xu (2025)
+A survey on federated fine-tuning of large language models.
+External Links: 2503.12016,
+Link
+Cited by: §I,
+§I.
+[6]
+T. Mesnard, C. Hardin, and R. Dadashi (2024)
+Gemma: open models based on gemini research and technology.
+CoRR abs/2403.08295.
+External Links: Link,
+Document,
+2403.08295
+Cited by: §I,
+§I,
+§II-A1,
+§V-A2,
+§V-A4.
+[7]
+S. U. HAI (2024)
+AI index: state of ai in 13 charts.
+External Links: Link
+Cited by: §I.
+[8]
+DeepSeek-AI (2024)
+DeepSeek-v3 technical report.
+External Links: 2412.19437,
+Link
+Cited by: §I.
+[9]
+H. Touvron, T. Lavril, G. Izacard, X. Martinet, M. Lachaux, T. Lacroix, B. Rozière, N. Goyal, E. Hambro, F. Azhar, A. Rodriguez, A. Joulin, E. Grave, and G. Lample (2023)
+LLaMA: Open and Efficient Foundation Language Models.
+arXiv e-prints, pp. arXiv:2302.13971.
+External Links: Document,
+2302.13971
+Cited by: §I,
+§II-A1,
+§II-A2,
+§II-B1.
+[10]
+K. Lv, Y. Yang, T. Liu, Q. Gao, Q. Guo, and X. Qiu (2023)
+Full parameter fine-tuning for large language models with limited resources.
+arXiv preprint arXiv:2306.09782.
+Cited by: §I,
+§II-B1.
+[11]
+W. Kuang, B. Qian, Z. Li, D. Chen, D. Gao, X. Pan, Y. Xie, Y. Li, B. Ding, and J. Zhou (2023)
+FederatedScope-llm: A comprehensive package for fine-tuning large language models in federated learning.
+CoRR abs/2309.00363.
+External Links: Link,
+Document,
+2309.00363
+Cited by: §I,
+§II-B1,
+§II-B2,
+§II-B.
+[12]
+T. Fan, Y. Kang, G. Ma, W. Chen, W. Wei, L. Fan, and Q. Yang (2023)
+FATE-LLM: A industrial grade federated learning framework for large language models.
+CoRR abs/2310.10049.
+External Links: Link,
+Document,
+2310.10049
+Cited by: §I,
+§II-B.
+[13]
+G. Xiao, J. Lin, and S. Han (2023)
+Offsite-tuning: transfer learning without full model.
+CoRR abs/2302.04870.
+External Links: Link,
+Document,
+2302.04870
+Cited by: §I,
+§II-B1.
+[14]
+Z. Yao, R. Y. Aminabadi, M. Zhang, X. Wu, C. Li, and Y. He (2022)
+ZeroQuant: efficient and affordable post-training quantization for large-scale transformers.
+In Advances in Neural Information Processing Systems 35: Annual Conference
+on Neural Information Processing Systems 2022, NeurIPS 2022, New Orleans,
+LA, USA, November 28 - December 9, 2022,  S. Koyejo, S. Mohamed, A. Agarwal, D. Belgrave, K. Cho, and A. Oh (Eds.),
+External Links: Link
+Cited by: §I,
+§II-B1.
+[15]
+Y. Zhao, H. Xie, Z. Wang, C. Tian, L. Li, Y. Zhu, R. P. Martins, C. Chan, and M. Zhang (2025)
+A one-shot floating-point compute-in-memory macro featuring pvt robustness and mismatch tolerance for edge llms.
+In 2025 IEEE Custom Integrated Circuits Conference (CICC),
+Vol. , pp. 1–3.
+External Links: Document
+Cited by: §I.
+[16]
+X. Ma, G. Fang, and X. Wang (2023)
+Llm-pruner: on the structural pruning of large language models.
+Advances in neural information processing systems 36, pp. 21702–21720.
+Cited by: §I.
+[17]
+S. Shao, W. Yang, H. Gu, J. Lou, Z. Qin, L. Fan, Q. Yang, and K. Ren (2022)
+FedTracker: furnishing ownership verification and traceability for federated learning model.
+CoRR abs/2211.07160.
+External Links: Link,
+Document,
+2211.07160
+Cited by: §I.
+[18]
+J. Zhang, X. Cheng, W. Wang, L. Yang, J. Hu, and K. Chen (2023)
+FLASH: towards a high-performance hardware acceleration architecture for cross-silo federated learning.
+In 20th USENIX Symposium on Networked Systems Design and Implementation,
+NSDI 2023, Boston, MA, April 17-19, 2023,  M. Balakrishnan and M. Ghobadi (Eds.),
+pp. 1057–1079.
+External Links: Link
+Cited by: §I.
+[19]
+S. Sav, A. Pyrgelis, J. R. Troncoso-Pastoriza, D. Froelicher, J. Bossuat, J. S. Sousa, and J. Hubaux (2021)
+POSEIDON: privacy-preserving federated neural network learning.
+In 28th Annual Network and Distributed System Security Symposium, NDSS
+2021, virtually, February 21-25, 2021,
+External Links: Link
+Cited by: §I.
+[20]
+L. Fan, B. Li, H. Gu, J. Li, and Q. Yang (2021)
+FedIPR: ownership verification for federated deep neural network models.
+CoRR abs/2109.13236.
+External Links: Link,
+2109.13236
+Cited by: §I,
+§II-B1.
+[21]
+G. Team, R. Anil, S. Borgeaud, J. Alayrac, J. Yu, R. Soricut, J. Schalkwyk, A. M. Dai, A. Hauth, K. Millican, et al. (2023)
+Gemini: a family of highly capable multimodal models.
+arXiv preprint arXiv:2312.11805.
+Cited by: §I.
+[22]
+E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang, and W. Chen (2022)
+LoRA: low-rank adaptation of large language models.
+In The Tenth International Conference on Learning Representations, ICLR
+2022, Virtual Event, April 25-29, 2022,
+External Links: Link
+Cited by: §I.
+[23]
+C. Tian, Z. Shi, Z. Guo, L. Li, and C. Xu (2024)
+Hydralora: an asymmetric lora architecture for efficient fine-tuning.
+Advances in Neural Information Processing Systems 37, pp. 9565–9584.
+Cited by: §I.
+[24]
+R. A. Jacobs, M. I. Jordan, S. J. Nowlan, and G. E. Hinton (1991)
+Adaptive mixtures of local experts.
+Neural Comput. 3 (1), pp. 79–87.
+External Links: Link,
+Document
+Cited by: §I,
+§IV-B.
+[25]
+Y. Li, Z. Li, K. Zhang, R. Dan, S. Jiang, and Y. Zhang (2023)
+Chatdoctor: a medical chat model fine-tuned on a large language model meta-ai (llama) using medical domain knowledge.
+Cureus 15 (6).
+Cited by: §II-A1.
+[26]
+J. Cui, Z. Li, Y. Yan, B. Chen, and L. Yuan (2023)
+ChatLaw: open-source legal large language model with integrated external knowledge bases.
+CoRR abs/2306.16092.
+External Links: Link,
+Document,
+2306.16092
+Cited by: §II-A1.
+[27]
+P. Villalobos, J. Sevilla, L. Heim, T. Besiroglu, M. Hobbhahn, and A. Ho (2022)
+Will we run out of data? an analysis of the limits of scaling datasets in machine learning.
+arXiv preprint arXiv:2211.04325.
+Cited by: §II-A1.
+[28]
+OpenAI (2024)
+Using logit bias to alter token probability with the openai api.
+Note: Accessed at https://help.openai.com/en/articles/5247780-using-logit-bias-to-alter-token-probability-with-the-openai-api
+Cited by: §II-A2.
+[29]
+A. Liu, X. Han, Y. Wang, Y. Tsvetkov, Y. Choi, and N. A. Smith (2024)
+Tuning language models by proxy.
+CoRR abs/2401.08565.
+External Links: Link,
+Document,
+2401.08565
+Cited by: §II-A2.
+[30]
+C. Tian, X. Qin, K. Tam, L. Li, Z. Wang, Y. Zhao, M. Zhang, and C. Xu (2025)
+CLONE: customizing llms for efficient latency-aware inference at the edge.
+CoRR abs/2506.02847.
+External Links: Link,
+Document,
+2506.02847
+Cited by: §II-A2.
+[31]
+C. Tian, X. Qin, and L. Li (2024)
+GreenLLM: towards efficient large language model via energy-aware pruning.
+In 2024 IEEE/ACM 32nd International Symposium on Quality of Service (IWQoS),
+Vol. , pp. 1–2.
+External Links: Document
+Cited by: §II-A2.
+[32]
+Z. Dou, X. Wang, J. Hu, and G. Neubig (2019)
+Domain differential adaptation for neural machine translation.
+arXiv preprint arXiv:1910.02555.
+Cited by: §II-A2.
+[33]
+Y. He, Z. Huang, X. Xu, R. S. M. Goh, S. Khan, W. Zuo, Y. Liu, and C. Feng (2024)
+CPT: consistent proxy tuning for black-box optimization.
+arXiv preprint arXiv:2407.01155.
+Cited by: §II-A2.
+[34]
+X. L. Li, A. Holtzman, D. Fried, P. Liang, J. Eisner, T. Hashimoto, L. Zettlemoyer, and M. Lewis (2022)
+Contrastive decoding: open-ended text generation as optimization.
+arXiv preprint arXiv:2210.15097.
+Cited by: §II-A2.
+[35]
+J. Konečný, H. B. McMahan, F. X. Yu, P. Richtárik, A. T. Suresh, and D. Bacon (2016)
+Federated learning: strategies for improving communication efficiency.
+CoRR abs/1610.05492.
+External Links: Link,
+1610.05492
+Cited by: §II-B.
+[36]
+C. Tian, Z. Shi, L. Li, C. Xu, et al. (2024)
+Ranking-based client imitation selection for efficient federated learning.
+In Forty-first International Conference on Machine Learning,
+Cited by: §II-B.
+[37]
+Z. Ning, C. Tian, M. Xiao, W. Fan, P. Wang, L. Li, P. Wang, and Y. Zhou (2024)
+Fedgcs: a generative framework for efficient client selection in federated learning via gradient-based optimization.
+arXiv preprint arXiv:2405.06312.
+Cited by: §II-B.
+[38]
+Y. Wu, L. Li, and C. Xu (2025)
+Breaking the memory wall for heterogeneous federated learning via progressive training.
+In Proceedings of the 31st ACM SIGKDD Conference on Knowledge Discovery and Data Mining V. 1,
+pp. 1623–1632.
+Cited by: §II-B1.
+[39]
+Y. Wu, L. Li, C. Tian, D. Chen, and C. Xu (2024)
+NeuLite: memory-efficient federated learning via elastic progressive training.
+arXiv preprint arXiv:2408.10826.
+Cited by: §II-B1.
+[40]
+H. Zhao, W. Du, F. Li, P. Li, and G. Liu (2023)
+FedPrompt: communication-efficient and privacy-preserving prompt tuning in federated learning.
+In IEEE International Conference on Acoustics, Speech and Signal Processing
+ICASSP 2023, Rhodes Island, Greece, June 4-10, 2023,
+pp. 1–5.
+External Links: Link,
+Document
+Cited by: §II-B1.
+[41]
+C. Dong, Y. Xie, B. Ding, Y. Shen, and Y. Li (2023)
+Tunable soft prompts are messengers in federated learning.
+In Findings of the Association for Computational Linguistics: EMNLP
+2023, Singapore, December 6-10, 2023,  H. Bouamor, J. Pino, and K. Bali (Eds.),
+pp. 14665–14675.
+External Links: Link,
+Document
+Cited by: §II-B1.
+[42]
+J. Zhang, S. Vahidian, M. Kuo, C. Li, R. Zhang, G. Wang, and Y. Chen (2023)
+Towards building the federated GPT: federated instruction tuning.
+CoRR abs/2305.05644.
+External Links: Link,
+Document,
+2305.05644
+Cited by: §II-B1.
+[43]
+K. Tam, C. Tian, L. Li, H. Zhao, and C. Xu (2024)
+FedHybrid: breaking the memory wall of federated learning via hybrid tensor management.
+In Proceedings of the 22nd ACM Conference on Embedded Networked Sensor Systems,
+pp. 394–408.
+Cited by: §II-B1.
+[44]
+Y. Wu, L. Li, C. Tian, T. Chang, C. Lin, C. Wang, and C. Xu (2024)
+Heterogeneity-aware memory efficient federated learning via progressive layer freezing.
+In 2024 IEEE/ACM 32nd International Symposium on Quality of Service (IWQoS),
+pp. 1–10.
+Cited by: §II-B1.
+[45]
+I. Ceballos, V. Sharma, E. Mugica, A. Singh, A. Roman, P. Vepakomma, and R. Raskar (2020)
+Splitnn-driven vertical partitioning.
+arXiv preprint arXiv:2008.04137.
+Cited by: §II-B1.
+[46]
+Y. Hu, X. Liu, G. Yang, L. Li, K. Zeng, Z. Zhao, S. Chen, L. Zhao, W. Li, and K. Li (2025)
+TightLLM: maximizing throughput for llm inference via adaptive offloading policy.
+IEEE Transactions on Computers.
+Cited by: §II-B1.
+[47]
+C. Tian, L. Li, K. Tam, Y. Wu, and C. Xu (2024)
+Breaking the memory wall for heterogeneous federated learning via model splitting.
+IEEE Transactions on Parallel and Distributed Systems.
+Cited by: §II-B1.
+[48]
+Z. Liu, Y. Chen, M. Shoeybi, B. Catanzaro, and W. Ping (2024)
+Acemath: advancing frontier math reasoning with post-training and reward modeling.
+arXiv preprint arXiv:2412.15084.
+Cited by: §II-B1,
+TABLE II.
+[49]
+D. Hendrycks, C. Burns, S. Kadavath, A. Arora, S. Basart, E. Tang, D. Song, and J. Steinhardt (2021)
+Measuring mathematical problem solving with the math dataset.
+arXiv preprint arXiv:2103.03874.
+Cited by: §II-B1.
+[50]
+C. Fourrier, N. Habib, A. Lozovskaya, K. Szafer, and T. Wolf (2024)
+Open llm leaderboard v2.
+Hugging Face.
+Note: https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard
+Cited by: TABLE II,
+TABLE II.
+[51]
+A. Yang, B. Yang, B. Hui, and B. Zheng (2024)
+Qwen2 technical report.
+External Links: 2407.10671,
+Link
+Cited by: TABLE II.
+[52]
+A. Grattafiori, A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman, A. Mathur, A. Schelten, A. Vaughan, et al. (2024)
+The llama 3 herd of models.
+arXiv preprint arXiv:2407.21783.
+Cited by: TABLE II.
+[53]
+Y. Zhao, M. Li, L. Lai, N. Suda, D. Civin, and V. Chandra (2018)
+Federated learning with non-iid data.
+CoRR abs/1806.00582.
+External Links: Link,
+1806.00582
+Cited by: §II-B2.
+[54]
+C. Tian, L. Li, Z. Shi, J. Wang, and C. Xu (2022)
+HARMONY: heterogeneity-aware hierarchical management for federated learning system.
+In 55th IEEE/ACM International Symposium on Microarchitecture, MICRO
+2022, Chicago, IL, USA, October 1-5, 2022,
+pp. 631–645.
+External Links: Link,
+Document
+Cited by: §II-B2,
+§II-B3,
+§III-B.
+[55]
+A. K. Sahu, T. Li, M. Sanjabi, M. Zaheer, A. Talwalkar, and V. Smith (2018)
+On the convergence of federated optimization in heterogeneous networks.
+CoRR abs/1812.06127.
+External Links: Link,
+1812.06127
+Cited by: §II-B2.
+[56]
+H. Wang, Z. Kaplan, D. Niu, and B. Li (2020)
+Optimizing federated learning on non-iid data with reinforcement learning.
+In IEEE INFOCOM 2020-IEEE Conference on Computer Communications,
+Toronto, pp. 1698–1707.
+Cited by: §II-B2.
+[57]
+L. Qu, Y. Zhou, P. P. Liang, Y. Xia, F. Wang, L. Fei-Fei, E. Adeli, and D. L. Rubin (2021)
+Rethinking architecture design for tackling data heterogeneity in federated learning.
+CoRR abs/2106.06047.
+External Links: Link,
+2106.06047
+Cited by: §II-B2.
+[58]
+S. Chaudhary (2023)
+Code alpaca: an instruction-following llama model for code generation.
+GitHub.
+Note: https://github.com/sahil280114/codealpaca
+Cited by: §II-B2.
+[59]
+M. Chen, J. Tworek, H. Jun, Q. Yuan, and H. P. de Oliveira Pinto (2021)
+Evaluating large language models trained on code.
+CoRR abs/2107.03374.
+External Links: Link,
+2107.03374
+Cited by: §II-B2.
+[60]
+J. Chen, S. Xiao, P. Zhang, K. Luo, D. Lian, and Z. Liu (2024)
+BGE m3-embedding: multi-lingual, multi-functionality, multi-granularity text embeddings through self-knowledge distillation.
+External Links: 2402.03216
+Cited by: §II-B2,
+§IV-A.
+[61]
+J. Wei, M. Bosma, V. Y. Zhao, K. Guu, A. W. Yu, B. Lester, N. Du, A. M. Dai, and Q. V. Le (2021)
+Finetuned language models are zero-shot learners.
+CoRR abs/2109.01652.
+External Links: Link,
+2109.01652
+Cited by: §II-B2,
+§V-A2.
+[62]
+F. Lai, X. Zhu, H. V. Madhyastha, and M. Chowdhury (2021)
+Oort: efficient federated learning via guided participant selection.
+In 15th USENIX Symposium on Operating Systems Design and Implementation,
+OSDI 2021, July 14-16, 2021,  A. D. Brown and J. R. Lorch (Eds.),
+pp. 19–35.
+External Links: Link
+Cited by: §II-B3,
+§III-B.
+[63]
+J. Liu, X. Wei, X. Liu, H. Gao, and Y. Wang (2023)
+Group-based hierarchical federated learning: convergence, group formation, and sampling.
+In Proceedings of the 52nd International Conference on Parallel Processing,
+ICPP 2023, Salt Lake City, UT, USA, August 7-10, 2023,
+pp. 264–273.
+External Links: Link,
+Document
+Cited by: §II-B3.
+[64]
+X. Qiu, J. Fernandez-Marques, P. P. Gusmao, Y. Gao, T. Parcollet, and N. D. Lane (2022)
+ZeroFL: efficient on-device training for federated learning with local sparsity.
+External Links: 2208.02507,
+Link
+Cited by: §II-B3.
+[65]
+H. Huang, W. Zhuang, C. Chen, and L. Lyu (2024)
+FedMef: towards memory-efficient federated dynamic pruning.
+External Links: 2403.14737,
+Link
+Cited by: §II-B3.
+[66]
+K. He, X. Zhang, S. Ren, and J. Sun (2015)
+Delving deep into rectifiers: surpassing human-level performance on imagenet classification.
+In 2015 IEEE International Conference on Computer Vision, ICCV 2015,
+Santiago, Chile, December 7-13, 2015,
+pp. 1026–1034.
+External Links: Link,
+Document
+Cited by: §III-B.
+[67]
+M. Abadi, A. Chu, I. Goodfellow, H. B. McMahan, I. Mironov, K. Talwar, and L. Zhang (2016)
+Deep learning with differential privacy.
+In Proceedings of the 2016 ACM SIGSAC conference on computer and communications security,
+pp. 308–318.
+Cited by: §III-B.
+[68]
+R. C. Geyer, T. Klein, and M. Nabi (2017)
+Differentially private federated learning: a client level perspective.
+arXiv preprint arXiv:1712.07557.
+Cited by: §III-B.
+[69]
+K. Wei, J. Li, M. Ding, C. Ma, H. H. Yang, F. Farokhi, S. Jin, T. Q. Quek, and H. V. Poor (2020)
+Federated learning with differential privacy: algorithms and performance analysis.
+IEEE transactions on information forensics and security 15, pp. 3454–3469.
+Cited by: §III-B.
+[70]
+D. Lepikhin, H. Lee, Y. Xu, D. Chen, O. Firat, Y. Huang, M. Krikun, N. Shazeer, and Z. Chen (2020)
+GShard: scaling giant models with conditional computation and automatic sharding.
+External Links: 2006.16668,
+Link
+Cited by: §IV-B.
+[71]
+W. Fedus, B. Zoph, and N. Shazeer (2022)
+Switch transformers: scaling to trillion parameter models with simple and efficient sparsity.
+External Links: 2101.03961,
+Link
+Cited by: §IV-B.
+[72]
+Microsoft (2024)
+Capture browser trace in the azure portal.
+Note: https://learn.microsoft.com/en-us/azure/azure-portal/capture-browser-trace
+Cited by: §V-A1.
+[73]
+K. Toczé, N. Schmitt, U. Kargén, A. Aral, and I. Brandić (2022)
+Edge workload trace gathering and analysis for benchmarking.
+In 2022 IEEE 6th International Conference on Fog and Edge Computing (ICFEC),
+Vol. , pp. 34–41.
+External Links: Document
+Cited by: §V-A1.
+[74]
+codecarbon (2023)
+Track and reduce co2 emissions from your computing.
+Note: https://codecarbon.io/
+Cited by: §V-A1.
+[75]
+P. Zhang, G. Zeng, T. Wang, and W. Lu (2024)
+TinyLlama: an open-source small language model.
+External Links: 2401.02385
+Cited by: §V-A2.
+[76]
+K. Zhang, J. Wang, E. Hua, B. Qi, N. Ding, and B. Zhou (2024)
+Cogenesis: a framework collaborating large and small language models for secure context-aware instruction following.
+arXiv preprint arXiv:2403.03129.
+Cited by: §V-A2.
+[77]
+J. Wei, M. Bosma, V. Y. Zhao, K. Guu, A. W. Yu, B. Lester, N. Du, A. M. Dai, and Q. V. Le (2022)
+Finetuned language models are zero-shot learners.
+In The Tenth International Conference on Learning Representations, ICLR
+2022, Virtual Event, April 25-29, 2022,
+External Links: Link
+Cited by: §V-A2.
+[78]
+A. Srivastava, A. Rastogi, A. Rao, A. A. M. Shoeb, A. Abid, A. Fisch, A. R. Brown, A. Santoro, A. Gupta, and et al. (2022)
+Beyond the imitation game: quantifying and extrapolating the capabilities of language models.
+CoRR abs/2206.04615.
+External Links: Link,
+Document,
+2206.04615
+Cited by: §V-A3.
+[79]
+S. Merity, C. Xiong, J. Bradbury, and R. Socher (2017)
+Pointer sentinel mixture models.
+In 5th International Conference on Learning Representations, ICLR 2017,
+Toulon, France, April 24-26, 2017, Conference Track Proceedings,
+External Links: Link
+Cited by: §V-A3.
+[80]
+H. B. McMahan, E. Moore, D. Ramage, and B. A. y Arcas (2016)
+Federated learning of deep networks using model averaging.
+CoRR abs/1602.05629.
+External Links: Link,
+1602.05629
+Cited by: §V-A4.
+[81]
+Y. Tan, G. Long, L. Liu, T. Zhou, and J. Jiang (2021)
+FedProto: federated prototype learning over heterogeneous devices.
+CoRR abs/2105.00243.
+External Links: Link,
+2105.00243
+Cited by: §V-A4.
+[82]
+T. Zadouri, A. Üstün, A. Ahmadian, B. Ermis, A. Locatelli, and S. Hooker (2023)
+Pushing mixture of experts to the limit: extremely parameter efficient moe for instruction tuning.
+CoRR abs/2309.05444.
+External Links: Link,
+Document,
+2309.05444
+Cited by: §V-A4.
+[83]
+R. Taori, I. Gulrajani, T. Zhang, Y. Dubois, X. Li, C. Guestrin, P. Liang, and T. B. Hashimoto (2023)
+Stanford alpaca: an instruction-following llama model.
+GitHub.
+Note: https://github.com/tatsu-lab/stanford_alpaca
+Cited by: §V-A5.

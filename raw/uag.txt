@@ -1,0 +1,797 @@
+Unified AI Gateway: A Framework for Joint Model Routing and KV Cache Management
+Jiaxun Lu
+Xiang Zhang
+Yunfeng Shao
+††thanks: Corresponding author: Yunfeng Shao.††thanks: Jiaxun Lu, Xiang Zhang and Yunfeng Shao are with Huawei, Shenzhen, China (e-mails: lujiaxun@huawei.com; zhangxiang239@huawei.com; shaoyunfeng@huawei.com).
+Abstract
+Large language model (LLM) inference increasingly spans models that differ in size, capability, price, and provider. This shift creates two costs for developers. One is the integration cost of choosing among and switching between many models. The other is the inference cost of rebuilding a KV cache when it is unavailable or incompatible with the selected model. We define and analyze the Unified AI Gateway as a system setting for an edge-deployed AI traffic hub. It coordinates model routing, KV cache management, and compute placement across end devices, edge resources, and cloud model services. At request time, the gateway jointly selects a target model, an execution site, and a KV cache action under task-quality, latency, cost, and resource constraints. In parallel, background cache-management actions optimize KV cache placement, replication, retrieval, and lifecycle decisions for subsequent requests. We synthesize existing evidence on KV cache reuse, compression, cross-model mapping, distributed storage, and transfer, and discuss the remaining challenges of integrating these capabilities into one system. Across eight typical workload profiles, our workload-level analytical simulation reports TTFT speedups of 1.25
+Index Terms: AI Gateway, KV Cache Management, Edge Computing, Model Routing, Transmission Optimization, LLM Inference
+I Introduction
+As the model ecosystem expands, developers increasingly choose among models that differ in size, capability, price, and provider. Consider a long-context coding agent. Its planning, coding, execution, and review steps may favor different models, while conversation history, tool outputs, and repository state recur across turns [1]. Existing AI gateways provide unified interfaces and routing functions such as load balancing and failover, but they do not coordinate the KV cache with provider and model selection. When routing switches the target model, the accumulated cache may be unavailable or incompatible, forcing the target model to repeat full-context prefill. This repeated work can outweigh the capability or price advantage of switching models. Model routing and KV cache management must therefore be coordinated at the gateway.
+Current support remains fragmented across gateway services, inference engines, and cache systems. Unified APIs reduce provider-integration overhead, while runtimes such as vLLM and SGLang and systems such as LMCache and Mooncake support runtime reuse, cache lifecycle management, cross-engine sharing, or distributed cache storage [2, 3, 4, 5, 6]. However, these capabilities are not jointly coordinated with provider and model selection across devices and services. A routing decision can therefore discard useful state, increase time to first token (TTFT) and input cost, and create cache-induced model lock-in. To address this issue, this paper proposes the Unified AI Gateway, which couples provider and model routing with KV cache handling across participating runtimes. Figure 1 previews the resulting benefits. Across the typical workloads and model-switching rates considered in this study, our workload-level simulation reports modeled TTFT speedups of 1.25
+To realize these benefits, the gateway coordinates routing, KV cache storage, prefill, and cache transformation along the user-to-service path. Its placement at the edge supports authorized cache sharing across devices and users, while edge compute can perform local prefill or map KV caches between models subject to fidelity constraints [7, 8, 9, 10]. This coordination raises three system challenges involving KV cache compatibility and fidelity, the choice between transfer and recomputation, and cache placement, replication, and isolation under capacity and privacy constraints. The Unified AI Gateway therefore considers one joint routing control layer with four KV cache management capability groups, namely cross-granularity reuse, adaptive compression, cross-model mapping, and distributed storage and transfer. Figure 2 contrasts this coordination with the request-routing scope of a conventional AI gateway.
+The four capability groups are grounded in active research lines, but their support remains fragmented across inference engines, cache systems, and model-serving services. Mainstream inference engines support exact prefix caching, while recent studies have extended KV-cache reuse to semantic, non-prefix, workflow-aware, and agent-oriented settings [11, 12, 8, 13, 14, 15, 16, 17, 18]. Distributed systems have also advanced KV-cache storage and transfer [19, 5]. The unresolved gateway-level problem is to jointly decide whether to reuse, map, transfer, or recompute a cache while selecting the provider, model, and placement under quality, latency, cost, and resource constraints.
+To address these issues, this paper introduces the Unified AI Gateway, which jointly coordinates model routing and KV-cache management across the End–Edge–Cloud continuum. We evaluate its potential benefits through analytical simulation. The contributions are as follows.
+•
+Unified gateway abstraction and joint control. We introduce the Unified AI Gateway as an End–Edge–Cloud abstraction that coordinates model routing, KV-cache management, and compute placement. We formalize it through a Global Control Plane that jointly selects models and cache actions under latency, cost, quality, and resource constraints, providing a basis for gateway-wide optimization.
+•
+Coordination taxonomy and systems gap. We organize cache reuse, compression, mapping, storage, transfer, prefill, and routing into an end-to-end taxonomy. Our analysis shows that existing methods optimize individual stages but do not coordinate cache handling, model selection, and compute placement across models and system tiers.
+•
+Quantified benefits and deployment guidance. Across eight workload profiles, analytical simulation shows modeled TTFT speedups from 1.25
+The remainder of this paper is organized as follows. Sections II–V define the system setting, formulate the control plane, analyze component requirements, and synthesize existing evidence, respectively. Section VI evaluates workload-level benefits through analytical simulation, while Section VII discusses deployment readiness and future directions. Section VIII concludes the paper.
+II Preliminaries and System Setting
+This section introduces the preliminaries needed to treat KV caches as gateway-managed resources, defines the Unified AI Gateway setting, and presents the End–Edge–Cloud architecture that instantiates it. The corresponding joint model-routing and KV cache decision space is presented in Section III.
+II-A Preliminaries
+KV cache. The KV cache stores the key and value tensors of processed tokens so that autoregressive decoding does not recompute the full context at every step [20]. Its size grows with context length and depends on the model’s layers, KV heads, head dimension, and numerical format. This growing footprint makes efficient storage management essential. Techniques such as grouped-query attention (GQA), multi-head latent attention (MLA), and hybrid attention change the KV cache memory footprint but not the underlying management problem [21, 22]. PagedAttention organizes the cache into fixed-size blocks to improve memory utilization [12]. These properties make the KV cache an explicit infrastructure object whose storage, reuse, placement, and transfer affect inference latency and resource use.
+KV cache reuse. KV cache reuse shares previously computed attention caches across requests to avoid repeated prefill. Exact prefix caching is the most mature form and is widely supported by inference engines [11, 12]. Semantic, non-prefix, workflow-level, and cross-model reuse broaden the coverage to similar prompts, interleaved contexts, multi-agent workflows, and model switching [8, 15, 19, 9, 10]. Greater coverage introduces matching, calibration, correction, and fidelity costs. Accordingly, the gateway treats reuse granularity as a KV cache decision rather than as a fixed cache policy. The detailed evidence is reviewed in Section V-A.
+Prefill–decode disaggregation. Prefill-decode (PD) disaggregation places the compute-intensive prefill phase and the memory-intensive decode phase on different nodes, enabling independent resource management [23, 24]. It makes the prefill-generated KV cache an explicit network payload that must be stored, transferred, and consumed by a decode node. Systems such as Mooncake and NVIDIA Dynamo demonstrate the infrastructure relevance of this design, while HACK highlights the transfer bottleneck created by long contexts [6, 25, 26]. End–Edge–Cloud deployment extends this workflow to edge prefill and terminal or cloud decoding, which is the setting analyzed by the unified gateway.
+II-B Unified AI Gateway Definition
+We define the Unified AI Gateway as an edge-oriented system setting in which request routing and KV cache management are coordinated on the same request path. The gateway connects end devices, edge resources, distributed cache storage, prefill services, and a pool of model-serving clusters. It manages model-specific KV caches together with metadata describing model version, token span, cache layout, location, ownership, freshness, and provenance. For each request, the gateway may select a model, an execution site, and one KV cache action, including direct reuse, cross-model mapping, compression, transfer, edge or remote prefill, and target-side re-prefill. The setting therefore covers both the architecture in which the edge manages KV caches and the deployment constraints that determine whether a cache action is feasible. The End–Edge–Cloud architecture is presented below, while the corresponding decision space is formalized in Section III.
+II-C End–Edge–Cloud Architecture
+The Unified AI Gateway is realized as an End–Edge–Cloud three-layer collaborative architecture (Figure 3). In this paper, the Unified AI Gateway denotes the complete system setting. The Global Control Plane is its control core, while end devices and cloud model services are participating endpoints. The edge layer hosts the Global Control Plane and distributed edge devices. Its core design is to place KV cache management on the request data path. The control plane decides not only which model to route to, but also how the associated cache is stored, reused, transformed, and transferred.
+The end side consists of terminal devices (web applications, mobile apps, Internet of Things (IoT) devices, etc.) that originate inference requests and consume generated results. Their submitted requests contain a user identifier and a context sequence (prompt, dialogue history, etc.). Under the End–Edge–Cloud PD-disaggregated form, terminals may also perform decode computation, in which case the edge gateway delivers the prefill-generated KV cache to them (Section III-C). When terminal-side inference is selected, the gateway can forward a model request and the required KV cache to the terminal-side service, then receive the generated result through the same edge path.
+The edge side hosts the global control plane and the concrete edge devices that execute selected cache actions. The global control plane provides joint routing and cache-action decisions, cache lookup, and KV cache management, while the edge devices provide inference, prefill, and cross-model mapping. These functions share request and cache metadata. Routing can therefore account for cache availability and preparation cost, while placement can reflect routing priorities, locality, capacity, and access policy. Here, KV cache management refers to control-plane coordination of cache lookup, placement, transfer, and lifecycle actions. The underlying storage and migration mechanisms can be provided by distributed cache systems such as Mooncake and LMCache [6, 5], while the Unified AI Gateway determines when and where these capabilities should be used. The detailed cache-handling workflow is described in Section III, and its technical requirements are analyzed in Section IV. Edge devices can host prefill computation (Section III-C), allowing the edge to participate directly in cache generation. With suitable model weights and runtime support, they can additionally host model inference services and serve requests locally. The control plane stages and transfers the resulting cache to the selected cloud-side or terminal-side decode service when the serving computation is placed remotely.
+The cloud side comprises the inference service clusters of model providers (including commercial APIs and self-hosted model services), receiving requests routed by the edge gateway and returning generated results. The gateway can also instruct the cloud side to perform prefill directly and return the KV cache to the edge. Depending on the selected placement, the cloud, edge, or end side can provide the serving or decode service.
+The workflow in Figure 3 follows the request path from the end to the edge and then to the selected serving destination. The gateway authenticates the request, extracts its context and service requirements, and uses cache metadata, resource status, and network conditions to filter feasible actions and estimate their end-to-end cost. A valid KV cache is reused directly or mapped to the target model. Otherwise, the gateway performs edge prefill or schedules prefill remotely, then compresses and delivers the resulting cache to the selected decode node, which may be hosted in the edge, cloud, or end side.
+The gateway uses cache availability, resource status, network conditions, authorization, and task-level quality feedback to update future routing and placement policies.
+III Global Control Plane and KV-Cache Workflow
+This section presents the Global Control Plane and its joint model-routing, compute-placement, and KV cache decision space. It then traces how the control plane coordinates cache preparation and delivery across the gateway components.
+III-A Joint Routing, Compute Placement, and KV Cache Management
+The Global Control Plane makes coupled decisions at two timescales. At request time, it chooses the serving model, its execution site, and how the required KV cache should be obtained. The selected model determines the target cache format, while the execution site determines where serving or decode computation runs. Cache availability, mapping cost, prefill resources, and network conditions affect the cost of this model-site pair. Across the request stream, KV cache management continuously optimizes the shared cache pool across edge devices. It determines where caches are stored, whether frequently requested caches should be replicated near likely request sources or decode destinations, and when caches should be migrated or evicted under storage, bandwidth, freshness, authorization, and consistency constraints. These background actions shape the caches available to later requests and can reduce their preparation cost.
+To make this joint decision, the control plane must first determine which model, execution-site, and KV cache paths are feasible and then compare their end-to-end value. For each candidate model and site, Figure 4 presents five cache paths covering exact cache hits, cross-model mapping, remote cache transfer, edge prefill, and target-side re-prefill. These paths are evaluated along four dimensions shown in the Unified Cache Selector. (i) Availability asks whether the required cache exists, can be looked up, or can be generated under the current placement and authorization policy. (ii) Fidelity covers cross-model cache compatibility, mapping or compression error, and adherence to the quality and service-level objective (SLO) constraints. (iii) Cost includes cache lookup, transmission delay and round-trip time (RTT), compression and decompression, mapping, prefill or recomputation, memory copies, and cache restoration. (iv) Resources include link bandwidth, end, edge, and cloud compute, memory and storage capacity, and queueing conditions. Cache lookup and management affect every candidate path, while request-stream decisions determine the feasible action set.
+Let the model set be [12]. For a coding-agent request, for example,
+At the request-stream level, let
+Define the feasible tuple set as
+When KV cache transfer is used, a simplified latency model is
+(1)
+where
+The control plane then selects a model, an execution site, and a KV cache action jointly, shown as follows
+(2)
+Here, 2) captures the central Global Control Plane problem. Model routing, compute placement, and KV cache preparation must be optimized together.
+III-B KV Cache Reuse and Cross-Model Mapping
+KV cache reuse avoids repeated prefill by sharing computed attention caches across requests. It covers exact prefix reuse, semantic or non-prefix reuse, and workflow-level reuse across multi-turn, multi-agent, or authorized cross-user requests. When a request switches from source model
+III-C Edge-Side Prefill
+Edge devices may execute prefill within the PD-disaggregated workflow, generating a KV cache near the terminal and delivering it to an edge, cloud, or terminal-side decode service. The gateway uses local execution when the required model and resources are available. Otherwise, it schedules prefill remotely and forwards the returned cache. Direct use requires compatible model and runtime semantics, whereas incompatible caches require mapping or target-side re-prefill. A prefill-generated cache can enter the distributed cache pool for later reuse, mapping, compression, or transfer.
+III-D KV Cache Transfer, Compression, and Retrieval
+Transfer, compression, and distributed retrieval move reusable KV caches to the selected decode destination. The gateway estimates delivery latency using Eq. (1) and compares it with target-side recomputation. Compression reduces transfer volume, while retrieval and placement determine whether the cache is available within latency, fidelity, and authorization constraints. The cache pool may span edge devices, cloud services, and authorized tenant groups, with placement and replication guided by locality, demand, capacity, freshness, and transfer cost. Transfer scheduling must also account for memory layout and inference-engine overhead.
+IV Component Responsibilities and Requirements
+This section maps the request workflow to gateway-specific responsibilities and technical requirements. It covers joint routing, KV cache reuse and cross-model mapping, compression and transfer, distributed cache management, and edge prefill, subject to security requirements that keep users’ data separate. It then examines the coupling among routing, transfer scheduling, cache placement, and inference-engine memory management.
+IV-A Joint Model and KV-Cache Routing
+The routing control component is responsible for producing the joint model, execution-site, and KV cache decision formalized in Section III-A. Its output includes the target model, the site that executes serving or decode, and the cache action used to prepare that model’s context. The policy must combine task quality, provider cost, latency objectives, access policy, cache locality, model compatibility, and the fidelity constraint of mapped or compressed caches. It must also react to online feedback. A cache lookup can fail, a mapper may violate the quality threshold, or a remote cache transfer may become slower than target-side re-prefill. Existing model-routing studies are reviewed in Section V-E. The gateway-specific requirement is to make routing and compute placement cache-aware rather than treating KV cache preparation as a downstream implementation detail.
+IV-B Cross-Granularity KV Cache Reuse
+The reuse manager determines whether an existing KV cache can replace full prefill across multi-model, multi-session, and multi-agent requests. Its gateway-specific requirements are (i) scaled exact prefix matching for high-concurrency lookup [11], (ii) semantic-similarity matching across lexically different prompts [8, 14], (iii) non-prefix segment reuse with positional and cross-segment interaction handling [15, 16], (iv) multi-agent adaptation for cache offsets and memory-position drift [17, 18], and (v) dynamic heat management for prioritization and eviction. Hybrid-attention models additionally require layer-aware cache indexing [22].
+IV-C KV Cache Compression and Transfer
+The compression and transfer manager makes reusable KV caches deliverable under heterogeneous edge bandwidth and storage constraints [27]. Given cache structure, bandwidth, RTT, and storage headroom, it selects among low-bit quantization [28, 29], layer-aware mixed compression [30], and low-rank methods [31]. The gateway balances transfer latency, storage occupancy, fidelity, and computation overhead, while online controllers adapt the decision as link and workload conditions change [32].
+IV-D Cross-Model KV Cache Mapping
+The cross-model cache translator preserves usable context when routing changes between models. Because models differ in layers, attention heads, hidden dimensions, and positional-encoding schemes, their KV caches are not directly interchangeable [10]. The translator therefore needs mapping mechanisms that preserve context continuity while satisfying latency and fidelity requirements.
+The main requirements are (i) same-architecture mapping for models with identical architecture but different parameters [9], (ii) cross-architecture mapping for heterogeneous model pairs [10, 33], and (iii) zero-shot or few-shot mapping because training a dedicated mapper for every model pair is impractical.
+IV-E Distributed KV Cache Management
+The distributed cache store makes KV caches discoverable, authorized, and close to the selected decode destination across regions and operators. Its main requirements are (i) placement based on user geography, access patterns, and model locations, (ii) efficient retrieval, (iii) transfer scheduling under bandwidth constraints [26, 5], and (iv) consistency maintenance during model updates and cache invalidation.
+IV-F Control-Plane Coordination
+The gateway control plane is responsible for coordinating decisions that appear modular but share the same bottlenecks. The four component responsibilities above all depend on efficient KV cache transfer. Transfer is itself coupled with the inference engine’s memory management. Inference engines such as PagedAttention manage KV caches in fixed token blocks whose physical locations are often non-contiguous. Direct transfers over remote direct memory access (RDMA) or sockets therefore require many scatter-gather direct memory access (DMA) operations and can reduce effective Peripheral Component Interconnect Express (PCIe) bandwidth. Compacting the blocks first introduces extra copies and consumes memory bandwidth that is already scarce during decoding [12]. Shared wide-area links create another coupling. Large cache objects can occupy the link for a long time and block smaller requests, worsening tail latency. KVServe jointly schedules compression strategies and bandwidth conditions, illustrating the need for system-level coupling [32].
+The gateway therefore needs page-aware, copy-efficient transfer protocols aligned with the engine’s page-table structure [12], together with scheduling across transfer, storage, and inference. These decisions must account for cross-domain bandwidth and RTT, because long-context requests can generate several gigabytes of cache data.
+V Evidence Synthesis and System Progress
+Section III identifies the gateway responsibilities and their cross-cutting coupling constraints. The following subsections organize the existing KV cache evidence by capability and summarize performance, cost, flexibility, and system-coordination benefits. Section VI then evaluates how these benefits vary across workload profiles and operating conditions.
+V-A KV Cache Reuse
+KV cache reuse balances coverage against matching and correction cost. Existing work mainly covers exact prefixes, arbitrary segments, semantic similarity, and multi-agent contexts. Table I organizes these reuse levels before the detailed discussion.
+Because the underlying studies use different models, hardware platforms, workloads, and evaluation metrics, Table I presents a taxonomy of reported outcomes rather than a direct cross-row comparison. The rows move from exact matching to increasingly flexible reuse. Potential coverage and reuse benefit generally increase, but end-to-end gains are not monotonic because matching, calibration, and correction costs also increase.
+Exact prefix reuse requires the reused content to appear at the prompt prefix and to match exactly. vLLM combined paged attention with block hashing and improved throughput by 2–4[12]. SGLang used a hierarchical radix tree and reported up to 6.4[11]. KVFlow added workflow-aware eviction and reported up to 1.83[13]. These results establish exact prefix reuse as a practical baseline, but its coverage remains limited.
+Non-prefix reuse extends the reuse unit to contiguous segments at arbitrary positions. CacheBlend selectively recomputed boundary tokens and reduced TTFT by 2.2–3.3[15]. SparseX used sparse indexes to identify tokens that needed correction and supported interleaved reuse across dialogue, retrieval, and multi-agent workloads [16]. RedKnot grouped caches by attention-head class and preserved the native layout of hybrid-attention models such as GDN. It reported 1.6–3.5[17].
+Semantic-similarity reuse links lexically different prompts that have similar meanings. SemShareKV used fuzzy embedding matching and positional correction, achieving a 6.25[8]. Sim-LLM reported up to 39.40% higher throughput and 34.65% lower memory footprint on A40 and A100 GPUs [14].
+In multi-agent scenarios, shared contexts often appear at different offsets. KVCOMM calibrated these offsets, reached reuse rates above 70%, and reported up to 7.8[19]. Agent Primitives transferred reusable review and planning contexts through KV caches, improving accuracy by 12.0–16.5% and reducing token use and latency by about 3–4[34]. RelayCaching reused the cache from one agent’s decode phase in the next agent’s prefill phase, achieving over 80% reuse and up to 4.7[35]. Taken together, these studies report up to 7.8
+V-B KV Cache Compression
+KV cache compression balances size reduction, fidelity, and compression cost. Existing methods mainly use quantization, low-rank decomposition, or a combination of both.
+Quantization methods reduce bfloat16 (BF16) KV caches to lower bit widths. RotateKV reached 2-bit precision with a 3.97[28]. MPOQ reduced KV memory by about 75% at 4-bit precision with nearly lossless quality [29]. KVQuant supported up to 1M-token contexts on one A100-80GB and 10M-token contexts on eight GPUs [36]. ZipCache combined salient-token selection with mixed precision and reported 4.98[37]. TurboQuant was quality-neutral at 3.5 bits per channel and had only slight degradation at 2.5 bits per channel [38].
+Low-rank and mixed methods exploit redundancy across hidden dimensions and layers. STAR-KV combined adaptive low-rank decomposition with quantization and reported up to 20[31]. TailorKV selected layer-sensitive quantization and offloading policies, enabling a 128K context on one RTX 3090 at 82 ms/token with near-lossless quality [30]. Kelle co-designed KV caching with eDRAM and reported 3.9[39]. These results show that 4–20
+V-C Cross-Model KV Cache Mapping
+Cross-model mapping transforms a source model’s KV cache into a form usable by a target model. The main difficulty is the mismatch in layers, hidden dimensions, and attention structures. Existing work covers same-architecture reuse and cross-architecture mapping.
+Same-architecture reuse targets models with the same architecture but different parameters. DroidSpeak selectively recomputed important layers and reused the rest [9]. LRAgent separated base and adapter components to share caches across low-rank adaptation (LoRA) variants [40]. Activated LoRA extended this direction to serving-engine support for KV cache reuse across adapter switches [41]. ICaRus enabled cache sharing across models through a logical encoder and decoder decomposition [42].
+Cross-architecture mapping learns a transformation between incompatible KV cache spaces. C2C used neural projection and fusion to transfer a cache without per-token text communication and improved average accuracy by 8.5–10.5% on policy-semantics tasks [10]. MoT used a mixture of translators for different architectures [33]. For models in the same family, closed-form ridge regression offered a training-free alternative with much lower runtime than re-prefill [43].
+These methods operate inside serving engines or target specific model and adapter families. In contrast, the Unified AI Gateway treats reuse and mapping as candidate KV cache actions in a gateway-level decision space that also includes model selection, compute placement, cache placement, transfer, edge prefill, and target-side re-prefill.
+For the gateway, mapping is useful when cache delivery and transformation together cost less than target-side recomputation while meeting the quality target. If
+(3)
+where II and Eq. (3).
+These results show that cross-model mapping can run 2.7–25
+V-D Distributed KV Cache Storage and Transfer
+The storage layer must provide low-latency access under limited edge capacity. LMCache separated KV caches from GPU memory and supported sharing, lookup, eviction, migration, and compression across engines. Combined with vLLM, it reported up to 15[5]. ObjectCache delivered data in GPU consumption order and used object storage as an elastic tier. A 64K-token context added only 5.6% TTFT over local DRAM on a 100 Gbps RoCE cluster, while its bandwidth-aware scheduler further reduced TTFT by 1.2–1.8[45]. Predictive Multi-Tier Memory Management expanded effective cache capacity from 40 GB to over 38 TB and reported 70–84% hit rates in replay experiments [46]. These results support multi-tier storage as a practical way to trade capacity against access latency.
+Transfer optimization addresses bandwidth and RTT limits on wide-area links. Preble used shared prefix caching and distributed prompt scheduling to reduce average latency by 1.5–14.5[47]. SmartGen reported that transferring a 48K-token cache over 25 Gbps could take 6.5[48]. SplitZip provided GPU-friendly lossless compression and improved end-to-end transfer by up to 1.32[49]. KVServe selected compression online according to bandwidth and reported up to 9.13[32]. Prefill-as-a-Service added a schedulable prefill tier across data centers and reported 54% higher throughput and 64% lower P90 TTFT in a heterogeneous deployment [50]. FlowKV reduced average KV transfer latency by 96% and accelerated inference by 15.2%–48.9% through optimized transfer, load-aware scheduling, and flexible PD-node allocation [51]. KVDirect reduced per-request latency by 55% through tensor-centric communication, pull-based KV transfer, and dynamic GPU scheduling [52]. Together, these storage and transfer systems report up to 15
+V-E Model Routing
+Model routing assigns requests to models under quality, latency, and cost constraints. OmniRouter reduced compute cost by at least 10.15% and improved accuracy by up to 6.30% through constrained optimization [53]. PORT approached the offline optimum without training and reported 4.25[54]. RouteLLM reduced invocation cost by more than 50% while preserving quality, and FrugalGPT reported savings of up to 98% through model cascades [55, 56]. Recent studies formulated KV cache constraints in online scheduling and jointly analyzed cache eviction and query routing [57, 58]. Robust KV Cache Management further optimized request routing, prefix caching, and GPU resource configuration under output-length uncertainty [59]. Prior work also studied history-aware agent routing [60] and prefix-affinity routing in CacheRoute [61]. These approaches coordinate resources inside datacenter serving clusters. They report cost savings above 50% and throughput gains up to 4.25
+VI Workload-Level Benefit Analysis
+Section V has established the component-level progress behind the Unified AI Gateway. This section examines how these KV cache capabilities combine under typical workload conditions.
+VI-A Workload Profiles and Settings
+We use an explicit workload-level KV cache preparation latency model to quantify the benefit of coordinated cache handling. Each workload is represented by [47]. Multi-turn chat and retrieval-augmented generation (RAG) use representative hit rates for persistent dialogue and non-prefix document reuse [62, 15]. The long-horizon coding-agent profile follows a vLLM-Mooncake trace with an approximately 80K-token turn-30 context, a 131:1 input-to-output ratio, and a 94.2% hit rate. Its output length is rounded to 610 tokens [1].
+We evaluate switching rates of 25%, 50%, and 75%. The 50% setting approximates the 45% per-turn switching rate reported for the single-turn routing baseline in vLLM’s long-horizon agent evaluation, while 25% and 75% provide lower and stress-test settings [63]. Here, the rate is the probability that a request with an available KV cache is routed to a different model. The reference bandwidth is 8 GB/s for the cross-domain setting. Table III lists the remaining calibration settings, including the fixed 15 KB/token effective footprint and 4[50, 22, 64].
+VI-B KV-Cache Model and Metrics
+The scalar model below instantiates the latency component of the general per-request quantities in Section III-A for a reference model pool and workload. In the general formulation,
+We assume that background placement, replication, eviction, and migration have already prepared this cache state, so their costs are amortized over the request stream and omitted from the per-request cache-preparation critical path. The results therefore condition on effective state management rather than evaluating its policy or overhead.
+For a workload row, let 4), shown as follows
+(4)
+where III. The linear-plus-quadratic form follows DistServe. We use rounded representative coefficients based on the A100 profiles released with its artifact for workload-level comparison [24, 65]. The KV cache size
+Recent measurements show closed-form cross-model mappers running 2.7–25[43, 68]. Motivated by these results, the reference model pipelines mapping with chunked cache transfer and places compression, decompression, and memory-copy operations outside the critical path. RTT is not modeled separately because it is common to the network path. Under this overlap assumption, the numerical model sets
+A same-model hit reuses the cache directly, a switching hit uses mapping and transfer, and a miss triggers target-side full prefill. Thus, the switching path compares
+(5)
+Every request incurs one cache-lookup time, regardless of whether the lookup succeeds. A successful lookup avoids the subsequent cache-preparation time. Equation (5) gives the resulting Unified AI Gateway and baseline preparation times. The baseline represents a conventional AI gateway that selects a target model from a model pool. A compatible same-model KV cache may be reused within the serving runtime, while a cache hit followed by a model switch and a cache miss both require target-side full prefill. Define
+(6)
+The end-to-end ratio is retained as a whole-request diagnostic. The preparation speedup in Eq. (6) is reported as the primary TTFT result in Table IV and Figure 5.
+We calculate the input-token cost ratio separately from latency. Let [69, 67]. We therefore use [67].
+Under the reference setting, every cache hit, including a hit followed by model switching, is assumed to be mapped successfully. Mapping is treated as a lightweight or linear transformation whose computation is hidden by overlap [43, 68]. Same-model hits and mapped switching hits therefore use the cached-input price, while cache misses use the uncached price. The normalized costs and their ratio are
+(7)
+This calculation complements the resource-cost term
+(8)
+The input-cost and end-to-end (E2E) cost columns in Table IV are computed with Eqs. (7) and (8), respectively.
+VI-C Simulation Results and Sensitivity
+Table IV compares the modeled TTFT, input-cost, and E2E cost benefits of the eight workload profiles at model-switching probabilities of 25%, 50%, and 75%.
+To isolate the benefit of coordinated cache handling, we hold the conventional AI gateway’s model-selection policy fixed and treat its model-switching probability as the exogenous parameter
+The results depend on workload shape and switching rate. Across the 25%, 50%, and 75% switching settings, the eight profiles achieve TTFT speedups of 1.25
+High-hit, long-context workloads benefit most because each successful cache action avoids more prefill work and a larger uncached-input charge. This effect is especially strong for agentic workloads with long inputs and short outputs [47, 71, 1]. During external pauses, tool-augmented and coding agents also require cache retention, offloading, eviction, and reload [70, 71, 72]. Within the modeled setting, successful mapping and overlapped mapping computation make the TTFT and cost benefits grow with the switching rate. Lower cache-aware switching costs could also let a joint routing policy choose lower-cost or better-suited models more often, but this effect is outside the fixed-policy comparison.
+Figure 5 shows that higher cache availability and switching rates produce larger ratios, while bandwidth and context length determine the attainable range. In deployment, the Unified AI Gateway can use lower switching costs to increase the model-switching probability and coordinate routing and cache actions at higher-benefit operating points. The resulting higher switching probability may provide additional gains beyond the fixed-policy results reported here.
+VII Deployment Readiness and Research Directions
+Section V summarizes the current implementation status of the main gateway components, while Section VI analyzes their workload-level benefits through analytical simulation. Realizing these benefits in practice still requires addressing several gaps in current systems. This section assesses deployment readiness and identifies the remaining research directions.
+VII-A Cross-Model Semantic Alignment
+Cross-model KV cache mapping must preserve the semantics encoded by high-dimensional caches across heterogeneous models, since layer-wise errors can accumulate through attention and feedforward blocks. C2C and MoT demonstrated neural projection and mixture-of-translators on selected model pairs, but required pair-specific training [10, 33]. SCD, dense alignment, and sparse mapping reduced this burden in selected settings, but they still involved quality, training, or model-family constraints [44, 74, 43]. As the model pool grows, the gateway therefore needs mapping error bounds, low-sample or training-free adaptation, and benchmarks across models, tasks, and languages.
+VII-B Heterogeneous Edge Hardware
+Edge nodes differ in compute units, memory hierarchies, interconnects, and power limits, so GPU-oriented operators and layouts cannot be transferred directly to neural processing unit (NPU), field-programmable gate array (FPGA), or application-specific integrated circuit (ASIC) platforms [75]. Datacenter KV methods also assume high-bandwidth memory (HBM) and large batches, whereas edge devices make cache residence, eviction, and reload more costly. SwiftCache and Kelle showed the value of platform-specific cache and memory co-design [76, 39]. ENEC further illustrated this hardware dependence with lossless model-weight compression on Ascend NPUs [77]. A gateway-wide solution must adapt compression, placement, numerical format, and scheduling to device memory, power, and thermal profiles.
+VII-C Distributed KV Cache Consistency
+Distributed placement makes KV cache consistency a performance concern. Because a KV cache can be recomputed from the context, stale metadata usually causes a miss and repeated prefill rather than an incorrect result, which motivated asynchronous refresh and weak consistency in P2P inference [78]. TraCT, SwiftCache, and Prefill-as-a-Service illustrated different approaches to shared access, ownership reassignment, and separated cache generation and consumption [79, 76, 50]. The gateway must co-design consistency, mobility, placement, and routing so that migration and metadata maintenance do not erase reuse gains.
+VII-D Security and Privacy
+KV caches encode user prompts and generated content, so edge storage and sharing create reconstruction and timing-channel risks. PROMPTPEEK, black-box analyses, SpliceLeak, and KV-Cloak show that these risks apply to prefix hits, non-prefix fusion, and direct tensor access [80, 81, 82, 83]. PrefixWall shows that selective isolation can retain part of the reuse benefit [84]. Unified gateway control therefore requires authorization, separation of users’ data, auditing, timing-signal protection, encryption, and data-residency enforcement.
+VII-E System Economics
+Caching, compression, mapping, and migration change compute, storage, and network costs simultaneously, while prices and bottlenecks vary across locations and time. Existing analyses cover parts of this trade-off, but do not connect hit rate, context length, cache lifecycle, bandwidth price, and service quality in one gateway objective [85, 86]. Inter-region traffic must therefore justify its latency benefit, and future models should include storage lifecycle, bandwidth billing, energy, hardware depreciation, and break-even conditions [50, 87].
+VII-F Standards and Ecosystem Support
+KV cache interoperability remains less mature than unified APIs. Engines differ in page size, cache layout, precision, and device affinity, making point-to-point connectors costly as model and engine versions grow. LMCache and emerging interoperation proposals provided common control events and cache descriptions, but compression, mapping, and transfer interfaces remained open [5]. SCBench covered several cache operations but not cross-model mapping, cross-node transfer, or consistency semantics [73]. Progress therefore requires a common KV cache data model, lifecycle and transfer events, reference implementations, and cross-vendor benchmarks.
+VII-G KV Cache Transfer and Memory Management
+Transfer efficiency depends on memory layout and compression. PagedAttention’s non-contiguous blocks can reduce PCIe efficiency during direct transfer, while compaction adds copies during decode [12]. SwiftCache, KVServe, CacheGen, and TraCT showed that reload, bandwidth-aware compression, streaming, and shared memory must be considered together [76, 32, 27, 79]. The gateway therefore needs page-aware transfer primitives and SLO-aware schedulers that jointly select reuse, compression, priority, and placement.
+VII-H KV Cache Portability and Architectural Evolution
+Model design and KV cache movement are still optimized separately. Surveys and recent systems expose a gap between mature token and system optimizations and less developed model-level portability objectives [88, 31, 32, 44]. Future models could incorporate low-rank cache structure, sparse attention, or compression regularization to make cache movement more efficient.
+Although this paper focuses on KV caches, future gateway designs may extend the same coordination principle to other transferable inference representations used by recurrent, non-autoregressive, or diffusion architectures [89, 90, 91, 92].
+VIII Conclusion
+This paper has defined the Unified AI Gateway setting, formalized its joint model-routing and KV cache decision, and connected the End–Edge–Cloud architecture to the responsibilities and requirements of its main components. It has also synthesized component-level evidence and analyzed the performance, input-cost, and model-switching benefits of coordinated KV cache handling. Across eight typical workload profiles and model-switching rates from 25% to 75%, the workload-level analytical simulation reports TTFT speedups of 1.25
+References
+[1]
+Y. Qiao, T. D. Le, A. Shen, Z. Li, and B. Wang (2026)
+Serving agentic workloads at scale with vLLM x Mooncake.
+Note: https://vllm.ai/blog/2026-05-06-mooncake-storeAccessed: 2026-08-28
+Cited by: §I,
+§VI-A,
+§VI-C,
+TABLE IV.
+[2]
+vLLM Developers (2026)
+Automatic prefix caching.
+Note: https://docs.vllm.ai/en/latest/features/automatic_prefix_caching.htmlAccessed: 2026-08-27
+Cited by: §I.
+[3]
+SGLang Developers (2026)
+Session-aware radix cache.
+Note: https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/session_radix_cache.mdxAccessed: 2026-08-27
+Cited by: §I.
+[4]
+Anthropic (2026)
+Prompt caching.
+Note: https://platform.claude.com/docs/en/build-with-claude/prompt-cachingAccessed: 2026-08-27
+Cited by: §I.
+[5]
+Y. Liu, Y. Cheng, J. Yao, Y. An, X. Chen, S. Feng, Y. Huang, S. Shen, R. Zhang, K. Du, and J. Jiang (2025)
+LMCache: an efficient KV cache layer for enterprise-scale LLM inference.
+Note: arXiv:2510.09665
+External Links: Document,
+Link
+Cited by: §I,
+§I,
+§II-C,
+§IV-E,
+§V-D,
+§VII-F.
+[6]
+R. Qin, Z. Li, W. He, J. Cui, M. Zhang, Y. Wu, W. Zheng, and X. Xu (2025)
+Mooncake: trading more storage for less computation—a KVCache-centric architecture for serving LLM chatbot.
+In 2025 USENIX Conference on File and Storage Technologies (FAST 25),
+Santa Clara, CA, pp. 155–170.
+External Links: Link
+Cited by: §I,
+§II-A,
+§II-C.
+[7]
+J. Yang, B. Hou, W. Wei, Y. Bao, and S. Chang (2025)
+KVLink: accelerating large language models via efficient KV cache reuse.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+External Links: Document,
+Link
+Cited by: §I.
+[8]
+X. Zhao and S. Mastorakis (2025)
+SemShareKV: efficient KVCache sharing for semantically similar prompts via token-level LSH matching.
+In Proceedings of the 14th International Joint Conference on Natural Language Processing and the 4th Conference of the Asia-Pacific Chapter of the Association for Computational Linguistics,
+pp. 432–445.
+External Links: Document,
+Link
+Cited by: §I,
+§I,
+§II-A,
+§IV-B,
+§V-A,
+TABLE I.
+[9]
+Y. Liu, Y. Huang, J. Yao, S. Feng, Z. Gu, K. Du, H. Li, Y. Cheng, J. Jiang, S. Lu, M. Musuvathi, and E. Choukse (2026)
+DroidSpeak: KV cache sharing across fine-tuned model variants.
+In 23rd USENIX Symposium on Networked Systems Design and Implementation (NSDI 26),
+Renton, WA, pp. 319–338.
+External Links: ISBN 978-1-939133-54-0,
+Link
+Cited by: §I,
+§II-A,
+§IV-D,
+§V-C,
+TABLE II.
+[10]
+T. Fu, Z. Min, H. Zhang, J. Yan, G. Dai, W. Ouyang, and Y. Wang (2026)
+Cache-to-cache: direct semantic communication between large language models.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+External Links: Link
+Cited by: §I,
+§II-A,
+§IV-D,
+§IV-D,
+§V-C,
+§VII-A.
+[11]
+L. Zheng, L. Yin, Z. Xie, C. Sun, J. Huang, C. H. Yu, S. Cao, C. Kozyrakis, I. Stoica, J. E. Gonzalez, C. Barrett, and Y. Sheng (2024)
+SGLang: efficient execution of structured language model programs.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+External Links: Document,
+Link
+Cited by: §I,
+§II-A,
+§IV-B,
+§V-A,
+TABLE I.
+[12]
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica (2023)
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the ACM Symposium on Operating Systems Principles (SOSP),
+pp. 611–626.
+External Links: Document
+Cited by: §I,
+§II-A,
+§II-A,
+§III-A,
+§IV-F,
+§IV-F,
+§V-A,
+TABLE I,
+§VII-G.
+[13]
+Z. Pan, A. Patel, Y. Shen, Z. Hu, Y. Guan, W. Li, L. Qin, Y. Wang, and Y. Ding (2025)
+KVFlow: efficient prefix caching for accelerating LLM-based multi-agent workflows.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+External Links: Document,
+Link
+Cited by: §I,
+§V-A.
+[14]
+R. Luo, C. Gu, Q. He, F. Chen, S. Wu, H. Jin, and Y. Yang (2025)
+Sim-LLM: optimizing LLM inference at the edge through inter-task KV reuse.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+Cited by: §I,
+§IV-B,
+§V-A.
+[15]
+J. Yao, H. Li, Y. Liu, S. Ray, Y. Cheng, Q. Zhang, K. Du, S. Lu, and J. Jiang (2025)
+CacheBlend: fast large language model serving for RAG with cached knowledge fusion.
+In Proceedings of the European Conference on Computer Systems (EuroSys),
+pp. 94–109.
+External Links: Document,
+Link
+Cited by: §I,
+§II-A,
+§IV-B,
+§V-A,
+TABLE I,
+§VI-A,
+TABLE IV.
+[16]
+Q. Zhang, K. Chen, N. Liao, Z. Lin, B. Tang, F. Xiong, Z. Li, and X. Wang (2026)
+SparseX: efficient segment-level KV cache sharing for interleaved LLM serving.
+Note: arXiv:2606.01751
+Cited by: §I,
+§IV-B,
+§V-A,
+TABLE I.
+[17]
+Y. Liu, Z. Luo, H. Jin, Z. Wang, R. He, B. Wang, G. Chen, T. Xie, and J. Hu (2026)
+RedKnot: efficient long-context LLM serving with head-aware KV reuse and SegPagedAttention.
+Note: arXiv:2606.06256
+Cited by: §I,
+§IV-B,
+§V-A.
+[18]
+N. P. Pandey, J. Kong, L. Hu, Q. Zhao, Y. Zhao, O. Gungor, H. Zhang, and T. Rosing (2026)
+AgentKVShift: efficient KV cache reuse for agentic memory systems.
+Note: arXiv:2607.21604
+Cited by: §I,
+§IV-B.
+[19]
+H. Ye, Z. Gao, M. Ma, Q. Wang, Y. Fu, M. Chung, Y. Lin, Z. Liu, J. Zhang, D. Zhuo, and Y. Chen (2025)
+KVCOMM: online cross-context KV-cache communication for efficient LLM-based multi-agent systems.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+External Links: Document,
+Link
+Cited by: §I,
+§II-A,
+§V-A,
+TABLE I.
+[20]
+A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez, L. Kaiser, and I. Polosukhin (2017)
+Attention is all you need.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+pp. 5998–6008.
+Cited by: §II-A.
+[21]
+Qwen Team (2025)
+Qwen3 technical report.
+Note: arXiv:2505.09388
+External Links: Document,
+Link
+Cited by: §II-A.
+[22]
+DeepSeek-AI (2026)
+DeepSeek-V4: towards highly efficient million-token context intelligence.
+Note: arXiv:2606.19348
+External Links: Document,
+Link
+Cited by: §II-A,
+§IV-B,
+§VI-A,
+TABLE III.
+[23]
+P. Patel, E. Choukse, C. Zhang, A. Shah, Í. Goiri, S. Maleki, and R. Bianchini (2024)
+Splitwise: efficient generative LLM inference using phase splitting.
+In Proceedings of the International Symposium on Computer Architecture (ISCA),
+pp. 118–132.
+External Links: Document
+Cited by: §II-A.
+[24]
+Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, and H. Zhang (2024)
+DistServe: disaggregating prefill and decoding for goodput-optimized large language model serving.
+In Proceedings of the USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 193–210.
+Cited by: §II-A,
+§VI-B,
+TABLE III.
+[25]
+A. Georgiou (2026)
+The price of anarchy in disaggregated inference.
+Note: arXiv:2606.17081
+External Links: Document,
+Link
+Cited by: §II-A.
+[26]
+Z. Zhang, H. Shen, S. Vargaftik, R. B. Basat, M. Mitzenmacher, and M. Yu (2025)
+HACK: homomorphic acceleration via compression of the key-value cache for disaggregated LLM inference.
+In Proceedings of the ACM SIGCOMM Conference,
+pp. 1245–1247.
+External Links: Document,
+Link
+Cited by: §II-A,
+§IV-E.
+[27]
+Y. Liu, H. Li, Y. Cheng, S. Ray, Y. Huang, Q. Zhang, K. Du, J. Yao, S. Lu, G. Ananthanarayanan, M. Maire, H. Hoffmann, A. Holtzman, and J. Jiang (2024)
+CacheGen: KV cache compression and streaming for fast large language model serving.
+In Proceedings of the ACM SIGCOMM Conference,
+pp. 38–56.
+External Links: Document,
+Link
+Cited by: §IV-C,
+§VII-G.
+[28]
+Z. Su, H. Wei, Z. Chen, W. Shen, L. Li, H. Yu, and K. Yuan (2025)
+RotateKV: accurate and robust 2-bit KV cache quantization for LLMs via outlier-aware adaptive rotations.
+In Proceedings of the International Joint Conference on Artificial Intelligence (IJCAI),
+pp. 6200–6208.
+External Links: Document,
+Link
+Cited by: §IV-C,
+§V-B,
+TABLE III.
+[29]
+J. Wang, X. Han, P. Guo, R. He, Z. Gao, and Z. Lu (2025)
+Enabling efficient low-bit quantization based on matrix product operators for KV cache compression.
+Neural Networks 197, pp. 108467.
+External Links: Document,
+Link
+Cited by: §IV-C,
+§V-B.
+[30]
+D. Yao, B. Shen, Z. Lin, W. Liu, J. Luan, B. Wang, and W. Wang (2025)
+TailorKV: a hybrid framework for long-context inference via tailored KV cache optimization.
+In Findings of the Annual Meeting of the Association for Computational Linguistics (ACL),
+pp. 20340–20359.
+External Links: Document,
+Link
+Cited by: §IV-C,
+§V-B.
+[31]
+P. Bhatnagar, A. Moradifirouzabadi, S. Yang, S. Lee, J. Choi, and M. Kang (2026)
+STAR-KV: low-rank KV cache compression via soft thresholding for adaptive rank control.
+Note: arXiv:2606.08382
+Cited by: §IV-C,
+§V-B,
+§VII-H.
+[32]
+Z. Liu, X. Ma, D. Luo, H. Zhao, B. Lu, W. Huang, Y. Gu, X. Liu, Z. Wei, J. Liu, D. Tao, and G. Tan (2026)
+KVServe: service-aware KV cache compression for communication-efficient disaggregated LLM serving.
+In Proceedings of the ACM SIGCOMM 2026 Conference,
+pp. 1–15.
+External Links: Document,
+Link
+Cited by: §IV-C,
+§IV-F,
+§V-D,
+§VII-G,
+§VII-H.
+[33]
+J. Lee, M. Song, J. Oh, S. Han, S. Park, G. Jang, and S. Lim (2026)
+Mixture-of-translators: translating KV caches across heterogeneous large language models.
+Note: arXiv:2607.28979
+Cited by: §IV-D,
+§V-C,
+§VII-A.
+[34]
+H. Jin, K. Peng, Y. Yu, X. Yuan, and H. Wang (2026)
+Agent primitives: reusable latent building blocks for multi-agent systems.
+Note: arXiv:2602.03695
+Cited by: §V-A.
+[35]
+Y. Geng, Y. Gao, W. Wu, G. Liu, and J. Liu (2026)
+RelayCaching: accelerating LLM collaboration via decoding KV cache reuse.
+Note: arXiv:2603.13289
+Cited by: §V-A.
+[36]
+C. Hooper, S. Kim, H. Mohammadzadeh, M. W. Mahoney, Y. S. Shao, K. Keutzer, and A. Gholami (2024)
+KVQuant: towards 10 million context length LLM inference with KV cache quantization.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+Cited by: §V-B.
+[37]
+Y. He, L. Zhang, W. Wu, J. Liu, H. Zhou, and B. Zhuang (2024)
+ZipCache: accurate and efficient KV cache quantization with salient token identification.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+Cited by: §V-B,
+TABLE III.
+[38]
+A. Zandieh, M. Daliri, M. Hadian, and V. Mirrokni (2026)
+TurboQuant: online vector quantization with near-optimal distortion rate.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+Cited by: §V-B.
+[39]
+T. Xia and S. Q. Zhang (2025)
+Kelle: co-design KV caching and eDRAM for efficient LLM serving in edge computing.
+In Proceedings of the IEEE/ACM International Symposium on Microarchitecture (MICRO),
+pp. 18–33.
+External Links: Document
+Cited by: §V-B,
+§VII-B.
+[40]
+H. Jeon, H. Ha, and J. Kim (2026)
+LRAgent: efficient KV cache sharing for multi-LoRA LLM agents.
+In ICML 2026 Poster,
+Note: Poster #2011
+External Links: Link
+Cited by: §V-C.
+[41]
+A. Li, K. Greenewald, T. Parnell, and N. Azizan (2025)
+Efficient multi-adapter LLM serving via cross-model KV-cache reuse with activated LoRA.
+Note: arXiv:2512.17910
+Cited by: §V-C.
+[42]
+S. Woo, J. Kil, H. Kim, M. Kim, J. Kim, A. Seo, S. Lee, M. Jo, J. Ryu, B. Park, S. J. Kwon, and D. Lee (2026)
+ICaRus: identical cache reuse for efficient multi-model inference.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+Cited by: §V-C.
+[43]
+T. Heo, R. Shafipour, R. Zhao, M. Golub, M. M. Kamani, R. Borkar, M. T. Chandran, P. Zardoshti, and B. D. Rouhani (2026)
+Cross-model KV cache transfer in LLM families: a closed-form linear mapping for prefill reuse.
+Note: arXiv:2608.03893
+Cited by: §V-C,
+TABLE II,
+§VI-B,
+§VI-B,
+§VII-A.
+[44]
+Q. Ma, Z. Tang, H. Cui, Z. Yao, and W. Jia (2026)
+Semantic cache distillation: efficient state transfer via reuse and selective patching.
+In Proceedings of the International Conference on Machine Learning (ICML),
+Cited by: TABLE II,
+§VII-A,
+§VII-H.
+[45]
+Y. Zhu, A. Dhakal, Y. Xiao, D. Milojicic, and G. Alonso (2026)
+ObjectCache: layerwise object-storage retrieval for KV cache reuse.
+Note: arXiv:2605.22850
+Cited by: §V-D,
+TABLE III.
+[46]
+S. R. Ganjihal (2026)
+Predictive multi-tier memory management for KV cache in large-scale GPU inference.
+Note: arXiv:2604.26968
+Cited by: §V-D.
+[47]
+V. Srivatsa, Z. He, R. Abhyankar, D. Li, and Y. Zhang (2025)
+Preble: efficient distributed prompt scheduling for LLM serving.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+External Links: Link
+Cited by: §V-D,
+§VI-A,
+§VI-C,
+TABLE IV,
+TABLE IV,
+TABLE IV,
+TABLE IV,
+TABLE IV.
+[48]
+X. Luo, J. Shen, X. Wang, and Y. Zhou (2026)
+SmartGen: seamless disaggregated LLM inference with selective KV cache transfer.
+Note: arXiv:2607.28150
+Cited by: §V-D,
+TABLE III.
+[49]
+Y. Guo and S. Joshi (2026)
+SplitZip: ultra fast lossless KV compression for disaggregated LLM serving.
+Note: arXiv:2605.01708
+Cited by: §V-D.
+[50]
+R. Qin, W. He, Y. Wang, Z. Li, X. Xu, Y. Wu, W. Zheng, and M. Zhang (2026)
+Prefill-as-a-service: KVCache of next-generation models could go cross-datacenter.
+Note: arXiv:2604.15039
+Cited by: §V-D,
+§VI-A,
+TABLE III,
+§VII-C,
+§VII-E.
+[51]
+W. Li, G. Jiang, X. Ding, Z. Tao, C. Hao, C. Xu, Y. Zhang, and H. Wang (2025)
+FlowKV: a disaggregated inference framework with low-latency KV cache transfer and load-aware scheduling.
+Note: arXiv:2504.03775
+Cited by: §V-D.
+[52]
+S. Chen, R. Jiang, D. Yu, J. Xu, M. Chao, F. Meng, C. Jiang, W. Xu, and H. Liu (2025)
+KVDirect: distributed disaggregated LLM inference.
+Note: arXiv:2501.14743
+Cited by: §V-D.
+[53]
+K. Mei, W. Xu, M. Guo, S. Lin, and Y. Zhang (2025)
+OmniRouter: budget and performance controllable multi-LLM routing.
+SIGKDD Explorations 27 (2), pp. 107–116.
+External Links: Link
+Cited by: §V-E.
+[54]
+F. Wu and S. Silwal (2025)
+Efficient training-free online routing for high-volume multi-LLM serving.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+Cited by: §V-E.
+[55]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica (2025)
+RouteLLM: learning to route LLMs from preference data.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+Cited by: §V-E.
+[56]
+L. Chen, M. Zaharia, and J. Zou (2024)
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research (TMLR).
+Cited by: §V-E.
+[57]
+P. Jaillet, J. Jiang, K. Mellou, M. Molinaro, C. Podimata, and Z. Zhou (2025)
+Online scheduling for LLM inference with KV cache constraints.
+Note: arXiv:2502.07115
+Cited by: §V-E.
+[58]
+F. Wu, S. Silwal, and Q. Zhang (2026)
+Randomization boosts KV caching, learning balances query load: a joint perspective.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+Cited by: §V-E.
+[59]
+J. Cheng, D. T. Do, and D. T. Nguyen (2026)
+Robust KV cache management for LLM serving under output token length uncertainty.
+Note: arXiv:2607.16892
+External Links: Document,
+Link
+Cited by: §V-E.
+[60]
+J. Wang, S. Zhao, H. Wang, Y. Fan, L. Zhang, Y. Liu, and T. Liu (2025)
+Optimal-agent-selection: state-aware routing framework for efficient multi-agent collaboration.
+Note: https://arxiv.org/abs/2511.02200arXiv:2511.02200
+Cited by: §V-E.
+[61]
+H. Cheng (2026)
+CacheRoute: planned prefix-affinity routing for large-scale LLM serving.
+Note: arXiv:2608.19677
+External Links: Document,
+Link
+Cited by: §V-E.
+[62]
+B. Gao, Z. He, P. Sharma, Q. Kang, D. Jevdjic, J. Deng, X. Yang, Z. Yu, and P. Zuo (2024)
+Cost-Efficient large language model serving for multi-turn conversations with CachedAttention.
+In 2024 USENIX Annual Technical Conference (USENIX ATC 24),
+Santa Clara, CA, pp. 111–126.
+External Links: Link,
+ISBN 978-1-939133-41-0
+Cited by: §VI-A,
+TABLE IV.
+[63]
+X. Liu, B. He, H. Chen, H. Zhang, A. Luo, and the vLLM Semantic Router Team (2026)
+Session-aware agentic routing: continuity-aware model selection for long-horizon LLM agents.
+Note: https://vllm-project.github.io/2026/06/02/session-aware-agentic-routing.htmlAccessed: 2026-09-02
+Cited by: §VI-A.
+[64]
+Zhipu AI (2026)
+GLM-5.3-Flash.
+Note: https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash
+Cited by: §VI-A,
+TABLE III.
+[65]
+Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, and H. Zhang (2024)
+DistServe artifact.
+Note: https://github.com/LLMServe/DistServe
+Cited by: §VI-B,
+TABLE III.
+[66]
+S. Arun, A. Parayil, S. Bharadwaj, R. St. Amant, and V. Ruhle (2026)
+Towards load-aware prefill deflection for disaggregated LLM serving.
+Note: arXiv:2607.02043
+Cited by: TABLE III.
+[67]
+Anthropic (2026)
+Pricing.
+Note: https://docs.anthropic.com/en/docs/about-claude/pricingAccessed: 2026-08-27
+Cited by: §VI-B,
+TABLE III,
+TABLE III.
+[68]
+J. Lin, J. Mi, Z. Hong, H. Wang, Q. Liu, H. Zhang, P. Li, and S. Guo (2026)
+KVDrive: a holistic multi-tier KV cache management system for long-context LLM inference.
+Note: arXiv:2605.18071
+External Links: Document,
+Link
+Cited by: §VI-B,
+§VI-B.
+[69]
+OpenAI (2026)
+ChatGPT rate card (enterprise token-based pricing).
+Note: https://help.openai.com/en/articles/20001415-chatgpt-rate-card-enterprise-token-based-pricingAccessed: 2026-08-27
+Cited by: §VI-B.
+[70]
+R. Abhyankar, Z. He, V. Srivatsa, H. Zhang, and Y. Zhang (2024)
+INFERCEPT: efficient intercept support for augmented large language model inference.
+In Proceedings of the International Conference on Machine Learning (ICML),
+pp. 81–95.
+External Links: Link
+Cited by: §VI-C,
+TABLE IV.
+[71]
+H. Li, Q. Mang, R. He, Q. Zhang, H. Mao, X. Chen, H. Zhou, A. Cheung, J. Gonzalez, and I. Stoica (2026)
+Continuum: efficient and robust multi-turn LLM agent scheduling with KV cache time-to-live.
+In Proceedings of the Lifelong Agent Workshop at ICLR 2026,
+External Links: Link
+Cited by: §VI-C,
+TABLE IV.
+[72]
+S. Tiwari, T. Chugh, N. Rickert, S. Peter, R. Mahajan, and H. Shen (2026)
+CacheWise: understanding workloads and optimizing KVCache management for efficiently serving LLM coding agents.
+Note: arXiv:2606.16824
+Cited by: §VI-C,
+TABLE IV.
+[73]
+Y. Li, H. Jiang, Q. Wu, X. Luo, S. Ahn, C. Zhang, A. H. Abdi, D. Li, J. Gao, Y. Yang, and L. Qiu (2025)
+SCBench: a KV cache-centric analysis of long-context methods.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+Cited by: TABLE IV,
+§VII-F.
+[74]
+S. Chen, X. Zhang, M. Wu, J. Tremblay, V. Blukis, and S. Birchfield (2026)
+See what i see, know what i think: dense latent communication across heterogeneous agents.
+Note: arXiv:2606.13594
+Cited by: §VII-A.
+[75]
+B. Xu, A. Banerjee, and S. K. S. Gupta (2025)
+Hardware acceleration for neural networks: a comprehensive survey.
+Note: arXiv:2512.23914
+Cited by: §VII-B.
+[76]
+J. Hu, M. Xu, S. Wang, C. Ma, M. Shen, K. Ye, L. Qu, and C. Xu (2026)
+SwiftCache: efficient LLM serving for multi-turn conversations with heterogeneous KV cache sharing.
+Note: arXiv:2606.16135
+Cited by: §VII-B,
+§VII-C,
+§VII-G.
+[77]
+J. Yang, J. Wu, Z. Liu, X. Ma, H. Zhao, Y. Gu, Y. Huang, X. Liu, W. Huang, Z. Wei, J. Xing, Y. Ma, Q. Zhang, B. An, Z. Hu, S. Liu, X. Zhu, J. Lu, G. Tan, and D. Tao (2026)
+ENEC: a lossless AI model compression method enabling fast inference on ascend NPUs.
+In Proceedings of the 53rd Annual International Symposium on Computer Architecture,
+pp. 1319–1335.
+External Links: Document
+Cited by: §VII-B.
+[78]
+S. S. Nair and K. Saini (2026)
+Towards distributed inference of LLMs on a P2P network.
+Note: arXiv:2606.17059
+Cited by: §VII-C.
+[79]
+D. Yoon, Y. Min, H. Kim, S. H. Noh, and J. Kim (2025)
+TraCT: disaggregated LLM serving with CXL shared memory KV cache at rack-scale.
+Note: arXiv:2512.18194
+Cited by: §VII-C,
+§VII-G.
+[80]
+G. Wu, Z. Zhang, Y. Zhang, W. Wang, J. Niu, Y. Wu, and Y. Zhang (2025)
+I know what you asked: prompt leakage via KV-cache sharing in multi-tenant LLM serving.
+In Proceedings of the Network and Distributed System Security Symposium (NDSS),
+External Links: Document
+Cited by: §VII-D.
+[81]
+L. Song, Z. Pang, W. Wang, Z. Wang, X. Wang, H. Chen, W. Song, Y. Jin, D. Meng, and R. Hou (2025)
+The early bird catches the leak: unveiling timing side channels in LLM serving systems.
+IEEE Transactions on Information Forensics and Security.
+Cited by: §VII-D.
+[82]
+H. Sun, S. Liu, S. Ma, J. Li, M. Xiao, and W. Jiang (2026)
+Agent-assisted side-channel attacks on non-prefix KV cache in RAG.
+Note: arXiv:2606.21842
+Cited by: §VII-D.
+[83]
+Z. Luo, S. Shao, S. Zhang, L. Zhou, Y. Hu, C. Zhao, Z. Liu, and Z. Qin (2026)
+Shadow in the cache: unveiling and mitigating privacy risks of KV-cache in LLM inference.
+In Proceedings of the Network and Distributed System Security Symposium (NDSS),
+Cited by: §VII-D.
+[84]
+P. G. Pennas, K. Papaioannou, M. Guarnieri, and T. D. Doudali (2026)
+PrefixWall: mitigating prefix caching side channels in shared LLM systems.
+Note: arXiv:2603.10726
+External Links: Document,
+Link
+Cited by: §VII-D.
+[85]
+E. Erdil (2025)
+Inference economics of language models.
+Note: arXiv:2506.04645
+Cited by: §VII-E.
+[86]
+N. Pollertlam and W. Kornsuwannawit (2026)
+Beyond the context window: a cost-performance analysis of fact-based memory vs. long-context LLMs for persistent agents.
+Note: arXiv:2603.04814
+Cited by: §VII-E.
+[87]
+Y. Sun, B. Lei, J. Liu, H. Huang, X. Zhang, J. Peng, and W. Wang (2024)
+Computing power network: a survey.
+China Communications 21 (9), pp. 109–145.
+External Links: Document,
+Link
+Cited by: §VII-E.
+[88]
+H. Li, Y. Li, A. Tian, T. Tang, Z. Xu, X. Chen, N. Hu, W. Dong, Q. Li, and L. Chen (2025)
+A survey on large language model acceleration based on KV cache management.
+Transactions on Machine Learning Research (TMLR).
+Cited by: §VII-H.
+[89]
+A. Gu and T. Dao (2024)
+Mamba: linear-time sequence modeling with selective state spaces.
+In Proceedings of the Conference on Language Modeling (COLM),
+External Links: Link
+Cited by: §VII-H.
+[90]
+B. Peng, E. Alcaide, Q. Anthony, A. Albalak, S. Arcadinho, S. Biderman, H. Cao, X. Cheng, M. Chung, L. Derczynski, X. Du, M. Grella, K. Gv, X. He, H. Hou, P. Kazienko, J. Kocon, J. Kong, B. Koptyra, H. Lau, J. Lin, K. S. I. Mantri, F. Mom, A. Saito, G. Song, X. Tang, J. Wind, S. Wožniak, Z. Zhang, Q. Zhou, J. Zhu, and R. Zhu (2023)
+RWKV: reinventing RNNs for the Transformer era.
+In Findings of the Association for Computational Linguistics: EMNLP 2023,
+Singapore, pp. 14048–14077.
+External Links: Document,
+Link
+Cited by: §VII-H.
+[91]
+J. Gu, J. Bradbury, C. Xiong, V. O. K. Li, and R. Socher (2018)
+Non-autoregressive neural machine translation.
+In Proceedings of the International Conference on Learning Representations (ICLR),
+Cited by: §VII-H.
+[92]
+X. L. Li, J. Thickstun, I. Gulrajani, P. Liang, and T. B. Hashimoto (2022)
+Diffusion-LM improves controllable text generation.
+In Proceedings of the Annual Conference on Neural Information Processing Systems (NeurIPS),
+Cited by: §VII-H.
