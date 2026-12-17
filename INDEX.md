@@ -42,7 +42,7 @@
 | 论文 | 说明 | 质量 | 成本 | 延迟 |
 |---|---|---|---|---|
 | **CacheBridge** (2609.00891) | KV 迁移（模型切换基础设施） | retention% | mapper 内存 MiB（非$） | TTFT |
-| **Unified AI Gateway** (2609.06940) | 端边云三维定义框架（仿真，无实现） | fidelity/SLO（约束项） | input-token+资源 | TTFT |
+| **Unified AI Gateway** (2609.06940) | 端边云定义框架（仿真，无实现） | fidelity/SLO（约束项） | **复合：含 RTT/传输时延（延迟并入成本）** | TTFT（又单报，与成本重叠） |
 | **Floe** (2602.14302) | 联邦特化 + logit 融合（非选型） | BBH accuracy | 未定义（内存/能耗） | 训练/生成延迟 |
 | **HyCoInfer** (2611.22086) | 同模型异构加速器调度 | 下游 accuracy | 未定义（仅能耗） | TTFT/TPOT/SLO |
 | **DS-Net** (2610.23949) | 端-云视觉 DNN 切分（非 LLM） | Top-1/mAP | 传输 KB+带宽+内存 | 端到端 ms |
@@ -55,7 +55,11 @@
 
 ## 核心结论（三列口径总结）
 
-1. **质量-成本-延迟 三维齐全的只有**：ConsRoute（计算量成本）、HybridInfer（USD 成本）、ProgRouter（能耗+执行时间）、UAG（仅框架）。
-2. **其余级联/RL/agent 多步/工业论文一律缺延迟维**，只能作「质量-成本」二维基线。
-3. **「端端=质量-延迟」显式帕累托无任何论文直接提供**——ProgRouter 有执行时间（约束项）可勉强抽取，但不构成前沿。
-4. 代码可跑：Pro-Router、RouteWeaver、GraphPlanner、RouteFM；其余无公开代码（复现需按公式自实现）。
+1. **成本=纯货币/算力/能耗、且延迟独立轴的「干净三维」只有**：ConsRoute（计算量成本+端到端 ms）、HybridInfer（USD+ms）、ProgRouter（能耗 J+执行时间 s）。
+2. **UAG 降级**：其「成本」定义**已包含 RTT/传输时延**（延迟并入成本），不是干净三维，只作定义参照且需自己拆延迟。
+3. **Hera**：Table 分列 Cost($)/Time(s)（实际分离），但 §6.2 有一句「cost includes … latency」行文含糊，需标注。
+4. **其余级联/RL/agent 多步/工业论文（10 篇）成本=货币/算力（不含延迟）、延迟缺失**，只能作「质量-成本」二维基线；两条前沿都需在 device-router-bench 补测延迟。
+5. **「端端=质量-延迟」显式帕累托无任何论文直接提供**（端端是质量-延迟-成本的真子集，属创新、非差异化）。
+6. 代码可跑：Pro-Router、RouteWeaver、GraphPlanner、RouteFM；其余无公开代码（复现需按公式自实现）。
+
+> 完整口径辨析见 `成本延迟口径辨析.md`。
