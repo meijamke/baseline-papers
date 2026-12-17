@@ -41,8 +41,12 @@
 
 ```
 README.md       总览 + 关键词 + 方法 + 关键结论
-INDEX.md        分类主清单（每篇：质量/成本/延迟定义精确摘要 + 笔记链接）
+survey.md       广谱 TOP 榜（T0 奠基 / T1 2026 上半年 / T2 最新，含 OpenAlex 引用数）
+mapping.md      与你三仓（agent-router / xrouter-bandit / DeviceRouterBench）的对照 + 吸收建议
+INDEX.md        分类主清单（每篇质量/成本/延迟定义精确摘要 + 笔记链接）
 notes/          21 篇全文精读笔记（每篇一个文件）
+成本延迟口径辨析.md  逐篇成本实质 + 是否含延迟（复核后）
 scripts/        arxiv_search.py / verify_seed_ids.py（可复现）
 data/           原始检索结果 + 种子核实结果
+raw/            原始论文全文 dump（成本-延迟口径逐字复核依据）
 ```
