@@ -1,33 +1,48 @@
-# 模型路由算法 · 论文实现基线（端边云 + 端端）
+# 模型路由算法 · 论文实现基线（调研库）
 
-> 本目录用 git 单独管理「最近半年模型路由算法最出名的论文及其实现」的调研结果，作为后续**实现 + 帕累托评测**的对比基线。
+> 用 git 单独管理「最近半年模型路由算法最出名论文及实现」的调研结果。**分门别类，不散乱**：总览见本 README，分类主清单见 `INDEX.md`，逐篇精确精读见 `notes/`。
 
-## 1. 目的与范围
+## 1. 检索关键词（完整记录）
 
-- **目标**：梳理 2026 年（重点 2026-06 之后的「最近半年」，少数 2026 上半年高相关论文一并收录并标注）模型路由方向最有影响力的论文及其可复现实现。
-- **两条评测主线**（对应两个参考仓库）：
-  - **端边云模型路由**（edge → cloud，参考 `edge-router` 的「端云层」、`AgentRouter` 的「设备→云」）：关注 **质量-成本-延迟** 三维帕累托前沿。
-  - **端端模型路由**（edge → edge，参考 `edge-router` 的「端端层」）：关注 **质量-延迟** 二维帕累托前沿。
-- **等价性假设（用户明确）**：端端路由最终上云需要询问用户，因此端边云与端端在「最终表现」上应当收敛；评测时两者共用同一套质量/延迟标尺，端边云额外多一个成本维度。
-
-## 2. 调研口径与核实方式
-
-- **来源**：arXiv API（`export.arxiv.org/api/query?id_list=…`）逐条核实标题/日期/作者/摘要/会议；代码链接以论文摘要与 arXiv comment 中公开的为准。
-- **起始清单**：参考仓库 `AgentRouter/docs/模型路由·2026最新论文清单.md`（该清单为人工筛选的「最相关」子集，检索口径 `LLM + model routing / router + cascade / agent routing RL / agentic routing`，时间窗 2026-01-01 → 2026-11-10）。
-- **web_search 工具当前不可用**（DeepSeek Search API 返回 HTTP 402 余额不足），故检索以 arXiv API + GitHub（API 限流时用 shields.io 徽章与 HTML 页面）完成。
-
-## 3. 关键结论（一句话版）
-
-1. **RL 直优已成熟**：`RLCascadeRouter`（2608.15817）跳过独立质量估计器、直接以轨迹回报优化「性能-成本」目标，且能泛化到未见过的模型。
-2. **device-cloud step 级路由有完整配方**：`Hera`（2605.24598）用「IL 冷启动 + cost-aware RL」做每一步的端/云选择，是最接近本项目端边云场景的基线。
-3. **理论上限可测**：`When Does Combining Language Models Help?`（2606.27288）给出「共失败率 β」上限——训练路由器前就能算最大收益。
-4. **切换成本可被工程压低**：`CacheBridge`（2609.00891）/`Unified AI Gateway`（2609.06940）给出跨模型 KV 传输与「路由+KV+执行位置」联合管理。
-5. **升级（escalation）信号普遍会自欺**：`Evaluating Escalation Signals`（2610.07354）等一组论文实测「难度即可伪装成有效信号、AUROC≈0.5 不优于随机」。
-6. **端端（device→device）专门论文稀少**：几乎被 device-cloud / 协同推理（Hera、Floe、ConsRoute）覆盖，是本方向的空白，也是本项目端端层（Wilson/共识）的差异化点。
-
-## 4. 文件索引
-
-| 文件 | 内容 |
+### 1.1 独立 arXiv 兜底检索（6 组，脚本 `scripts/arxiv_search.py`）
+| 组名 | arXiv search_query |
 |---|---|
-| `PAPERS.md` | 已核实论文清单（分层 + 与端边云/端端映射） |
-| `IMPLEMENTATIONS.md` | 各论文的代码/实现链接与可复现状态 |
+| model-routing | `all:"model routing"` |
+| llm-router | `all:"LLM routing" OR all:"LLM router"` |
+| cascade-llm | `all:cascade AND all:router AND (all:LLM OR all:"language model")` |
+| edge-cloud | `(all:"edge-cloud" OR all:"device-cloud" OR all:"cloud-edge" OR all:"on-device") AND (all:inference OR all:LLM OR all:"language model")` |
+| agent-routing | `all:"agentic routing" OR all:"agent routing" OR all:"multi-turn routing"` |
+| collab-inference | `all:"collaborative inference" AND all:edge` |
+
+### 1.2 种子清单来源
+`AgentRouter/docs/模型路由·2026最新论文清单.md`（仓库作者人工筛选，检索口径 `LLM + model routing / router + cascade / agent routing RL / agentic routing`，时间窗 2026-01-01 → 2026-11-10）。
+
+### 1.3 GitHub 仓库检索
+`llm router`、`model routing`、`llm cascade`、`llm routing model router cascade`（GitHub Search API，sort=stars）。
+
+## 2. 方法（可复现）
+
+1. **种子 + 独立兜底各一遍**：种子清单（人工精选）+ 6 组 arXiv 关键词独立检索，合并去重。
+2. **逐条 arXiv 核实**：`export.arxiv.org/api/query?id_list=…` 批量核实标题/日期/摘要（种子 61/61 全部解析成功）。
+3. **精读（非摘要）**：21 篇高相关论文派 7 个 agent 读 **arXiv HTML 全文**，提取精确的**质量/成本/延迟定义**（引原文）+ 算法 + 代码实现状态。详见 `notes/`。
+4. **网络失败指数退避重试 5 次**（间隔 1/2/4/8/16s），仍失败才标注「获取失败/待核实」，不编数。
+
+## 3. 核实状态约定
+
+- **已核实**：21 篇精读（全文级）+ 61 篇种子批量核实（元数据级）。
+- **代码「能跑」判定**：仅当 agent 实际访问到仓库/README 且确认可安装运行时才写「能跑」，否则写「无公开代码」。
+- **定义缺失**：论文未定义某项（尤其延迟），一律写「论文未定义」，绝不猜。
+
+## 4. 关键结论（一句话）
+
+**「延迟」维度是文献分水岭**：级联/RL 与 agent 多步类论文（RLCascadeRouter、Hera、CoordRoute、GraphPlanner、RouteWeaver、RIVET、Handoff、CERA-MoA 等）几乎**只优化「质量×成本」，延迟要么未定义、要么仅作报告/约束项**；只有**端边云系统类**（ConsRoute、HybridInfer）与 **ProgRouter** 才把延迟纳入指标（质量-成本-延迟 或 质量-能耗-时间）。「端端=质量-延迟」显式帕累托**无任何论文直接给出**——这正是你 edge-router/AgentRouter 的差异化空间。详见 `INDEX.md` 逐篇 Q/C/L 三列。
+
+## 5. 目录结构
+
+```
+README.md       总览 + 关键词 + 方法 + 关键结论
+INDEX.md        分类主清单（每篇：质量/成本/延迟定义精确摘要 + 笔记链接）
+notes/          21 篇全文精读笔记（每篇一个文件）
+scripts/        arxiv_search.py / verify_seed_ids.py（可复现）
+data/           原始检索结果 + 种子核实结果
+```

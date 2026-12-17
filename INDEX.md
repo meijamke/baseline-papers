@@ -1,0 +1,61 @@
+# 分类主清单（端边云 / 端端 / 理论 / 工业 / 系统 / 审计）
+
+> 每篇的**质量/成本/延迟定义**均来自全文精读（引原文），详见 `notes/`。⚠️=降级（非模型级路由）。「延迟」一列能一眼看出文献缺口。
+
+## 一、端边云模型路由（真正的模型级路由，最贴近 edge-router）
+
+| 论文 | 日期·会议 | 质量定义 | 成本定义 | 延迟定义 | 帕累托 | 代码 | 笔记 |
+|---|---|---|---|---|---|---|---|
+| **Hera** (2605.24598) | 05-23 | 任务成功率（0/1，%） | RL=云调用次数；评测=云 API 费用(10⁻³$) | 端到端轨迹延迟(秒)，**仅报告不进目标** | 质量-成本 2D | 无 | [notes](notes/2605.24598-Hera.md) |
+| **ConsRoute** (2603.21237) | 03-22 | 平均正确率（exact/LLM-judge） | 激活参数×生成 token（计算量，非$） | 端到端=计算+通信 ms | **质量-成本-延迟 3D** | 无 | [notes](notes/2603.21237-ConsRoute.md) |
+| **Pro-Router** (2608.28726) | 08-28 · AAAI'27 | AUROC / PGR / shipping-acc | **未定义货币成本**（仅算力/吞吐） | 信号 2–3ms + serving ms + 吞吐 | 质量-延迟-吞吐 | ✅可跑 | [notes](notes/2608.28726-Pro-Router.md) |
+| **HybridInfer** (2609.30270) | 07-14 | BERTScore-F1（语义相似度） | USD/query（cloud 0.0053） | 总延迟 ms + TTFT | **质量-成本-延迟 3D** | 404 | [notes](notes/2609.30270-HybridInfer.md) |
+| **ProgRouter** (2608.25992) | 08-26 · EMNLP'26 | P(w)∈[0,1]（pass rate/citation） | **GPU 能耗（焦耳 J）** | 执行时间 Γ(秒)（预算/惩罚） | 质量-能耗-时间（约束式近 3D） | 无 | [notes](notes/2608.25992-ProgRouter.md) |
+| **RLCascadeRouter** (2608.15817) | 08-16 | LLMRouterBench 十任务得分宏平均 | API cost（**单位未定义**） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2608.15817-RLCascadeRouter.md) |
+
+## 二、Agent 多步路由（step 级，多为质量-成本）
+
+| 论文 | 日期·会议 | 质量定义 | 成本定义 | 延迟定义 | 帕累托 | 代码 |
+|---|---|---|---|---|---|---|
+| **GraphPlanner** (2604.23626) | 04-26 · ICLR'26 | task utility（acc/pass@1/CEM） | 货币 token×单价 $ | 未定义 | 质量-成本 2D | ✅(需NIM key) |
+| **RouteWeaver** (2610.19705) | 10-14 | r_task∈{1,0,−1}→accuracy | 货币 token×固定参考价 $ | 未定义 | 质量-成本 2D | ✅官方 |
+| **RIVET** (2610.23239) | 10-16 | 任务成功/accuracy/EM | API token 价格 $ | 未定义 | 质量-成本 2D | 无 |
+| **Handoff Curves** (2610.15993) | 10-11 | 二值任务成功 | 账单 $（provider bills） | 未定义（step=回合索引） | 质量-成本 2D | 无 |
+| **CERA-MoA** (2609.18779) | 09-16 | r_base∈[0,1]（判等/通过率） | 效率=Avg.Tokens+激活 agent 数 | 仅路由开销 11.87ms | 质量-效率 2D | 无 |
+| **CoordRoute** (2611.34161) | 11-25 | satisfaction∈[0,1]（LLM-judge） | FLOPs（含路由/监控） | 明确正交（组件计时） | 满足度-算力 2D | 无 |
+
+## 三、理论上限
+
+| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 |
+|---|---|---|---|---|---|
+| **When Does Combining…** (2606.27288) | accuracy ≤ 1−β（共失败率上限） | dollars-per-correct（OpenRouter metered） | **未讨论** | 质量-成本(美元)，延迟缺 | 有脚本无URL |
+
+## 四、工业范式
+
+| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 |
+|---|---|---|---|---|---|
+| **RSI-Router** (2609.34712) | 成功率/reward | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D | 无 |
+| **RouteFM** (2609.37362) | realized quality∈[0,1] | 情节内归一化相对成本 | 未定义 | 质量-相对成本 2D | ✅可跑 |
+
+## 五、端边云系统/基础设施（⚠️ 非模型级路由，降级为参考）
+
+| 论文 | 说明 | 质量 | 成本 | 延迟 |
+|---|---|---|---|---|
+| **CacheBridge** (2609.00891) | KV 迁移（模型切换基础设施） | retention% | mapper 内存 MiB（非$） | TTFT |
+| **Unified AI Gateway** (2609.06940) | 端边云三维定义框架（仿真，无实现） | fidelity/SLO（约束项） | input-token+资源 | TTFT |
+| **Floe** (2602.14302) | 联邦特化 + logit 融合（非选型） | BBH accuracy | 未定义（内存/能耗） | 训练/生成延迟 |
+| **HyCoInfer** (2611.22086) | 同模型异构加速器调度 | 下游 accuracy | 未定义（仅能耗） | TTFT/TPOT/SLO |
+| **DS-Net** (2610.23949) | 端-云视觉 DNN 切分（非 LLM） | Top-1/mAP | 传输 KB+带宽+内存 | 端到端 ms |
+
+## 六、评测/审计基准
+
+| 论文 | 说明 |
+|---|---|
+| **RouteabilityBench** (2611.34825) · NeurIPS'26 | 路由可行性审计（headroom/tied-best/gap-closure），质量为主、成本=参数代理、延迟缺 |
+
+## 核心结论（三列口径总结）
+
+1. **质量-成本-延迟 三维齐全的只有**：ConsRoute（计算量成本）、HybridInfer（USD 成本）、ProgRouter（能耗+执行时间）、UAG（仅框架）。
+2. **其余级联/RL/agent 多步/工业论文一律缺延迟维**，只能作「质量-成本」二维基线。
+3. **「端端=质量-延迟」显式帕累托无任何论文直接提供**——ProgRouter 有执行时间（约束项）可勉强抽取，但不构成前沿。
+4. 代码可跑：Pro-Router、RouteWeaver、GraphPlanner、RouteFM；其余无公开代码（复现需按公式自实现）。
