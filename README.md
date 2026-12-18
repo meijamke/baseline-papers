@@ -4,7 +4,7 @@
 
 ## 1. 检索关键词（完整记录）
 
-### 1.1 独立 arXiv 兜底检索（6 组，脚本 `scripts/arxiv_search.py`）
+### 1.1 独立 arXiv 兜底检索（9 组，脚本 `scripts/arxiv_search.py`）
 | 组名 | arXiv search_query |
 |---|---|
 | model-routing | `all:"model routing"` |
@@ -13,6 +13,9 @@
 | edge-cloud | `(all:"edge-cloud" OR all:"device-cloud" OR all:"cloud-edge" OR all:"on-device") AND (all:inference OR all:LLM OR all:"language model")` |
 | agent-routing | `all:"agentic routing" OR all:"agent routing" OR all:"multi-turn routing"` |
 | collab-inference | `all:"collaborative inference" AND all:edge` |
+| speculative-routing | `all:"speculative decoding" OR all:"speculative routing"` |
+| token-level | `all:"token-level routing" OR all:"token routing"` |
+| edge-inference | `all:"edge inference"` |
 
 ### 1.2 种子清单来源
 `AgentRouter/docs/模型路由·2026最新论文清单.md`（仓库作者人工筛选，检索口径 `LLM + model routing / router + cascade / agent routing RL / agentic routing`，时间窗 2026-01-01 → 2026-11-10）。
