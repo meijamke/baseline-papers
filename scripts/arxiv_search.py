@@ -23,6 +23,9 @@ QUERIES = {
     "edge-cloud": '(all:"edge-cloud" OR all:"device-cloud" OR all:"cloud-edge" OR all:"on-device") AND (all:inference OR all:LLM OR all:"language model")',
     "agent-routing": 'all:"agentic routing" OR all:"agent routing" OR all:"multi-turn routing"',
     "collab-inference": 'all:"collaborative inference" AND all:edge',
+    "speculative-routing": 'all:"speculative decoding" OR all:"speculative routing"',
+    "token-level": 'all:"token-level routing" OR all:"token routing"',
+    "edge-inference": 'all:"edge inference"',
 }
 
 
@@ -41,24 +44,41 @@ def fetch(url: str, retries: int = 5, timeout: float = 40.0):
     return None
 
 
-def Search(query: str, start: int = 0, max_results: int = 25):
-    url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
-        "search_query": query, "start": start, "max_results": max_results,
-        "sortBy": "submittedDate", "sortOrder": "descending",
-    })
-    xml = fetch(url)
-    if xml is None:
-        return []
-    root = ET.fromstring(xml)
+def Search(query: str, max_results: int = 100, pages: int = 5):
+    """GET 多页（每页 max_results 条），合并去重；失败按指数退避。
+
+    原实现只取首页 25 条且按提交日期倒序，早月（如 6/7 月）论文会被
+    截断挤出，导致时间范围覆盖前移。此处改为翻页拉取，直到返回不足一页。
+    """
     out = []
-    for entry in root.findall("atom:entry", NS):
-        eid = (entry.find("atom:id", NS).text or "").rsplit("/abs/", 1)[-1]
-        title = " ".join((entry.find("atom:title", NS).text or "").split())
-        published = (entry.find("atom:published", NS).text or "")[:10]
-        summary = " ".join((entry.find("atom:summary", NS).text or "").split())
-        out.append({"id": eid, "title": title, "published": published,
-                    "summary_head": summary[:240]})
-    return out
+    for page in range(pages):
+        url = "https://export.arxiv.org/api/query?" + urllib.parse.urlencode({
+            "search_query": query, "start": page * max_results,
+            "max_results": max_results,
+            "sortBy": "submittedDate", "sortOrder": "descending",
+        })
+        xml = fetch(url)
+        if xml is None:
+            break
+        root = ET.fromstring(xml)
+        got = 0
+        for entry in root.findall("atom:entry", NS):
+            got += 1
+            eid = (entry.find("atom:id", NS).text or "").rsplit("/abs/", 1)[-1]
+            title = " ".join((entry.find("atom:title", NS).text or "").split())
+            published = (entry.find("atom:published", NS).text or "")[:10]
+            summary = " ".join((entry.find("atom:summary", NS).text or "").split())
+            out.append({"id": eid, "title": title, "published": published,
+                        "summary_head": summary[:240]})
+        if got < max_results:
+            break  # 已到末页
+        time.sleep(3)  # 翻页间隔，遵守 arXiv API >=3s 建议
+    seen, uniq = set(), []
+    for r in out:
+        if r["id"] not in seen:
+            seen.add(r["id"])
+            uniq.append(r)
+    return uniq
 
 
 def main():
