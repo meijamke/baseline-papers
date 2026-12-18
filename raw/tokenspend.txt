@@ -1,0 +1,207 @@
+TokenSpend: Performance–Cost Management for Multi-Model LLM Routing
+Nader Alfares
+Affiliation: Pennsylvania State University
+Selena M. Kesidis
+Affiliation: Georgia Institute of Technology
+George Kesidis
+Affiliation: Pennsylvania State University
+David J. Miller
+Affiliation: {nna5040, gik2, djm25}@psu.edu, skesidis3@gatech.edu
+Affiliation: Pennsylvania State University
+Abstract
+The proposed TokenSpend is a performance and cost aware framework for multi-model large language model (LLM) task routing.
+Given a set of models with varying costs and task-solving capabilities, a routing system must select the model that best balances performance and token expenditure.
+Existing routing systems overlook the expected token consumption of individual requests.
+TokenSpend addresses this limitation by predicting the probability that a run resolves and the expected output length from the task category and a pre-call estimate of input length.
+It then selects the model that maximizes a user utility function balancing success probability against token cost.
+We develop two routing approaches: a closed-form linear router and a neural-network router that estimates these quantities in a single forward pass.
+Evaluated on 484 SWE-bench Verified tasks across 34 model candidates for an example user utility setting, the linear router achieves a
+Keywords:
+LLM routing, SWE-bench, cost-aware inference, model selection
+1 Introduction
+Applications of Large Language Models (LLMs) are becoming increasingly complex, often requiring multiple models to achieve different outcomes.
+Providers of agentic services offer a growing menu of models at different prices. This poses a challenge for operators of such services to select the most appropriate model for a given task.
+For example, a software engineering task can be assigned to a model from a menu whose members differ both in price and in whether they can solve the task (and at what quality).
+The operator must therefore choose a model that achieves the desired outcome while minimizing the cost.
+Gateways such as LiteLLM [1] and OpenRouter [2] provide an interface to route task requests to the menu of models, while monitoring the cost of each call. For a given task (request), both gateways first select a model (e.g., gpt-4o, claude 3.5 sonnet), then choose a deployment of that model (e.g., azure/gpt-4o, aws/claude 3.5 sonnet, google/gpt-4o).
+The model selection step in OpenRouter is derived by recent platform spending within a price band, while LiteLLM selects models for tasks based on their difficulty tier.
+Neither gateway factors in the expected number of output tokens, which is crucial for cost-effective selection since the output price per token is typically much higher than the input price per token.
+In this paper, TokenSpend addresses this problem by estimating, before the call, both the probability that the task resolves and the expected output length (in tokens).
+It then routes the call to the model that maximizes a user-specified weighted difference between resolve probability and expected total token cost (referred to as the utility). TokenSpend predicts these quantities from the task category and input length using historical data. Expected total token cost is computed from the estimated input length and expected output length under per-token input and output prices shared by the service provider. Different models may consume different numbers of prompt tokens for the same task due to different tokenization schemes, and additional instructions and tool schemas appended by the model’s agent. The length of the input prompt, with the overhead added by the agent, is only known after the model has run the task. Hence, the router may observe only a minimal prompt length before selecting a model and may benefit from the extra prompt tokens overhead that a candidate would add for a given task type.
+We develop two routers that share this decision rule.
+The (least squares) linear router is fit in closed form. The neural-network router is trained to estimate both quantities with one forward pass.
+Figure 1 describes the path, in a block diagram, taken by a request before calling a model. Given a task category and the task input length, the router estimates the overhead added by the agent for every model in the menu. The router, either the linear or the neural router, then selects the model that maximizes the estimated utility. Optionally, local models can be fine-tuned when they fail to resolve based on the successful response by another (e.g., frontier) model that successfully responded [3].
+We evaluate on 484 SWE-bench Verified issues [4, 5] and a menu of 34 models.
+For each issue, the oracle is the logged model with the highest ground truth utility.
+Regret is the gap between oracle and selected ground truth utility, reported as a percentage from the oracle utility.
+The neural router selects the oracle model (i.e., the model with the highest utility) on
+2 Background and Related Work
+2.1 LiteLLM and OpenRouter
+Operators serving many models rarely call each provider directly. A gateway in front of the menu exposes one API and records every call’s token spend. Before routing, both gateways choose a model and a deployment of it, such as a regional cloud endpoint or another host of the same model. This paper focuses on model selection.
+LiteLLM [1] is an operator-hosted proxy. The operator registers each model and each deployment and assigns each model a difficulty tier. On arrival, the proxy classifies the request into a tier and selects the model or (a pool of models) assigned to that tier. By default, the proxy draws uniformly from the pool. The user can also enable adaptive routing, where the proxy samples a model from the pool based on the previous answer’s success and the model’s difficulty tier [6]. OpenRouter [2] is a hosted platform with a similar service, on which the operator assigns every request a price band. On arrival, Auto Router [7] classifies the request into one of thirty task types and selects the model with the largest share of platform spending on that type over the trailing seven days. Note that both gateways do not factor in the expected number of output tokens consumed by the model.
+Both gateways then choose a deployment of the named model. In LiteLLM, the operator configures the routing strategy to a deployment of the selected model. These strategies include an operator-assigned traffic weight, current load (requests in flight), remaining rate-limit headroom, recent latency, or the lowest listed input and output price per token [8]. OpenRouter, by default, scores each provider on recent traffic, namely effective price, throughput (tokens per second), time to first token, rate-limit errors, and reliability (provider-caused failures, not whether the task resolved), and gives most calls to providers near the best score. The operator can instead sort endpoints by listed price, throughput, or latency [9]. Both still compare a price per token, without scaling it by the estimated output length.
+2.2 SWE-bench Verified
+SWE-bench asks whether a model can turn a real GitHub issue into a patch that passes the project’s tests [4]. SWE-bench Verified is the human-filtered subset of that benchmark, where expert reviewers reduced the original problems to 500 instances by removing underspecified issues and unreliable tests [5]. We take the routing tasks from that subset. Resolve labels and token counts come from published agent traces on the Epoch AI leaderboard [10]. Epoch excludes 16 of the 500 issues because they do not run reliably in its infrastructure, and one leaderboard model has no published logs [10], leaving 484 issues and 34 logged candidates (
+OpenAI has stopped reporting SWE-bench Verified as a headline number [11], noting that published gains can come from training on public solutions. A higher leaderboard resolve rate does not imply that the leader will resolve the current task, nor that its token cost is justified; selection must therefore be made per issue.
+SWE-bench Verified is the workload we evaluate, it doesn’t limit the scope of the method to only software engineering tasks. The router needs a task category, an input length, a binary success label, and token counts. A gateway that already logs those fields can apply the same decision to other agentic applications.
+2.3 Cost-aware model selection
+Cost-aware selection among API models is already a serving problem.
+FrugalGPT [12]
+tries cheaper (including local) models first and escalates the task, often to a frontier model, when a reliability score is low.
+A successful frontier answer can then be used to refine the local model, as in online cascade learning [3].
+That cascade distills into a local model with under a billion parameters.
+For complex code-generation or debugging tasks, the local model is typically larger and still incurs GPU cost: cheaper than a frontier API, but not free.
+AutoMix [13] estimates that reliability from the small model’s own output, then decides whether to call a larger model. Hybrid LLM and RouteLLM [14, 15] train a binary router between a strong model and a weak model, using query features or preference labels. RouterBench [16] compares predictive routers, cascades, and rerankers on a large set of precomputed LLM outcomes and treats quality-per-dollar as the object of evaluation.
+TokenSpend changes that decision in three ways that matter for a coding-agent gateway. It ranks the full menu on every task, rather than a strong model against a weak one. It names the model before any candidate generates a trace, so it does not inspect an answer and then escalate, and it replaces the model-naming step of the gateways above while leaving the deployment choice with the gateway. The objective at serving time is the utility used in the evaluation: a binary resolve reward minus a token penalty, with regret to a per-task oracle as the system’s metric.
+3 Problem Formulation
+Consider an incoming task  denote the benchmark resolve label, (prompt) length, and (response) length in tokens.
+Specifically,  At runtime and prior to model selection, the router observes only the category  Hence, the estimated prompt length
+(1)
+The linear router estimates To verify the benefit of this overhead adjustment, a min-only ablation scores every candidate at 5.3.
+Ground-truth utilities are evaluated using the observed resolve outcome
+(2)
+where  and  Because
+(3)
+These estimates depend on , respectively,
+(4)
+(5)
+Because multiple candidates may resolve task
+(6)
+Throughout, (with sensitivity to 5.3); these coefficients set the exchange rate between a resolved task and a token.
+The ratio (MTok) are the published list price of Claude Haiku 4.5. Across Anthropic’s Claude models, output tokens cost five times the base input-token price [17], reflecting the higher operational cost of autoregressive decoding relative to prompt processing. Holding
+4 Method
+Figure 1 shows the pre-call path, run once per candidate and then reduced by a single argmax. Both routers share the category–model overhead 1).
+Each router reads 3).
+The routers differ only in how they form
+4.1 Dataset and split
+The corpus has 484 tasks, 35 models. One model that appears on the corresponding public leaderboard has no published logs here. Hence, our dataset consists of gpt-5.4, we classify the tasks into five categories: data and algorithmic correctness (139), behavior and state correctness (108), runtime robustness (98), integration and maintenance (72), and feature or API evolution (67).
+Resolve rates and prompt-length distributions differ across categories, which is why both routers condition on category.
+Evaluation is grouped 8-fold cross-validation.
+Tasks are shuffled with seed 42 and partitioned into folds of 61, 61, 61, 61, 60, 60, 60, and 60 tasks.
+Every trace of a task stays in one fold.
+Parameters for fold 5) on each of the 484 tasks.
+4.2 Linear router
+On each training fold, the router stores four kinds of parameters. The success prior 1).
+The normalized posterior is computed in log space,
+(7)
+where 1) is the gap, on training tasks of category
+(8)
+Both terms are means over training tasks, and the second mean is of per-task minima, not a substitute for the model’s own mean input length.
+Response length is a pooled linear regression at
+(9)
+where 3), the last block of Figure 1.
+4.3 Neural router
+We next ask whether a learned model with the same pre-call inputs and the same decision rule routes better.
+Its input for task 1):
+(10)
+where From this representation, separate success and token branches (each a 32-unit
+layer with batch norm and ReLU) concatenate the category one-hot and project to
+query vectors
+(11)
+(12)
+with token scale 1.
+Its feature vector is 3).
+Ground truth utility still uses each model’s own logged
+Training minimizes token L1, binary cross-entropy, and a ListNet term [18] that matches the softmax of estimated utilities to the softmax of ground truth utilities inside each training task:
+(13)
+We use [19] search over learning rate, epochs, weight decay, dropout, stem and branch widths, and 10) and maximizing held-out mean ground truth utility.
+5 Evaluation
+5.1 Protocol
+Every number below is computed on held-out folds only.
+Input-length metrics compare the shared overhead [20], and log loss.
+Response-length metrics compare
+Routing metrics compare policies on 484 tasks under 6), is reported as a percentage of the resolve term in Eq. (2), which equals
+5.2 Predicting success and length
+On the 1 compares success and response length predictors before routing. Including the length feature lowers the AUCs, relative to Prior-only in Table 1, but improves the selection of the best model (describe later in Section 5.3). In terms of response length 1. The neural router has lower MAE than the linear predictor (i.e., better prediction for typical traces). Conversely, the linear predictor has lower RMSE and higher 1 response
+5.3 Routing policies
+Figure 2 and Table 2 compare the linear router, the neural router, and uniform random selection.
+Under estimated 3 reports the regret distribution.
+Under 4 reports sensitivity of mean regret to the shared cost weight
+5.4 Where the oracle gap comes from
+Replacing one side of the utility with its logged value and reranking isolates which estimate carries the oracle gap.
+These variants are diagnostics.
+They use information the router will not have at serving time.
+Ranking with estimated success and actual token cost yields mean ground-truth utility
+6 Limitations
+Token prices are held uniform across models in this study; a gateway that pays each provider’s list price would therefore induce a different ranking.
+Rescaling the shared penalty, reported in Figure 4, keeps mean regret for both routers in a narrow band from 2 shows, this reduces exact recovery, especially for the linear router, whose Gaussian success model was fit on much longer per-model lengths.
+Moreover,
+The study uses completed traces rather than a live router. It does not model queueing or timeouts, and it does not update as new model versions appear.
+A completely new model, or a newly refined local model after distillation, has little or no
+The neural router’s length feature is the same estimated
+7 Conclusion
+In this work we proposed TokenSpend, a framework that routes task requests to LLM models, from a menu of candidates, maximizing a user utility that balances successful resolve probability against expected token cost.
+A closed-form linear router and a neural router both estimate success probability and response length, given the task
+category and a pre-call input-length estimate that accounts for model-specific agent overhead for prompt engineering. On 484 SWE-bench Verified tasks and 34 logged candidate models, the router significantly improves exact selection of the best model and mean regret over uniform random selection. The neural router recovers the per-task oracle on
+References
+[1]
+BerriAI, “LiteLLM,” https://github.com/BerriAI/litellm.
+[2]
+OpenRouter, “OpenRouter,” https://openrouter.ai.
+[3]
+L. Nie, Z. Ding, E. Hu, C. Jermaine, and S. Chaudhuri, “Online cascade
+learning for efficient inference over streams,” in Proc. ICML, 2024.
+[4]
+C. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press, and K. Narasimhan,
+“SWE-bench: Can language models resolve real-world GitHub issues?” in
+Proc. ICLR, 2024.
+[5]
+OpenAI, “Introducing SWE-bench verified,”
+https://openai.com/index/introducing-swe-bench-verified/, 2024.
+[6]
+BerriAI, “Auto Routing,”
+https://docs.litellm.ai/docs/proxy/auto_routing, 2026, liteLLM
+Documentation. Accessed: 2026-10-15.
+[7]
+OpenRouter, “Auto Router,”
+https://openrouter.ai/docs/guides/routing/routers/auto-router,
+Accessed: 2026-10-15.
+[8]
+BerriAI, “Router - Load Balancing,”
+https://docs.litellm.ai/docs/routing, Accessed: 2026-10-15.
+[9]
+OpenRouter, “Provider Routing,”
+https://openrouter.ai/docs/guides/routing/provider-selection, 2026,
+openRouter Documentation. Accessed: 2026-10-15.
+[10]
+Epoch AI, “SWE-bench verified,”
+https://epoch.ai/benchmarks/swe-bench-verified, Accessed: 2026-10-15.
+[11]
+OpenAI, “Why we no longer evaluate SWE-bench verified,”
+https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/,
+2026, accessed: 2026-10-15.
+[12]
+L. Chen, M. Zaharia, and J. Zou, “FrugalGPT: How to use large language
+models while reducing cost and improving performance,” Transactions on
+Machine Learning Research (TMLR), 2024.
+[13]
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou,
+A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and
+Mausam, “AutoMix: Automatically mixing language models,” in Proc.
+NeurIPS, 2024.
+[14]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S.
+Lakshmanan, and A. H. Awadallah, “Hybrid LLM: Cost-efficient and
+quality-aware query routing,” in Proc. ICLR, 2024.
+[15]
+I. Ong, A. Almahairi, V. Wu, W.-L. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous,
+and I. Stoica, “RouteLLM: Learning to route LLMs with preference data,”
+in Proc. ICLR, 2025.
+[16]
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and
+S. K. Upadhyay, “RouterBench: A benchmark for multi-LLM routing
+system,” preprint arXiv:2403.12031, 2024.
+[17]
+Anthropic, “Pricing,”
+https://platform.claude.com/docs/en/about-claude/pricing, Accessed:
+2026-11-17.
+[18]
+Z. Cao, T. Qin, T.-Y. Liu, M.-F. Tsai, and H. Li, “Learning to rank: From
+pairwise approach to listwise approach,” in Proc. ICML, 2007.
+[19]
+T. Akiba, S. Sano, T. Yanase, T. Ohta, and M. Koyama, “Optuna: A
+next-generation hyperparameter optimization framework,” in Proc. ACM
+SIGKDD Int’l Conf. on Knowledge Discovery and Data Mining, 2019.
+[20]
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, “On calibration of modern
+neural networks,” in Proc. ICML, 2017.

@@ -70,3 +70,8 @@
 7. **批次2 六篇（2611.05835 ADP-HT / 2611.15911 Smart-Routing / 2611.17241 Ballad / 2612.02027 BABR / 2612.07500 Three-Types / 2612.10245 CodeRouteBench）成本=纯货币($/token) 或 算力(GPU-seconds)/能耗(J)，延迟全部缺失**（Ballad 成本甚至不进目标、仅作报告），再次坐实「延迟是文献分水岭」——只能作「质量-成本」二维基线。
 
 > 完整口径辨析见 `成本延迟口径辨析.md`。
+
+| **PBShareRouter** (2612.18560) | 12-11 | 平均响应质量（benchmark 归一化）+ 默认相对增益 | 货币 $（premium charge，dataset 记录成本） | 未定义 | 质量-预算 2D | 无 | [notes](notes/2612.18560-PBShareRouter.md) |
+| **TokenSpend** (2612.09187) | 12-05 | 任务 resolve 概率（二值 S∈{0,1}） | 货币 $/token（π_i/π_o 单价，Haiku 4.5 价） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2612.09187-TokenSpend.md) |
+| **PISA** (2611.10193) | 11-06 · WWW'27 | 正确概率（X_m∈{0,1}，macro-avg） | 推理成本（benchmark 记录，归一化[0,1]） | 未定义 | 质量-成本 2D（HV 前沿） | 无 | [notes](notes/2611.10193-PISA.md) |
+| **Relay-Router** (2612.10269) | 12-07 | 任务 pass rate（Pass(ξ)） | 货币 $/token（prefix-cache 四档计费） | 未定义 | 质量-成本 2D（pass 约束） | 无 | [notes](notes/2612.10269-Relay-Router.md) |

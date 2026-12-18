@@ -1,0 +1,434 @@
+When the Cheapest Feasible Router Fails:
+Auditing Deployment Commitments in Cost-Aware LLM Routing
+Minxuan Hu
+Affiliation: Cornell University
+Qishi Zhan
+Affiliation: Marquette University
+Ziheng Chen
+Affiliation: University of Texas at Austin
+Zhengtao Yao
+Affiliation: University of Southern California
+Zihan Dong
+Affiliation: Georgia Institute of Technology
+Jiayu Yi
+Affiliation: Nanyang Technological University
+Wenxi Sun
+Affiliation: Johns Hopkins University*Equal contribution. †Corresponding author: qishi.zhan@marquette.edu
+Abstract
+Cost-aware LLM routing often selects the cheapest policy meeting empirical risk and coverage constraints. Yet a router that passes an audit can violate its fixed service contract on new requests, even when candidate policies are constructed independently. We study this deployment-commitment decision with disjoint construction, audit, and test samples. Across 19 RouterBench task families, the cheapest audit-feasible router deploys in 91.82% of opportunities but violates the held-out contract in 32.22% of deployments. We introduce Menu-Aware Routing Commitment (MARC), which qualifies policies using audit evidence and a serving-cost tolerance to retain the apparent winner, deploy a supported alternative, or defer. Its practical policywise variant (MARC-P) reduces observed conditional failure to 0.73% at 85.79% deployment, with higher serving cost; fixed-margin and formal risk-control procedures provide competitive alternatives. Nested audits show how added evidence changes deployable policy sets, and learned semantic routing exhibits the same commitment failure. These results establish deployment commitment as a distinct operational decision connecting router evaluation, service reliability, and inference cost.
+1 Introduction
+Cost-aware language-model routing aims to direct each request to an economical model while preserving useful response quality (Chen et al., 2024; Ding et al., 2024; Ong et al., 2025; Somerstep et al., 2025). Selective routers may also decline to answer, trading model-call cost against the fraction of requests served. Service-aware routing and calibrated selection methods increasingly express such decisions through reliability requirements (Woisetschläger et al., 2025; Hao et al., 2026; Uddin and Bauer, 2026). Consider an operator requiring at most
+The deployment problem does not end when a router has been constructed. Given a menu of candidate policies specifying model assignments or abstention, an operator must decide which policy has enough evidence to serve traffic under a fixed contract. Cost optimization can favor weaker model choices or lower acceptance, leaving little headroom against the risk ceiling or coverage floor. Sampling fluctuations can then make boundary-adjacent policies appear feasible, while selecting the cheapest among them favors optimistic estimates. These effects connect classical model-selection bias and high-confidence policy evaluation (Cawley and Talbot, 2010; Thomas et al., 2015; Angelopoulos et al., 2025; Laufer-Goldshtein et al., 2023) to a concrete routing decision: which policy serves requests, how many requests it answers, and at what inference cost. Even with a policy menu frozen independently of the audit, the final point-estimate feasibility check remains a consequential source of deployment error.
+We study this decision under prespecified risk–coverage contracts and disjoint construction, audit, and test partitions. On RouterBench, the cheapest independently audited feasible router deploys in 91.82% of opportunities yet violates its held-out contract in 32.22% of deployments. Even selecting a router before auditing and applying a separate point-estimate gate yields 21.08% conditional failure at 63.00% deployment. The violations have meaningful magnitude: among failed winner deployments, mean severity is 3.15 percentage points. A separately fitted CARROT-style semantic-routing family shows the same deployment vulnerability. Thus the problem persists beyond reused construction data and beyond hand-designed routing policies.
+We introduce Menu-Aware Routing Commitment (MARC) to turn independent audit evidence into an operational decision over a frozen policy menu. MARC first identifies policies supported under the fixed contract, then selects a cost-tolerant alternative with stronger service-support margins. It can retain the cheapest apparent winner, replace that winner with a supported policy, or defer deployment. Two evidence constructions instantiate this interface: practical policywise bootstrap adjustments with explicit margins (MARC-P) and a simultaneous-menu correction based on shared resampling (MARC-S). We evaluate their deployment consequences alongside fixed buffers, Learn-then-Test, Pareto Testing, and exact controls.
+Our contributions are threefold. First, we characterize how independently audited, cost-selected LLM routers violate fixed risk–coverage contracts, including the responsible constraint and violation magnitude. Second, we develop a cost-tolerant commitment interface that converts audit evidence into an eligible routing menu and an explicit retain/replace/defer action; we quantify the resulting reliability, deployment, and serving-cost tradeoffs against strong fixed-margin and formal baselines. Third, we show how the eligible policy menu and deployment outcomes change with additional audit evidence and establish the same commitment problem with learned semantic routers.
+2 Related Work
+Learning and evaluating economical routers.
+FrugalGPT, Hybrid LLM, RouteLLM, and CARROT study cascades, learned selectors, and prompt-conditioned choices that balance model quality and inference cost (Chen et al., 2024; Ding et al., 2024; Ong et al., 2025; Somerstep et al., 2025). RouterBench, RouterEval, and LLMRouterBench expose heterogeneous model capabilities and costs across tasks (Hu et al., 2024; Huang et al., 2025; Li et al., 2026). MESS+ and SLARouter further study service-constrained, dynamic, and online routing (Woisetschläger et al., 2025; Woisetschläger et al., 2026). MARC complements this policy-construction literature by studying the downstream choice of which frozen routing configuration to authorize from independent audit evidence under a fixed contract.
+Selective prediction and calibrated routing.
+Selective classification studies error conditional on answering and its associated coverage (Chow, 1970; El-Yaniv and Wiener, 2010; Geifman and El-Yaniv, 2017); Conformal Risk Control supplies guarantees for suitable bounded-loss calibration problems (Angelopoulos et al., 2024). Routing-specific methods such as RACER, conformal LLM routing, and CP-Router calibrate model sets, gates, or uncertainty-guided model choices (Hao et al., 2026; Uddin and Bauer, 2026; Su et al., 2026). MARC instead evaluates a complete, frozen policy menu against a joint accepted-risk ceiling and coverage floor, then connects service evidence to affordability and the final policy-level deployment action.
+Evidence-supported deployment and multiple testing.
+High-Confidence Policy Improvement established statistical support as a basis for deployment decisions (Thomas et al., 2015); model-selection bias and adaptive evaluation motivate accounting for choices among candidates (Cawley and Talbot, 2010; Dwork et al., 2015; Berk et al., 2013). Learn-then-Test and Pareto Testing provide established routes to risk control and optimization under multiple constraints (Angelopoulos et al., 2025; Laufer-Goldshtein et al., 2023), with Holm, Bentkus-type bounds, and simultaneous resampling supplying relevant statistical tools (Holm, 1979; Bentkus, 2004; Westfall and Young, 1993; van der Vaart and Wellner, 1996). Recent LLM-routing diagnostics additionally distinguish model-pool opportunity from realizable router performance (Shihab et al., 2026). We place these approaches on a common fixed-contract routing decision problem and measure their consequences for the selected policy, deployment frequency, held-out violations, and serving cost. This makes the commitment decision itself—rather than only an estimated policy score—the object of evaluation.
+3 Fixed-Contract Routing Deployment
+A policy
+(1)
+with
+The numerical pair
+(2)
+An empty feasible menu implies deferral. Define the joint population and empirical contract margins
+(3)
+A point-feasible winner has
+The data chronology is construction
+(4)
+Observed held-out failure is a measurable experiment outcome, whereas an audit’s simultaneous-support statement is a statistical guarantee subject to its assumptions. Neither implies the other mechanically. Our primary inferential unit is the dataset, not every seed/contract/cost cell, because the latter share underlying examples and model outcomes.
+4 MARC: Evidence-Aware Commitment
+MARC is a commitment interface applied after candidate routers have been constructed. It qualifies candidates against a fixed contract, forms an affordable subset of the qualified menu, and deploys a policy with relatively strong evidence or defers. The two versions below differ in evidence construction, not in the deployment decision.
+MARC-P: policywise practical evidence.
+For policy
+(5)
+Explicit buffers Policywise intervals do not, by themselves, validate arbitrary post-selection choice over the menu. Accordingly, MARC-P’s small test failure rates are empirical observations, not an unconditional finite-sample familywise certificate.
+MARC-S: menu-level simultaneous evidence.
+For policy
+(6)
+The common correction yields
+(7)
+Shared resamples preserve policy dependence; valid simultaneous coverage extends to an audit-selected policy from the frozen menu. Appendix C gives the conditional finite-menu asymptotic result and a proof, not a distribution-free finite-sample guarantee. Positive population coverage, separated active margin components, and bootstrap regularity matter, as do the source’s finite-
+Affordable selection and three actions.
+For either eligible menu
+(8)
+MARC-P ranks this affordable menu by the sum of risk and coverage bound-adjusted slacks; MARC-S ranks by the simultaneous lower joint margin. Deterministic ties use cost and frozen policy ID. The output is retain if the selected policy equals the cheapest apparent audit winner, replace if it is different, and defer if no qualified policy exists. The output therefore changes the routing policy or withholds deployment, rather than simply testing the cheapest candidate.
+The displayed MARC settings are nominal B.
+5 Experimental Design
+Primary RouterBench study.
+We use frozen cached model quality and cost outcomes from RouterBench (Hu et al., 2024), covering 19 task families and deterministic menus of simple/selective policies. For each of 20 split seeds, 20% of the data constructs the policies, 20% provides the independent deployment audit, and 60% is untouched test data. The fixed contracts are all six combinations of A.
+Learned semantic-routing study.
+A second fixed-contract experiment uses a subset of LLMRouterBench (Li et al., 2026): 10 datasets, 12,444 queries, 11 models and a menu of 48 CARROT-style KNN operating policies (Somerstep et al., 2025). Query embeddings inform estimated model suitability; frozen cost preferences and acceptance thresholds define the menu. The split is 40% fitting, 20% policy selection, 20% independent audit and 20% untouched test, repeated for 20 seeds. The experiment covers one learned architecture on a selected ten-dataset subset (Appendix H).
+Comparator and evaluation scope.
+We compare the cheapest point-feasible winner; an independently selected winner subsequently audited with a point gate; the full frozen invariant-margin family ((Angelopoulos et al., 2025; Laufer-Goldshtein et al., 2023). Nominal
+Sampling and outcome estimands.
+Each dataset’s repeated seeds, contracts, score settings, and cost objectives are summarized first and dataset means are then weighted equally in primary RouterBench tables. The 19 task families include 12 MMLU-derived subdomains, so these are reporting clusters rather than 19 distinct benchmark sources. We supply dataset-cluster bootstrap intervals and leave-one-dataset-out sensitivity rather than counting 9,120 correlated decision records per method as independent statistical replicates. Learned-router percentages are pooled; conditional metrics are undefined when their denominators are zero. Serving cost is per incoming query with zero policy-level abstention cost, reported among commitments; fallback and commitment-stage deferral are unpriced.
+Evidence-size sensitivity.
+The separate, pre-frozen audit-size study uses a 20% construction sample, a 40% audit reservoir, and a 40% common untouched test. Deterministic query hashes create nested
+6 Results
+6.1 Why independent point feasibility can fail
+The cheapest audit-feasible policy deploys in 91.82% of RouterBench opportunities, yet 32.22% of those deployments violate the fresh contract (29.63% unconditional deploy-and-fail; Table 1). An independent point-feasibility gate, applied to a candidate selected on separate data, deploys in only 63.00% of cases and still fails in 21.08% of its deployments. Thus an extra validation split reduces exposure but does not turn point feasibility into evidence-backed authorization. The comparison highlights the practical difference between independently checking point feasibility and accounting for uncertainty when authorizing a policy: a separate gate still leaves substantial held-out violations.
+The winner’s failures are not merely infinitesimal threshold crossings: among violating deployments, the maximum risk/coverage excess averages 3.15 percentage points (median 1.94, p90 7.39). In the full grid, 10.83% of opportunities incur risk-only violations, 16.64% coverage-only, and 2.15% both (Appendix F). For MARC-P
+The frozen strict contract
+6.2 What evidence changes in the deployment decision
+The operating points reveal how both feasibility evidence and policy ranking shape deployment. The cheapest winner deploys in 91.82% of opportunities with 29.63% deploy-and-fail. Zero-margin, cost-tolerant reranking maintains deployment while lowering failure exposure to 22.25%, but its effect depends strongly on the objective: only 2). A fixed
+The action comparison (Table 3) makes the deployment decision tangible. MARC-P
+More stringent evidence rules occupy different operating points. MARC-P has 85.79% deployment and 0.73% conditional failure; Pareto Testing has 84.41% and 0.60%, while LTT-Holm has 78.38% and 0.12%. MARC-S at
+These reliability gains have a serving-cost consequence (Figure 2). Under mean-cost optimization, the deployed policy costs about I reports objective-specific estimates, uncertainty, and frozen penalty scenarios. The method-specific deployed averages answer what a rule pays on the opportunities it actually commits; common-deployment comparisons instead isolate the cost of the replacement policy on identical opportunities. Neither estimates the economic effect of cases where only one procedure deploys. This distinction matters because an apparent cost reduction may arise from serving a different mix of tasks rather than routing the same tasks more economically.
+6.3 When additional audit information becomes available
+The nested-audit study holds policies, fixed contracts, method settings, and a common test set constant while expanding the audit G).
+As the audit grows from 10% to 40%, MARC-P 3). The paired A40–A10 differences are
+On opportunities deployed at both audit sizes, MARC-P also selects lower-cost policies at A40 than at A10 (G). This matched comparison isolates a change in policy choice, while the deployment-rate increase captures newly authorized opportunities. The two measures together help distinguish benefits from a larger eligible menu from benefits that merely reflect serving fewer requests.
+Fixed margins offer informative alternatives. The
+6.4 The same deployment issue arises in learned semantic routing
+In the learned CARROT-style study, query embeddings inform model-suitability predictions, while 48 frozen policies vary cost preferences and acceptance thresholds. The learned-menu protocol separates fitting, operating-policy selection, commitment auditing, and final testing. Unlike the hand-designed policy families, these routers make text-dependent model choices; the same fixed-contract commitment issue persists when routing policies are learned before the audit.
+In the pooled learned-router full grid (Table 4), the winner fails on 334 of 983 commitments (33.98%) at 81.92% deployment. MARC-P
+At the strict
+The pooled average also masks distinct task-level decisions. On ArenaHard, MARC-P authorizes 108 of 120 opportunities with no observed failures, compared with 39 failures among 120 winner deployments. On LiveCodeBench, it authorizes all 120 opportunities with two observed failures, versus 41 for the winner. On tau2, it authorizes 83 of 120 with six failures, compared with 58 failures in the winner’s 114 deployments. HLE and SWE-bench present the opposite operational outcome: MARC-P defers every opportunity in this panel. These contrasts (Appendix H) show why both authorization rate and conditional failure matter when a frozen learned-router menu is evaluated across heterogeneous NLP tasks.
+Serving cost follows the same practical tradeoff. Among deployed learned-router policies under mean-cost optimization, the winner costs H.
+7 Discussion and Conclusion
+Cost-aware router evaluation requires a deployment decision beyond choosing the cheapest policy that passes empirical thresholds. Across frozen policies and learned semantic routing, independent audit estimates can favor configurations with insufficient service-contract headroom. MARC makes that last decision explicit: evidence-supported eligibility and serving-cost tolerance determine whether the apparent winner is retained, replaced by another router, or deferred.
+These choices have measurable consequences. MARC-P typically replaces the cheapest apparent winner rather than only withholding deployments; formal controls and fixed margins offer different combinations of reliability, deployment rate, and serving cost. As audit evidence grows, MARC-P supports more policies and can authorize more deployments with fewer observed violations. These results expose a practical reliability–deployment–cost tradeoff. Evaluating a commitment requires accounting for the reliability of its service claims, the policies it authorizes, the opportunities it defers, and the serving cost of those choices.
+Limitations
+The results come from cached benchmark outcomes and randomized independent partitions, not live traffic subject to domain shift, model updates, incomplete feedback, or changing service promises. The learned semantic panel covers ten datasets, eleven models and one KNN router family, with sparse deployment on some tasks. The 19 RouterBench task families, not repeated cells within them, are the reporting clusters for descriptive benchmark uncertainty. Because 12 are MMLU-derived subdomains, cluster bootstrap intervals describe variation across the evaluated task panel rather than independent generalization across 19 distinct benchmark sources. MARC-P’s policywise bootstrap is not a generic finite-sample post-selection certificate, and MARC-S’s joint-menu bootstrap justification is conditional and asymptotic under positive coverage and active-constraint regularity. Formal controls have their own null, score-channel and familywise assumptions. The evaluation measures specific frozen menus and cannot assign a monetary value to withheld deployment, fallback, delays, or service-contract violations. Contract thresholds are fixed before auditing.
+Ethical Considerations
+The study analyzes cached evaluation traces and does not deploy policies to users. Low average selective loss or a formal statistical threshold does not establish suitability for high-stakes decisions, nor does it ensure fairness across user subpopulations. Production deployments require independently justified losses, coverage requirements, monitoring, safe fallback behavior, and re-auditing under distribution shift.
+References
+Angelopoulos et al. (2024)
+Anastasios N. Angelopoulos, Stephen Bates, Adam Fisch, Lihua Lei, and Tal
+Schuster.
+Conformal risk control.
+In International Conference on Learning Representations, 2024.
+URL
+https://proceedings.iclr.cc/paper_files/paper/2024/hash/f3549ef9b5ff520a7e41ff3cc306ab2b-Abstract-Conference.html.
+Angelopoulos et al. (2025)
+Anastasios N. Angelopoulos, Stephen Bates, Emmanuel J. Candès, Michael I.
+Jordan, and Lihua Lei.
+Learn then test: Calibrating predictive algorithms to achieve risk
+control.
+The Annals of Applied Statistics, 19(2):1641–1662, 2025.
+doi: 10.1214/24-AOAS1998.
+Bentkus (2004)
+Vidmantas Bentkus.
+On hoeffding’s inequalities.
+The Annals of Probability, 32(2):1650–1673, 2004.
+doi: 10.1214/009117904000000360.
+Berk et al. (2013)
+Richard Berk, Lawrence Brown, Andreas Buja, Kai Zhang, and Linda Zhao.
+Valid post-selection inference.
+The Annals of Statistics, 41(2):802–837,
+2013.
+doi: 10.1214/12-AOS1077.
+URL
+https://projecteuclid.org/journals/annals-of-statistics/volume-41/issue-2/Valid-post-selection-inference/10.1214/12-AOS1077.full.
+Cawley and Talbot (2010)
+Gavin C. Cawley and Nicola L. C. Talbot.
+On over-fitting in model selection and subsequent selection bias in
+performance evaluation.
+Journal of Machine Learning Research, 11(70):2079–2107, 2010.
+URL https://jmlr.org/papers/v11/cawley10a.html.
+Chen et al. (2024)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+FrugalGPT: How to use large language models while reducing cost and
+improving performance.
+Transactions on Machine Learning Research, 2024.
+ISSN 2835-8856.
+URL https://openreview.net/forum?id=cSimKw5p6R.
+Chow (1970)
+C. K. Chow.
+On optimum recognition error and reject tradeoff.
+IEEE Transactions on Information Theory, 16(1):41–46, 1970.
+doi: 10.1109/TIT.1970.1054406.
+URL https://ieeexplore.ieee.org/document/1054406.
+Ding et al. (2024)
+Dujian Ding, Ankur Mallick, Chi Wang, Robert Sim, Subhabrata Mukherjee, Victor
+Rühle, Laks V. S. Lakshmanan, and Ahmed Hassan Awadallah.
+Hybrid LLM: Cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning
+Representations, 2024.
+URL
+https://proceedings.iclr.cc/paper_files/paper/2024/hash/b47d93c99fa22ac0b377578af0a1f63a-Abstract-Conference.html.
+Dwork et al. (2015)
+Cynthia Dwork, Vitaly Feldman, Moritz Hardt, Toniann Pitassi, Omer Reingold,
+and Aaron Roth.
+Preserving statistical validity in adaptive data analysis.
+In Proceedings of the Forty-Seventh Annual ACM Symposium on
+Theory of Computing, pages 117–126. Association for Computing Machinery,
+2015.
+doi: 10.1145/2746539.2746580.
+URL https://dl.acm.org/doi/10.1145/2746539.2746580.
+El-Yaniv and Wiener (2010)
+Ran El-Yaniv and Yair Wiener.
+On the foundations of noise-free selective classification.
+Journal of Machine Learning Research, 11(53):1605–1641, 2010.
+URL https://jmlr.org/papers/v11/el-yaniv10a.html.
+Fang and Santos (2019)
+Zheng Fang and Andres Santos.
+Inference on directionally differentiable functions.
+The Review of Economic Studies, 86(1):377–412, 2019.
+doi: 10.1093/restud/rdy049.
+Geifman and El-Yaniv (2017)
+Yonatan Geifman and Ran El-Yaniv.
+Selective classification for deep neural networks.
+In Advances in Neural Information Processing Systems,
+volume 30, 2017.
+URL
+https://proceedings.neurips.cc/paper/2017/hash/4a8423d5e91fda00bb7e46540e2b0cf1-Abstract.html.
+Hao et al. (2026)
+Sai Hao, Hao Zeng, Hongxin Wei, and Bingyi Jing.
+RACER: Risk-aware calibrated efficient routing for large language
+models.
+In Proceedings of the 43rd International Conference on Machine
+Learning, volume 306 of Proceedings of Machine Learning Research,
+pages 40499–40524, 2026.
+URL https://proceedings.mlr.press/v306/hao26c.html.
+Holm (1979)
+Sture Holm.
+A simple sequentially rejective multiple test procedure.
+Scandinavian Journal of Statistics, 6(2):65–70, 1979.
+URL https://www.jstor.org/stable/4615733.
+Hu et al. (2024)
+Qitian Jason Hu, Jacob Bieker, Xiuyu Li, Nan Jiang, Benjamin Keigwin, Gaurav
+Ranganath, Kurt Keutzer, and Shriyash Kaustubh Upadhyay.
+RouterBench: A benchmark for multi-LLM routing system.
+In Agentic Markets Workshop at the 41st International
+Conference on Machine Learning, 2024.
+URL https://icml.cc/virtual/2024/39041.
+Huang et al. (2025)
+Zhongzhan Huang, Guoming Ling, Yupei Lin, Yandong Chen, Shanshan Zhong, Hefeng
+Wu, and Liang Lin.
+RouterEval: A comprehensive benchmark for routing LLMs to explore
+model-level scaling up in LLMs.
+In Findings of the Association for Computational Linguistics:
+EMNLP 2025, pages 3860–3887, Suzhou, China, November 2025. Association for
+Computational Linguistics.
+doi: 10.18653/v1/2025.findings-emnlp.208.
+URL https://aclanthology.org/2025.findings-emnlp.208/.
+Laufer-Goldshtein et al. (2023)
+Bracha Laufer-Goldshtein, Adam Fisch, Regina Barzilay, and Tommi Jaakkola.
+Efficiently controlling multiple risks with pareto testing.
+In International Conference on Learning Representations, 2023.
+Li et al. (2026)
+Hao Li, Yiqun Zhang, Zhaoyan Guo, Chenxu Wang, Shengji Tang, Qiaosheng Zhang,
+Yang Chen, Biqing Qi, Peng Ye, Lei Bai, Zhen Wang, and Shuyue Hu.
+LLMRouterBench: A massive benchmark and unified framework for
+LLM routing.
+In Findings of the Association for Computational Linguistics:
+ACL 2026, pages 37733–37754, San Diego, California, United States, July
+2026. Association for Computational Linguistics.
+doi: 10.18653/v1/2026.findings-acl.1881.
+URL https://aclanthology.org/2026.findings-acl.1881/.
+Ong et al. (2025)
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E.
+Gonzalez, M. Waleed Kadous, and Ion Stoica.
+RouteLLM: Learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning
+Representations, 2025.
+URL
+https://proceedings.iclr.cc/paper_files/paper/2025/hash/5503a7c69d48a2f86fc00b3dc09de686-Abstract-Conference.html.
+Shihab et al. (2026)
+Ibne Farabi Shihab, Abu Sa-Adat Mohamed Moon-Im Al Ahsan, and Md Najmus
+Swaqeeb.
+Opportunity is not realizability: Selection-valid diagnostics for
+multi-llm routing, 2026.
+URL https://arxiv.org/abs/2608.08265.
+Somerstep et al. (2025)
+Seamus Somerstep, Felipe Maia Polo, Allysson Flavio Melo de Oliveira, Prattyush
+Mangal, Mírian Silva, Onkar Bhardwaj, Mikhail Yurochkin, and Subha Maity.
+CARROT: A cost aware rate optimal router.
+In The 2nd Workshop on Foundation Models in the Wild at ICLR
+2025, 2025.
+URL https://iclr.cc/virtual/2025/10000657.
+Su et al. (2026)
+Jiayuan Su, Fulin Lin, Zhaopeng Feng, Han Zheng, Teng Wang, Zhenyu Xiao,
+Xinlong Zhao, Zuozhu Liu, Lu Cheng, and Hongwei Wang.
+CP-Router: An uncertainty-aware router between LLM and LRM.
+Proceedings of the AAAI Conference on Artificial Intelligence,
+40(39):33065–33073, 2026.
+doi: 10.1609/aaai.v40i39.40589.
+Thomas et al. (2015)
+Philip Thomas, Georgios Theocharous, and Mohammad Ghavamzadeh.
+High confidence policy improvement.
+In Proceedings of the 32nd International Conference on Machine
+Learning, volume 37 of Proceedings of Machine Learning Research,
+pages 2380–2388, 2015.
+URL https://proceedings.mlr.press/v37/thomas15.html.
+Uddin and Bauer (2026)
+Iqtedar Uddin and André Bauer.
+Conformal LLM routing with distribution-free safety guarantees.
+In Proceedings of the 64th Annual Meeting of the Association
+for Computational Linguistics (Volume 4: Student Research Workshop), pages
+791–799, San Diego, California, United States, July 2026. Association for
+Computational Linguistics.
+doi: 10.18653/v1/2026.acl-srw.70.
+URL https://aclanthology.org/2026.acl-srw.70/.
+van der Vaart and Wellner (1996)
+Aad W. van der Vaart and Jon A. Wellner.
+Weak Convergence and Empirical Processes: With Applications to
+Statistics.
+Springer, New York, 1996.
+doi: 10.1007/978-1-4757-2545-2.
+Westfall and Young (1993)
+Peter H. Westfall and S. Stanley Young.
+Resampling-Based Multiple Testing: Examples and Methods for
+p-Value Adjustment.
+Wiley, 1993.
+ISBN 9780471557616.
+Woisetschläger et al. (2025)
+Herbert Woisetschläger, Ryan Zhang, Shiqiang Wang, and Hans Arno Jacobsen.
+MESS+: Dynamically learned inference-time LLM routing in model
+zoos with service level guarantees.
+In Advances in Neural Information Processing Systems,
+volume 38, 2025.
+URL
+https://proceedings.neurips.cc/paper_files/paper/2025/hash/4dd1d9b841712bd37b833559f041530c-Abstract-Conference.html.
+Woisetschläger et al. (2026)
+Herbert Woisetschläger, Arastun Mammadli, Ryan Zhang, and Shiqiang Wang.
+Cost-optimal llm routing with limited user feedback under user
+satisfaction guarantees, 2026.
+URL https://arxiv.org/abs/2606.19376.
+Appendix A Data, Contracts, and Experimental Chronology
+Data scope and inferential unit.
+RouterBench’s 19 dataset/task families are the reporting clusters used for descriptive benchmark-level uncertainty. In the frozen full-grid experiment, each method has 9,120 decision records: 19 datasets, 20 seeds, six risk–coverage contracts, two cost objectives, and applicable score channels; the binary-only exact-testing panel has a smaller domain. Repetitions from one dataset share cached LLM outcomes and are not treated as 9,120 independent population samples. The learned panel has ten task datasets and its mean-cost comparison has 1,200 frozen decision opportunities over all contracts and seeds. Its pooled numbers are intentionally not pooled with the dataset-equal RouterBench metrics.
+Trace costs and abstentions.
+Model inference cost is inherited from the frozen benchmark trace and assembled per routing policy. A policy that abstains on a request receives the frozen zero policy-level serving-cost convention on that request. The resulting mean-cost objective is therefore per incoming query, not per answered request. A tail-cost objective separately summarizes an upper-quantile cost functional. The commitment-stage act of declining to deploy a policy is a different event; its downstream fallback or nonservice cost was not measured. All economic results are conditional on deployment decisions unless stated otherwise.
+Zero accepted queries.
+A policy accepting no audit queries has undefined conditional-risk estimation and cannot be treated as satisfying the risk constraint. Positive population coverage is separately required for MARC-S’s asymptotic result. For ARC Challenge, inference costs use the per-query token/length aggregation in the evaluation trace.
+Evaluation units.
+A decision opportunity consists of a dataset, split seed, frozen candidate menu, loss channel, cost objective, and fixed risk/coverage contract. The test sample is used solely to assess the selected policy. RouterBench has 19 task families and 20 seeds. Its primary construction/audit/test shares are 20/20/60 percent. LLMRouterBench has 10 tasks and a 40/20/20/20 fit/selection/audit/test chronology, 20 seeds, and 48 deterministic KNN policies. Contract thresholds are enumerated before the audit; no downstream target selection is permitted. Repeated split seeds and contract cells are not independent task replications.
+Model and candidate-policy scope.
+The primary menu uses the frozen policies from the RouterBench input manifest: each construction split selects a least-cost model and a strongest model using construction-only statistics, then defines preset selective/length- and confidence-threshold operating policies. The frozen construction uses three prompt-length quantiles (already constructed menu, not tuned on audit or test outcomes. The learned panel instead fixes 48 CARROT-style KNN operating policies using independent fit and selection splits. The accompanying reproducibility package provides the evaluated model pools, filtering rules, construction code, and source manifests.
+Frozen settings.
+RouterBench risk targets are
+Construction and reproducibility.
+Two independent executions of the RouterBench analysis with
+Sample size and validity.
+Formal testing baselines use their canonical Hoeffding–Bentkus p-values and multiple-testing conventions. Exact-binomial controls use Bernoulli outcomes and therefore are not applied to fractional losses. The same nominal
+Appendix B Commitment Procedures and Formal Comparators
+Commitment-rule pseudocode.
+1.
+Freeze inputs: candidate menu,
+2.
+Audit: calculate each policy’s accepted-query risk, coverage, objective-specific serving cost, and any method-specific bootstrap bounds or valid component p-values. A policy with zero accepted audit queries has undefined/infinite risk and cannot pass the risk requirement.
+3.
+Qualify: construct the method-specific set
+4.
+Commit: if
+5.
+Evaluate: compare the emitted policy with the audit-feasible cheapest policy (retain versus replace); compute held-out contract failure only after the decision is fixed. Record the entire menu and support set, not only the winner.
+The methods use distinct margin scores: MARC-P maximizes the sum of its bound-adjusted risk and coverage slacks; MARC-S maximizes a simultaneous lower joint margin; fixed-margin and LTT controls rank by empirical joint margin within their own eligible and affordable sets. A joint unsafe policy null is handled by the maximum of component risk/noncoverage p-values before applying Holm or Bonferroni across policies. Pareto’s ordering arises on its separate optimization split and stops testing at the first policy failing the strict
+MARC-P.
+The frozen source evaluates one-sided policy-specific bootstrap quantiles of risk and coverage, shifts each point-estimated contract boundary by the resulting uncertainty bound, and enforces explicit buffers higher convention for its menu-level upper maximum-deviation quantile. If there is no supported policy, MARC-P defers; otherwise the cost-tolerant subset of Eq. 8 is evaluated using the sum of bound-adjusted slacks. The replicate budget and empirical quantile convention are fixed implementation choices.
+MARC-S.
+The source uses one common maximum downward bootstrap deviation across the entire frozen policy family; its empirical upper order statistic (higher convention) is subtracted from every policy’s empirical joint margin. This preserves common-resample policy dependence. Cost-tolerant selection then maximizes the resulting lower joint margin. Neither method retrains or changes policy predictions during auditing.
+Independent point gate and fixed margins.
+The independent gate first constructs a winner on separate selection data, then uses point-estimated risk and coverage from audit data to decide whether to deploy that frozen winner. It is not an uncertainty-corrected feasibility certificate. The fixed-margin family replaces point-feasibility inequalities with
+LTT, Holm/Bonferroni, and Pareto.
+Learn-then-Test (LTT) and Pareto Testing are substantial alternatives with different validity premises from MARC-P. The canonical controls apply Hoeffding–Bentkus bounded-loss hypothesis tests (Bentkus, 2004); multiplicity is handled by the named Bonferroni or Holm rule (Holm, 1979), and Pareto uses its canonical fixed-sequence stopping convention. Their guarantees depend on the chosen testing families, bounded-loss assumptions, and calibration protocols; observed test failures are reported separately from those guarantees. Exact-binomial controls employ valid Bernoulli testing only on the binary score domain. The primary comparison uses nominal
+Appendix C Statistical Validity and Its Scope
+This section gives an asymptotic justification for the menu-level
+max-deviation correction when the candidate policies and their parameters are
+fixed independently of the sample used for the commitment audit.
+Let
+(9)
+Their empirical counterparts are denoted by
+(10)
+and
+(11)
+Let
+(12)
+Let
+Theorem 1 (Fixed-menu simultaneous validity).
+Suppose that:
+1.
+is finite and fixed independently of
+;
+2.
+the observations are i.i.d., losses are bounded, and
+(13)
+3.
+for some , every policy has a locally unique active contract
+component:
+(14)
+4.
+the limiting distribution of the menu-level maximum is continuous at its
+quantile.
+Then
+(15)
+Proof.
+For a finite menu, the vector containing
+is smooth in a neighborhood of the population values. The active-component
+separation condition makes the minimum defining
+Write
+The multivariate bootstrap delta method therefore yields, jointly over the
+finite menu,
+(16)
+and, conditionally on the audit sample,
+(17)
+where (van der Vaart and Wellner, 1996).
+The sign of the correction matters: the one-sided lower bound requires the upper quantile of
+(18)
+consistently estimates the distribution of
+(19)
+Quantile consistency and continuity at the target quantile give the stated
+simultaneous lower-band result.
+∎
+Corollary 2 (Data-dependent commitment).
+Let
+whenever that set is nonempty. Under the conditions of
+Theorem 1,
+(20)
+Proof.
+On the simultaneous event in
+Theorem 1, every member of
+Remark 3 (Calibration-derived menus).
+The theorem requires the menu and its policy parameters to be fixed
+independently of the audit sample. In the reported experiments, the policy menu and its parameters are frozen using construction/selection data before the independent commitment audit. The theorem therefore aligns with the sample chronology conditional on this construction. Its remaining distributional and regularity conditions, and the finite Monte Carlo approximation, continue to limit any general claim of certification.
+Remark 4 (Tied active constraints).
+The separation condition excludes policies whose population risk and coverage
+margins are exactly tied. At such kink points, the minimum map is only
+directionally differentiable, and the ordinary bootstrap need not be
+consistent without an additional correction
+(Fang and Santos, 2019).
+Remark 5 (Zero accepted observations and bootstrap centering).
+The positive population coverage requirement is asymptotic. A finite audit or bootstrap replicate may nevertheless accept no examples; the frozen implementation assigns an infeasible/undefined-risk outcome rather than fabricating a zero risk. Under a fixed positive coverage floor, the probability of such a replicate vanishes as the audit sample grows. The theorem concerns a centered common-resample maximum over the fixed menu; separate per-policy marginal quantiles would not imply the stated selection corollary.
+Remark 6 (Finite bootstrap budget).
+The theorem concerns the ideal conditional bootstrap quantile, or a Monte
+Carlo approximation with an increasing replicate budget. The canonical reported implementation uses
+Appendix D Complete RouterBench Operating Results
+Full-grid dataset-equal deployment, unconditional deploy-and-fail, and conditional failure are given in Table 5. The table retains all frozen fixed-margin operating points, rather than selecting the most favorable test outcome. Figure 4 shows six-contract heterogeneity for representative procedures. Tables 6 and 7 separate the two cost objectives. Serving costs are not unconditional system costs.
+Appendix E Exact-Control Applicability
+The exact-binomial rows use only the Bernoulli correctness channel. They are not comparable to all-channel entries in Table 1 as if the sample sizes were identical. Fractional/bounded correctness requires the appropriate bounded-loss tests rather than an exact binomial model. Table 8 compares all applicable methods on this common binary-outcome domain.
+Appendix F Failure Magnitude and Dataset-Level Inference
+Estimands and aggregation.
+For each dataset, unconditional deploy-and-fail is the fraction of decision opportunities committing a policy that violates at least one fresh contract constraint. Conditional failure is evaluated among committed opportunities, then the available dataset-level conditional proportions are equally weighted. Accordingly, the product of the separately equal-weighted deployment and conditional-failure columns need not equal equal-weighted deploy-and-fail. When a method makes no commitments on a dataset, its conditional failure is missing, not zero. Each cluster bootstrap resamples datasets, rather than treating within-dataset seed/contract cells as independent. Intervals describe dataset heterogeneity, not a finite-sample bound on an unobserved policy’s true risk.
+Severity and aggregation.
+Eq. 4 measures the maximum of positive risk excess and coverage shortfall, assigning zero to nonviolating commitments. Incidence-adjusted severity averages over the stated evaluation population; conditional severity averages over violations only. The latter may increase even when a commitment rule reduces failure exposure. Figure 5 displays severity distributions, and Table 9 separates risk-only, coverage-only, and joint failures. The RouterBench audit winner has conditional mean, median, and p90 severity of 3.15, 1.94, and 7.39 percentage points, respectively. Table 10 reports a prespecified strict contract, and Table 11 presents dataset-level operating rates. Dataset-cluster uncertainty (Table 12) and leave-one-dataset-out sensitivity (Table 13) respect the 19 task-family reporting units.
+Dataset-level paired effects.
+Table 13 summarizes the already-frozen leave-one-dataset-out estimator for method-minus-winner effects. For example, MARC-P’s deploy-and-fail reduction relative to the winner remains between
+Appendix G Nested Audit-Size Robustness
+Paired comparison and uncertainty.
+The independent audit grows through nested frozen query-ID hash prefixes, keeping the construction and test samples constant for all audit sizes within each seed. We contrast A40 with A10 on each task and split and aggregate the changes at the dataset level; marginal pointwise error bars alone do not characterize this paired change. Frozen outputs include per-dataset paired results, retained/deferred decisions, supported-set counts, and costs on common deployment opportunities. The reported audit-size comparison keeps buffer settings constant across audit sizes.
+The pre-frozen robustness design fixes a 20% construction sample, 40% audit reservoir, and 40% common test. A deterministic query-ID hash gives 6 displays the point-margin sweep and MARC-P; Table 14 lists all audit-size endpoints, and Tables 15 and 16 report paired changes and dataset intervals. The test population is common within the audit-size experiment, but differs from the primary 20/20/60 RouterBench evaluation.
+Matched-common-deployment cost comparisons from the frozen paired ledger avoid conflating policy selection with changing deployment populations. The existing evidence establishes the direction of the MARC-P cost change but not an overall service optimum without accounting for fallback and deferral. The dataset-specific A10-to-A40 changes are heterogeneous; the average should not be read as a monotonic claim for every task.
+Appendix H Learned Semantic-Router Evaluation
+Learned policy construction.
+Query embeddings enter the CARROT-style nearest-neighbor quality estimator. Frozen model-cost preferences and acceptance thresholds give 48 routing policies per dataset. These policies are fitted and selected before the independent commitment audit; no learned parameters are updated using audit or test outcomes.
+The learned panel covers 10 datasets, 11 models, and 20 seeds with independent 40/20/20/20 fit/selection/audit/test splits. Query traces, embeddings, and split partitions were verified against reference records; deterministic replay and repeated commitment runs agreed. The evaluation isolates commitment behavior for an independently trained routing family.
+Main-text Table 4 reports the full-grid and strict-contract comparisons on pooled decision opportunities with observed failure/deployment counts. Figure 7 shows the heterogeneity that pooled failure rates can hide; Tables 17 and 18 give per-dataset operating rates, and Table 19 gives actual deployment/failure counts. Conditional failure is undefined when a dataset has zero deployments, rather than imputed to zero. At the strict contract, stronger formal and simultaneous methods observe no failures but often deploy in only about one fifth to one quarter of opportunities. Residual MARC-P failures need not be less severe conditional on failure even when total violation incidence drops.
+Appendix I Serving-Cost Objectives and Sensitivity
+Three economic populations.
+(i) Policy serving-cost among committed decision opportunities summarizes the policy that a commitment rule selects, and is sensitive to which opportunities each method chooses to serve; (iii) a whole-system objective additionally requires an application-dependent cost for never deploying a policy, fallback, or delay. The frozen trace identifies the first two but not the third. Matched-deployment comparisons condition on opportunities common to a pair of rules or to two audit-size treatments and are presented as comparators, not complete system valuations. The mean-cost and tail-cost optimization objectives remain separate throughout.
+The experiment has separate mean_cost and tail_cost optimization objectives. Summarizing selected policy cost over a mixture of these objectives is not a homogeneous monetary estimand. Figure 2(b) therefore uses an explicitly mean-cost-only RouterBench comparison; table 20 separates objectives. Costs are conditional on deployment, so methods choosing different cells cannot be ranked by complete end-to-end operational expense without a specified deferral/fallback price. Tables 21 and 22 report matched and objective-specific cost uncertainty; Table 23 gives the frozen illustrative penalty scenarios. These do not identify an overall optimum without real deferral and fallback costs.
+What matched comparisons identify.
+In Table 21, a method pair contributes only decisions on which both rules deploy. This isolates the serving-cost difference between their selected policies on the same fixed opportunities; it does not estimate the cost of deferring other opportunities. Objective-separated 95% dataset-bootstrap intervals are descriptive and not extrapolations to every future traffic distribution. The frozen scenario table reports a transparent linear penalty functional on the mean-cost objective using only the existing
+Appendix J Operating-Point and Monte Carlo Sensitivity
+Table 5 includes the full prespecified MARC buffer and fixed-margin sweeps. RouterBench MARC-P and MARC-S were recomputed with 24 additionally reports the existing formal-control
+Appendix K External Menu-Size Sensitivity
+The retain/replace/defer comparison is reported in main-text Table 3. Table 25 provides a complementary xRouteBench menu-size trajectory: deployment is constant while observed held-out failure decreases as the menu grows. Together with the main RouterBench findings, this highlights the role of policy composition, feasibility margins, and cost-driven selection rather than menu cardinality alone.
+Evaluation scope.
+Independent-audit results exclude earlier same-split diagnostics. xRouteBench uses a separate frozen policy menu and contract. In every study, numerical service targets are fixed before auditing and held through selection and test evaluation.

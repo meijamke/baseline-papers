@@ -1,0 +1,553 @@
+Relay-Router: A Model Routing System for Real-World Agents
+Pengfei Yao
+Junhao Yu
+Chuanrui Hu†
+Yunyun Han
+Yafeng Deng*
+Affiliation:
+GitHub |  Hugging Face
+Abstract
+Model routing aims to deliver frontier agent quality at lower inference cost, yet routers calibrated on list prices and static single-turn benchmarks falter in real-world workflows. In practice, task bottlenecks often surface only after environment interaction, making upfront dispatch unreliable; meanwhile, frequent mid-task switching triggers costly prefix-cache rewrites, and weaker models inflate both step counts and multi-turn rework. We present Relay-Router, which jointly models prefix-cache billing and usage inflation offline to select partner models by actual cost under quality constraints. At runtime, a fine-tuned 4B discriminative router leverages paired model cards and retrieved same-pair outcomes for two-stage relay routing: clear routine requests go directly to the weak model, while remaining tasks run on the strong model for the first three working steps before a single optional handoff. This bounds cache-rewrite overhead while adapting to recurring tasks without retraining. We also build a controlled user simulator grounded in large-scale real session statistics for fair, closed-loop multi-turn evaluation of task quality and actual cost. Across three model pairs in single-turn, multi-turn, and cross-harness multi-agent evaluations on TwinRouterBench∗, Relay-Router matches strong-model pass rates (cutting mean actual cost by about 42% (up to 62%). At matched cost, it outperforms random routing by 3.0% on average, surpassing eight mainstream baselines (vs. 2.4% for the runner-up, R2-Router).
+††footnotetext: †Project lead. ∗Corresponding author.
+1 Introduction
+Large language model (LLM) applications are shifting from single-turn question answering to agentic workflows that interleave multi-step tool use with multi-turn human–AI collaboration. Frontier models excel at planning and execution but carry steep inference costs, whereas lightweight models already handle a large share of everyday requests. Model routing aims to capture the best of both worlds by matching requests to models of suitable capability and price without modifying model weights. Yet recent independent evaluations reveal a stark gap: at matched cost, many existing routers fail to outperform random assignment between curated models [1]. This shortfall stems from five properties of production agent workloads that break the simplifying assumptions of conventional routers:
+1.
+Complex cache billing and usage inflation. Differentiated prefix-cache read/write rates, finite cache time-to-live (TTL) windows, and provider-specific billing tiers compound weak-model usage inflation, where weaker models consume more steps and tokens on the same task. Cost estimates based on nominal list prices or call shares thus substantially overstate actual savings.
+2.
+Workload skew and delayed complexity. Although lightweight models suffice for routine requests, the true bottlenecks of complex tasks often surface only after several steps of environment interaction, making upfront one-shot dispatch from the initial prompt unreliable.
+3.
+Costly mid-task switching. As tool-use loops accumulate long contexts, entering a model without an active prefix cache (on first entry or after TTL expiry) triggers a full cache write of the prefix, while switching back to the strong model bills all intervening context growth at its higher rate. Frequent or late switches thus incur heavy rewrite overhead.
+4.
+Recurring yet shifting workloads. Production traffic repeatedly revisits related codebases, toolsets, and workflow patterns while evolving over time. Static policies frozen after offline training cannot leverage runtime feedback, whereas repeatedly retraining router weights imposes high maintenance overhead.
+5.
+Dynamic multi-turn interaction. Real sessions unfold across multiple turns as users disclose requirements progressively, clarify ambiguities, and request rework upon errors. Single-turn benchmarks and static log replay miss both switch-induced trajectory shifts and rework costs, whereas unconstrained LLM user role-play suffers from over-compliance and premature constraint leakage that distort cross-router comparisons.
+We present Relay-Router, a routing framework built around the cache economics and interaction dynamics of agentic workflows (Figure 2). Relay-Router first pairs models offline by actual inference cost under quality constraints, jointly modeling itemized prefix-cache billing and weak-model usage inflation. During execution, a fine-tuned 4B discriminative router in the Jev paradigm [2] performs two-stage relay routing: clear routine requests go directly to the weak model, while remaining tasks run on the strong model for the first three working steps to probe the environment before the same 4B model—reused without extra training—decides from the early trajectory whether to hand off once to the weak model. Limiting each task to at most one early switch strictly bounds cache-rewrite overhead, while logging objectively verified task outcomes to an external experience store and retrieving them with explicit similarity scores lets the router adapt to recurring tasks without weight updates. Complementing the router, we build a controlled user simulator grounded in large-scale real coding sessions for fair, closed-loop multi-turn evaluation of task quality and actual cost.
+We evaluate Relay-Router on TwinRouterBench∗, a 466-task benchmark adapted from TwinRouterBench [4] comprising 410 routine tasks and 56 containerized terminal tasks (Section 6.1; Figure 1). Experiments span nine settings across three cross-provider and same-family model pairs—Claude Opus 5.5 with GLM-5.3 Flash (og), Claude Opus 5.5 with DeepSeek V4.1 Flash (od), and GPT-6.1 Sol with GPT-6 Luna (sl)—under single-turn execution, dynamic multi-turn interaction, and cross-harness multi-agent orchestration on Raven [3]. Under actual cost accounting, Relay-Router matches strong-model pass rates across all settings (
+Our main contributions are threefold:
+•
+Actual-cost modeling and partner selection. We formulate an inference cost model capturing itemized prefix-cache billing and weak-model usage inflation, characterize cost-saving regimes across call schedules, and validate leave-one-out single-relay cost prediction on od complex-task logs (
+•
+Two-stage single-relay routing with in-context experience reuse. Conditioned on paired model cards and retrieved pair-specific outcomes, our 4B discriminative router combines upfront offloading with a bounded three-step relay to cut routine spend while preserving complex-task pass rates. A single set of weights serves multiple model pairs, transfers directly from Stage-1 training to mid-task relay checks without additional training, and adapts to recurring tasks via an external experience store without parameter updates.
+•
+Controlled multi-turn evaluation. Grounded in state–action transition statistics from re-annotated SWE-chat sessions, our controlled user simulator combines interface-preserving progressive task splits, pre-send guardrails, and common random numbers for fair closed-loop evaluation against eight mainstream routers across single-turn, multi-turn, and cross-harness settings.
+We will release our code, TwinRouterBench∗ benchmark, controlled user simulator, experimental logs, and router weights.
+2 Problem Formulation and System Architecture
+An agentic workflow’s inference cost depends on its full multi-step trajectory and prefix-cache state rather than the list price of an isolated call. Below, we cast agent routing as joint partner selection and policy optimization under a pass-rate constraint, show how asymmetric prefix-cache billing favors early one-way handoffs, and overview the Relay-Router architecture.
+2.1 Multi-Step Agent Routing Problem
+Consider a candidate pool
+where
+In general,
+Because our 4B discriminative router runs in a single dsh (Sections 4.3 and 6.1). Symmetrically, when augmenting a weak primary model with a strong partner to meet a target pass-rate floor, the objective and constraint swap roles (Section 3.4).
+2.2 Prefix-Cache Billing and Switching Cost
+Let
+Under native provider billing,
+where 2.3). All live runs and Section 6 evaluations use this exact four-tier formula. For closed-form analysis and offline cost extrapolation in Section 3, we abstract away block-alignment and minimum-length effects and assume each model retains the prefix cache from its latest call. Let
+Thus, consecutive calls to a model with an active cache write only newly appended tokens; revisiting a model whose earlier cache remains valid reuses its old prefix while writing all intervening additions; and calling a model on cold start or after TTL or lookback expiry (
+Crucially, switching cost is directionally asymmetric. Because strong–weak write–read spreads typically satisfy 3.1). Conversely, switching back to 3), and repeated alternation stretches the step and time gaps
+Switching should therefore be early, one-way, and free of return calls to 4.1). Accordingly, we restrict
+Route 1 sets
+2.3 Relay-Router Architecture
+Relay-Router pairs an offline partner-selection pipeline with an online relay proxy (Figure 2), evaluated in interactive settings via a controlled user simulator.
+Offline Partner Selection.
+Using our actual-cost model, the offline pipeline quantifies candidate pairs’ cost-saving regimes, estimates offloadable task shares from joint pass/fail outcomes on a profiling set to select a quality-preserving partner, and compiles paired model cards 2a; Section 3).
+Online Relay Proxy.
+Deployed as an OpenAI-compatible proxy between the agent harness and model endpoints, Relay-Router requires no changes to host framework code (Figure 2b; Section 4). Each task proceeds through up to two routing checks:
+1.
+Stage-1 upfront offloading ( Conditioned on
+2.
+Initial strong execution. If
+3.
+Stage-2 early relay ( Tasks finishing within 3 steps complete naturally on
+All working calls within a task run share the chosen route. In multi-turn sessions, the initial 3 working steps accumulate across turns without resetting at user boundaries, locking in the route early for the rest of the session. Verified task outcomes are written back to 6.1; runtime caching, fallbacks, and local serving appear in Appendix B.3).
+Closed-Loop Multi-Turn Evaluation.
+For interactive workloads, a controlled user simulator grounded in real coding-session statistics interacts dynamically with the agent under strict disclosure guardrails, capturing trajectory shifts, rework turns, and their cache-billed inference costs in a single closed loop (Section 5).
+3 Actual-Cost Modeling and Partner Selection
+Pairing a primary model with a candidate partner comes down to two questions: under prefix-cache billing and weak-model usage inflation, across what task regimes does the pair actually cut cost, and can it do so without sacrificing pass rates? Neither follows from nominal list-price ratios or standalone pass rates alone (see Appendix A for full derivations).
+3.1 Itemized Cache Pricing and Break-Even
+Nominal list-price ratios poorly reflect actual inference cost ratios. Across all 466 single-turn dsh tasks, og’s weak-to-strong actual cost ratio is 6%—roughly sl’s is comparable to its list ratio (Table 1; baselines in Section 6.2). Three factors drive this gap: (i) uncached input, output, cache writes, and cache reads carry separate rates, and long-context traffic is dominated by cache reads where a weak model’s discount can be much narrower; (ii) provider-specific billing rules and cache TTLs trigger full-prefix rewrites upon expiry; and (iii) weaker models consume more steps and longer contexts on the same task (usage inflation).
+To isolate pricing structure from trajectory shifts, consider first a fixed append-only trajectory under ideal prefix reuse—cold start on each model’s first call and full prefix reuse on revisits, with no TTL expiry, eviction, or lookback overflow. Let
+When
+Three implications follow (derivations of the tail-free bound A.1). First, a strong-then-weak single relay earns a strictly positive tail write saving
+3.2 Modeling Weak-Model Usage Inflation
+In live execution, delegating steps to a weaker model also stretches the trajectory. At the Weak Solo and Strong Throughout endpoints under matched task weights, the endpoint cost ratio factors into 2.1, let
+where ex ante requires only four dimensionless inflation factors and one token scale 2), all calibrated from standalone single-model logs and reusable across candidate pairs without running mixed baselines per pair.
+Given initial prompt length 2.2’s prefix-reuse model and provider lookback limits yields A.2 and A.4 for recurrences and validation rules), allowing offline comparison between uniform interleaving (a stress-test baseline with periodic returns to
+3.3 Cost-Saving Space Across Call Schedules
+Cost-Saving Area and Volume Metrics.
+Because
+Here A.2–A.3 for
+Call-Schedule Sensitivity.
+On a 52-task tool-use calibration set with Claude Opus 5.5 as 11, Appendix A.3), switching from uniform interleaving to single relay substantially expands 3).
+DeepSeek V4.1 Flash has almost no saving region under uniform interleaving (A.3). Fixing the handoff at 7, Appendix A.3) on which all three candidates stay below
+Conditional Validation on od Single Relay.
+Across the 51 od complex tasks in Section 6.1 where all three routes terminated normally, we evaluate offline cost extrapolation via leave-one-out cross-validation: each fold calibrates inflation factors on standalone logs from the remaining 50 tasks and predicts single-relay cost on the held-out task from its Strong Throughout A.3). Aggregate ex ante predicted cost lies within 3).
+3.4 Quadrant-Based Selection Workflow
+Whereas cost space measures theoretical saving margins on a reference grid, realized expenditure in a three-route system depends on what share of traffic can be safely offloaded or relayed. On a profiling set
+This explains why reference cost-space rankings can diverge from realized system savings: 11, yet DeepSeek’s much higher competence on complex terminal tasks lets od achieve lower actual relative costs than og across every regime in Section 6 (Section 6.3; sl uses Sol rather than Opus as 11).
+Our selection workflow therefore decouples offline cost screening from quality-constrained validation (logging protocols and error bounds appear in Appendix A.4). For cost reduction, we filter for candidate configurations meeting 6.1) and pick the feasible weak partner maximizing
+4 Two-Stage Relay Routing
+4.1 Design Principles
+Delayed task bottlenecks, costly mid-task cache rewrites, and recurring workloads expose clear limitations in existing routing paradigms (Figure 4a–c). Prompt-only upfront dispatch struggles to separate routine requests from long-horizon tasks whose bottlenecks emerge only during execution; step-level switching repeatedly incurs prefix-cache rewrite charges; and weak-first cascades pay upfront for exploratory weak-model turns while saddling an escalated strong model with flawed prior reasoning or persistent environment side effects [6]. Relay-Router addresses these trade-offs through four design principles (Figure 4d; see Section 7.2 for detailed comparisons):
+1.
+Task-level routing with at most one switch. Because prefix-rewrite cost scales linearly with context length (Section 2.2), limiting each task to at most one strong-to-weak switch strictly bounds cache-rewrite overhead.
+2.
+Two-stage division of labor. Clear routine requests go directly to [6, 7].
+3.
+Pair-specific competence modeling. Lightweight models vary in tool-use reliability, and successful mid-task handoffs depend jointly on [8].
+4.
+Parameter-free experience reuse. Retrieving past outcomes of the active model pair as in-context priors lets the router adapt to recurring tasks without updating model weights.
+4.2 Relay Routing Workflow
+Relay-Router uses a single 4B discriminative router 2b and 4d).
+Stage-1 Upfront Offloading (
+Before invoking any execution agent, can ), initial request Route 1 (Weak Solo) and runs entirely on
+Stage-2 Early Relay (
+If 2.3) to probe the environment and establish a plan. Tasks finishing within can ) given
+•
+Route 2 (Single Relay). If
+•
+Route 3 (Strong Throughout). If
+Because tasks retained past Stage 1 already require 2.1 under strict timing and one-way switching constraints: routing checks occur only at
+4.3 Routing Decision Model
+Jev-style discriminative decision models [2] fit low-latency binary routing naturally: instead of autoregressively generating rationales, they score binary choices in a single forward pass. Specifically, we read the Yes/No token logits to compute StartLux-Decision-v1-4B [9]—a 4B model pretrained for calibrated discrete judgments (
+Paired Model Cards and Pair-Specific Outcomes.
+We represent the active model pair through two complementary in-context inputs (Appendix B): (i) paired model cards 4.4; Appendix B.1). Keeping pair identity entirely in context lets a single set of 4B weights serve multiple model pairs (trained jointly across og, od, and sl; Appendix B.2).
+Soft-Label Supervision and Mixed-Input Training.
+We fine-tune
+Cross-Stage Weight Reuse and Threshold Calibration.
+We fine-tune dsh to minimize actual cost under Section 2.1’s pass-rate constraint, then transfer the thresholds unchanged to multi-turn and cross-harness evaluations (Section 6.1).
+4.4 In-Context Experience Reuse
+Relay-Router maintains an external experience store 2b).
+Initialized from offline runs at cold start, Qwen3-Embedding-0.6B [55]. At Stage 1, the router retrieves the top-20 cosine-similar entries from the active pair’s store (excluding exact text matches) to form B.1). Including explicit similarity scores allows 6.1 and Appendix B.1 for our benchmark’s causal retrieval protocol).
+5 Controlled Multi-Turn User Simulator
+Evaluating model routers in dynamic multi-turn collaboration requires realistic yet tightly controlled user feedback. Following the classical separation of dialogue policy and surface realization in task-oriented simulation [10], we build a data-driven controlled user simulator (Figure 5) that decouples high-level action sampling—governed by empirical coding-session statistics—from reply generation strictly bounded by disclosed task specifications.
+5.1 Multi-Turn Evaluation Challenges and Design Criteria
+Single-turn benchmarks present the full task specification upfront, unlike real workflows where users disclose requirements progressively, clarify ambiguities mid-course, and request rework when errors arise [12, 13]. In multi-turn sessions, switching models changes not only the immediate reply but also downstream trajectories: misunderstandings or tool errors from a weaker model trigger extra clarification and rework turns that compound context length and actual cost. Existing multi-turn evaluation protocols follow two main approaches, each with structural flaws:
+•
+Static log replay. Fixed multi-turn benchmarks [14, 15] and transcript replay feed preset user prompts regardless of intermediate agent outputs. Such off-policy replay breaks the causal loop between agent behavior and user feedback [16]: once model switching alters an agent reply, scripted follow-ups drift out of sync with the active context while missing the rework costs that weak-model errors would trigger live.
+•
+Prompt-constrained LLM role-play. Interactive benchmarks commonly prompt general-purpose LLMs to role-play users [17, 18, 12]. Yet assistant-aligned LLMs systematically over-comply and drift from human behavior when simulating users [19, 20, 21], distorting—and sometimes inflating—measured pass rates. Worse, unconstrained LLM proxies frequently leak hidden constraints before the agent asks [22], breaching intended disclosure boundaries.
+Faithful multi-turn routing evaluation therefore requires three core criteria (Table 4): (i) behavioral fidelity, matching human state-conditioned action distributions [11, 21, 23]; (ii) capability discriminability, enforcing strict disclosure boundaries without leaking test hints or shifting task difficulty so capability rankings remain consistent with single-turn and human evaluations [11, 22]; and (iii) cross-policy fairness, avoiding simulator self-preference bias [24] while synchronizing user-side randomness across competing routers via Common Random Numbers (CRN) [25].
+5.2 Behavioral Priors and Progressive Task Construction
+Session Denoising and Re-Annotation.
+We estimate empirical state–action transition priors from real coding sessions in SWE-chat v2 [13] (Figure 5a; Appendix C.1). We first strip automated system injections and template expansions to retain 15,633 user-authored sessions (158,369 user turns), cluster a 200-turn seed sample into 5 observable agent states and 11 high-level user actions (Table 5), and re-annotate each user turn and its preceding agent state across 2,246 turns from 245 sessions using DeepSeek V4.1 Flash. Manual audit showed that most turns flagged as user pushback by the original corpus classifier [13] are not genuine error corrections: after re-annotation, explicit corrections or challenges make up just
+Progressive Task Decomposition.
+We represent each multi-turn task as
+5.3 Controlled Online Interaction Loop
+Because swapping the user-simulator backbone alone can shift measured pass rates by up to [20], we fix the reply generator across all runs to Claude Haiku 4.5—distinct from every evaluated execution model—and mask routed model identities and billing metadata [24]. Starting from 5b; full scheduling and guardrail rules in Appendix C.2):
+1.
+State perception. The simulator reads only the agent’s visible reply and maps it to one of the five observable states 5), with no access to container internals or
+2.
+Action selection. A candidate action
+3.
+Constrained reply generation. The generator produces
+4.
+Pre-send guardrail check. An independent verifier audits [22]; failing drafts are regenerated up to a retry cap before falling back to a deterministic safe template.
+All random draws at turn [25] for task rep, ensuring competing policies 2.2.
+5.4 Simulator Validation
+We validate the three criteria from Section 5.1 across held-out SWE-chat transcripts, all live multi-turn benchmark sessions, and a controlled decomposition audit on 10 stratified og tasks—4 strong-only (6).
+Behavioral Fidelity.
+On held-out SWE-chat turns, 11-way next-action prediction reaches 34% accuracy, well above the 26% majority-class prior and close to the 36% ceiling using human-annotated ground-truth states. In paired blind evaluations given identical context, human-vs.-simulator identification accuracy is
+Capability Discriminability.
+Every live multi-turn session discloses 100% of its slices in
+Cross-Policy Fairness.
+Cross-policy fairness holds by construction via a fixed third-party generator, masked model and billing metadata, and per-turn CRN synchronization (though because Claude Haiku 4.5 shares the Claude family with the strong model in og and od, residual family-level stylistic affinity cannot be fully ruled out). Simulator LLM calls average just $0.009 per session, adding negligible evaluation overhead.
+6 Experimental Evaluation
+6.1 Experimental Setup
+Benchmarks and Execution Harnesses.
+Single-agent evaluations use the open-source CLI harness dsh, while cross-harness multi-agent evaluations use Raven [3], which decomposes goals across sub-agents. TwinRouterBench∗ spans 466 tasks (Table 7): we retain 410 routine tasks from TwinRouterBench [4] and replace its legacy SWE subset—where current strong and weak models barely separate—with 56 containerized terminal tasks graded by hidden test suites in isolated Docker environments.
+Model Pairs and Evaluation Protocol.
+We evaluate three strong–weak pairs: og (Claude Opus 5.5 / GLM-5.3 Flash; 34.8% single-turn complex-task gap), od (Claude Opus 5.5 / DeepSeek V4.1 Flash; 13.4% gap), and sl (GPT-6.1 Sol / GPT-6 Luna; 19.0% gap, with Sol at 60.7%). All pairs share a single set of fine-tuned 4B router weights. Because the 56-task complex set is compact, no separate validation split is held out: Relay-Router and all baselines calibrate one operating point on single-turn dsh—setting B.1–B.2). All execution models run at low reasoning effort. Actual inference cost follows official provider billing—including prefix-cache writes, cache reads, and handoff rewrites (8 note), while routine tasks reuse shared single-run logs.
+Baselines.
+Beyond Strong Throughout, Weak Solo, and Cost-Matched Random (linear interpolation between Weak Solo and Strong Throughout at Relay-Router’s relative cost), we compare against eight mainstream routers (ten variants): RouteLLM [31] (MF, BERT, CausalLLM), RouterDC [32], GraphRouter [33], Avengers-Pro [34], R2-Router [35], vLLM Semantic Router [5], OpenSquilla [36], and Switchyard [37] (classifier mode). RouterDC, GraphRouter, Avengers-Pro, and R2-Router are trained on our exact offline training split (disjoint from all test tasks), while the remaining methods run zero-shot with official weights or configurations. Every baseline dispatches a single model upfront from the initial prompt; its threshold is calibrated once on single-turn dsh—maximizing overall pass rate without exceeding Relay-Router’s relative cost—and transferred unchanged. To compare routers at different realized costs, we also report matched-cost net gain over random interpolation at each method’s own cost.
+6.2 Main Results
+Across all nine settings (three regimes 8–10, Figure 1). On the 56 complex tasks, pass rates stay within
+Single-Turn Interaction.
+On single-turn dsh, Relay-Router stays within 8). While Weak Solo costs just 5%–9%, its complex-task pass rate drops by 13.4%–34.8%. On od, upfront one-shot routers trade one subset against the other: RouteLLM variants preserve 81.0%–84.8% on complex tasks but slip to 82.8%–83.4% on routine tasks, whereas RouterDC and R2-Router reach 87.6%–87.8% on routine tasks but fall to 72.6%–76.8% on complex ones. Pairing Stage-1 offloading with Stage-2 relay lets Relay-Router reach 88.0% on routine and 84.5% on complex tasks simultaneously. On og and sl, where complex-task capability gaps are wider, baselines that conservatively keep complex prompts on og) beat Relay-Router on complex tasks (83.6% vs. 79.2%) but still trail overall (86.2% vs. 86.5%) due to weaker routine offloading.
+Cross-Harness Multi-Agent Transfer.
+Transferred zero-shot to Raven [3] without threshold retuning, Relay-Router achieves the highest overall pass rate among all routers on every pair (9). In matched-cost net gain (Figure 6), it ranks first on od (sl (og (od complex tasks, Relay-Router reaches 76.2% (vs. 75.3% for Strong Throughout) at just 45% overall relative cost.
+Multi-Turn Interaction.
+Under our controlled user simulator (Section 5)—again without threshold retuning—Relay-Router stays within og, od, and sl (Table 10). Two effects drive these deeper savings. First, once a session is offloaded at og, od, and sl), as Opus dips (
+Matched-Cost Net Gain.
+In matched-cost net gain, Relay-Router ranks first in five of nine settings and within 6) and beating the runner-up on od by og (od settings. Among the 27 configurations of RouteLLM variants (trained on generic preference data), only BERT and CausalLLM on single-turn og exceed
+6.3 Per-Pair Capability and Routing Analysis
+Weak models show asymmetric strengths across task types, directly shaping routed cost–quality trade-offs: under single-turn Weak Solo, GLM lags DeepSeek sharply on complex terminal tasks (48.8% vs. 70.2%) yet leads by 4.3% on routine tasks (83.7% vs. 79.4%).
+og: Wide Weak-Model Gap on Long-Horizon Tasks.
+Given GLM’s 34.8% single-turn complex-task deficit against Opus, Relay-Router keeps most long-horizon tasks on Opus, resulting in higher relative spend (74%–87%). Complex-task pass rates sit 4.4% below Strong Throughout in single-turn runs and within 0.6% in multi-turn sessions, largely because multi-turn decomposition lowers Strong Throughout by 11.0% (
+od: Strong Long-Horizon Execution, Larger Routine Gap.
+DeepSeek solves 70.2% of complex terminal tasks solo (and 72.0% vs. Opus’s 72.6% in multi-turn runs) while trailing Opus by 8.2% on routine tasks (79.4% vs. 87.6%). Stage-1 routing accordingly keeps error-prone routine prompts on Opus (88.0% routine pass rate), whereas Stage-2 relay offloads cost-dominant terminal trajectories to DeepSeek. Complex-task pass rates thus match or beat Strong Throughout across single-turn, Raven, and multi-turn runs (84.5%, 76.2%, and 75.0%) at 43%–66% overall relative cost. Although od and og share Opus as od cuts routed relative cost far further across all three regimes (66%, 45%, and 43% vs. 80%, 87%, and 74%), as DeepSeek safely absorbs a much larger share of complex work. As analyzed in Section 3.4, this contrasts with DeepSeek’s smaller reference cost space in Section 3.3, which weights all grid points uniformly rather than reflecting competence-gated routing.
+sl: Lower Complex-Task Ceilings Across Both Models.
+In sl, Sol reaches 57.1%–66.7% on complex tasks while Luna reaches 31.5%–50.6%. Operating at 38%–50% relative cost delegates substantial work to Luna; bounded by Luna’s lower long-horizon ceiling—especially 31.5% on Raven—routed complex-task pass rates sit 3.6%–8.0% below Strong Throughout (widest on Raven at 49.1% vs. 57.1%), translating to a 1.7%–2.1% gap in overall pass rate.
+7 Related Work
+Work on LLM routing and multi-model scheduling spans three main threads: upfront predictive routing, model cascades and multi-step dynamic routing, and routing evaluation benchmarks.
+7.1 Upfront Request-Level Predictive Routing
+Predictive routers estimate model quality or cost from the initial prompt before generation and assign a single model to serve the entire request. Early systems trained lightweight classifiers on fixed model pairs or preference logs: HybridLLM [38] predicts whether a small model matches a larger model’s quality, while RouteLLM [31] trains matrix-factorization and classifier routers on Chatbot Arena preferences to preserve near-frontier performance on MT-Bench, MMLU, and GSM8K with fewer strong-model calls. Follow-up work has expanded both representations and routing objectives: RouterDC [32] aligns query and model embeddings via dual contrastive learning; GraphRouter [33] models tasks, queries, and LLMs in a heterogeneous graph to generalize to unseen models; Avengers-Pro [34] clusters query embeddings along accuracy–efficiency frontiers; R2-Router [35] jointly selects models and output token budgets; and UniRoute [40] onboards new models zero-shot via probe features. In parallel, low-latency discriminative gateways such as vLLM Semantic Router [5] and Jev [2] classify upfront whether a prompt warrants extended reasoning or a frontier model.
+Because all of these methods commit to a single model before execution begins, they rely entirely on difficulty signals visible in the initial prompt. While self-contained requests such as summarization or retrieval QA expose such signals upfront, bottlenecks in long-horizon workflows—such as dependency conflicts, repository conventions, or hidden test constraints in terminal tasks—often surface only through environment interaction. Relay-Router instead conditions on paired model cards and retrieved pair-specific outcomes, and complements upfront offloading with a Stage-2 relay check after the strong model’s first three working steps.
+7.2 Model Cascades and Multi-Step Dynamic Routing
+A second line of work moves beyond prompt-only dispatch through verification cascades or multi-step switching. In stateless QA, FrugalGPT [41] queries models from weak to strong until a confidence score clears a threshold, while AutoMix [42] and Cascade Routing [43] refine escalation via self-verification, POMDP policies, and optimality bounds. Weak-first cascades work well in standalone generation because an escalated strong model can cheaply discard prior drafts and regenerate from scratch. In stateful tool-use workflows, however, flawed early reasoning and tool actions from a weak model pollute dialogue history and mutate the environment, imposing extra context and recovery costs whether the strong model resumes mid-course or restarts. Agent escalation systems such as SWE-Router [6] and Switchyard [37] trigger upgrades from early trajectory signals, LLM-judge checks, or tool errors, yet still expose initial exploration and environment state to the weak model.
+Other approaches switch models across steps or sub-agents within a trajectory. Router-R1 [44] uses reinforcement learning to interleave models across reasoning rounds; MasRouter [45] jointly selects collaboration topology, roles, and backbones in multi-agent systems; and Whose Turn [7] routes zero-shot at user-turn boundaries, observing that switching back up to a strong model rarely recoups its cache-rewrite cost. Although trained step-level routers can reduce spend on targeted workloads (e.g., saving [4]), differentiated prefix-cache pricing penalizes mid-trajectory switching: changing models breaks prefix-cache continuity, and repeated switches trigger full-prefix rewrite charges that erode unit-price savings. Recent systems therefore enforce cache-aware switching constraints—locking models within tool loops [5, 47], switching only at natural context boundaries [48, 51], or penalizing switches by prefix length [46]. Complementing these findings, AgentBaton [49] shows that strong-to-weak handoffs outperform weak-first escalation on long-horizon tasks, and Handoff Curves [50] characterizes how handoff timing shapes cost–quality trade-offs.
+Relay-Router builds on strong-then-weak handoffs and cache-aware switching with three distinctions. First, combining upfront offloading with at most one early relay (after three strong working steps, while the prefix is still short) captures initial runtime feedback while strictly bounding cache-rewrite cost. Second, our offline pipeline selects partner models by actual inference cost under itemized prefix-cache billing and usage inflation. Third, conditioning our 4B discriminative router on paired model cards and pair-specific outcomes enables weight sharing across model pairs and parameter-free adaptation to recurring tasks via an external experience store.
+7.3 Routing Benchmarks and Evaluation Protocols
+Routing benchmarks have evolved from offline QA log replay to live agent execution. Offline suites such as RouterBench [39] and LLMRouterBench [52] replay pre-recorded outputs priced at nominal list rates; even when incorporating agentic datasets such as SWE-Bench or [4], PinchBench [30], and Claw-SWE-Bench [53]—run tasks inside live containers or harnesses with native prefix-cache accounting. Meanwhile, independent audits of open-source and commercial routers [54, 1] find that at matched cost or call share, many routers fail to beat random or fixed-share assignment between curated models—motivating our explicit reporting of Strong Throughout, Weak Solo, and Cost-Matched Random baselines.
+Current live agent routing benchmarks nevertheless remain restricted to single-turn execution or fixed turn splits, lacking an interactive user whose follow-ups and error feedback adapt to intermediate agent behavior. We retain isolated container execution, native prefix-cache billing, and matched-cost baselines while introducing a controlled user simulator grounded in real coding-session statistics, enabling fair closed-loop evaluation across single-turn, multi-turn, and cross-harness multi-agent settings.
+8 Conclusion
+We presented Relay-Router, a model routing framework built around the prefix-cache economics, weak-model usage inflation, delayed task bottlenecks, and multi-turn dynamics of real-world agentic workflows. Offline, Relay-Router jointly models itemized prefix-cache billing and weak-model usage inflation, decoupling cost-space screening from quadrant-based pass-rate validation to select partner models by actual inference cost. Online, a fine-tuned 4B discriminative router conditions on paired model cards and retrieved pair-specific outcomes to combine upfront offloading with an optional single relay after the strong model’s first three working steps—bounding cache-rewrite overhead while adapting to recurring tasks without retraining. Paired with a controlled user simulator grounded in large-scale real coding-session statistics, evaluations across the 466 routine and containerized terminal tasks of TwinRouterBench∗—spanning three strong–weak model pairs and nine single-turn, multi-turn, and cross-harness multi-agent settings—show that Relay-Router matches Strong Throughout pass rates (
+Two directions remain for future work:
+•
+Adaptive handoff timing and signal-driven rerouting. Relay-Router currently fixes its Stage-2 check at
+•
+Larger-scale benchmarks and online closed-loop evolution. Given our compact 56-task complex terminal set, routing thresholds were calibrated once on single-turn dsh before zero-shot transfer to multi-turn and multi-agent settings, and experience reuse was evaluated over causal task streams. Scaling interactive terminal benchmarks and validating continual online experience write-back and staleness management in live production traffic are natural next steps.
+References
+[1]
+Sam Wang, Julia White, Sahibzada Allahyar, et al.
+Dynamic LLM routers are often misguided.
+arXiv:2610.02762, 2026.
+[2]
+TypeSafe.
+Jev 1.13: a structured decision model.
+https://openrouter.ai/typesafe/jev-1.13, 2026.
+[3]
+EverMind AI.
+Raven: The Harness of Harnesses for Composable Agentic
+Intelligence.
+arXiv:2609.33439, 2026.
+[4]
+P. Yang, W. Chen, T. Yang, et al.
+TwinRouterBench: Fast Static and Live Dynamic Evaluation for
+Realistic Agentic LLM Routing.
+arXiv:2605.18859, 2026.
+[5]
+vLLM Project.
+vLLM Semantic Router.
+https://github.com/vllm-project/semantic-router, 2025.
+[6]
+S. Son, S. Yoon, J. Tang, et al.
+SWE-Router: Routing in Multi-turn Agentic Software Engineering Tasks.
+In ICML Workshop on Deep Learning for Code, 2026. arXiv:2607.00053.
+[7]
+A. Parashar, A. Dutta, V. Chauhan, et al.
+Whose Turn Is It? Context-Guided Model Routing for Stateful Agents.
+arXiv:2610.19292, 2026.
+[8]
+J. Xu, Q. Sun, P. Schwendeman, et al.
+TRINITY: An Evolved LLM Coordinator.
+In ICLR, 2026. arXiv:2512.04695. See also Sakana AI, Sakana Fugu,
+https://sakana.ai/fugu-release/, 2026.
+[9]
+X. Zhuang, Z. Su, J. Pan, et al.
+StartLux-Decision: AutoThink Decision Models with Reinforcement
+Learning for Calibrated Deliberative Decisions.
+arXiv:2610.17309, 2026. Model StartLux-Decision-v1-4B;
+weights under CC BY-NC.
+[10]
+Jost Schatzmann, Blaise Thomson, Karl Weilhammer, Hui Ye, and Steve Young.
+Agenda-based user simulation for bootstrapping a POMDP dialogue
+system.
+In Human Language Technologies 2007: The Conference of the
+North American Chapter of the Association for Computational Linguistics
+(NAACL-HLT), pages 149–152, 2007.
+[11]
+Yao Dou, Michel Galley, Baolin Peng, Chris Kedzie, Weixin Cai, Alan Ritter,
+Chris Quirk, Wei Xu, and Jianfeng Gao.
+SimulatorArena: Are user simulators reliable proxies for multi-turn
+evaluation of AI assistants?
+In Proceedings of the 2025 Conference on Empirical Methods in
+Natural Language Processing (EMNLP), pages 35212–35290, 2025.
+[12]
+Sanidhya Vijayvargiya, Xuhui Zhou, Akhila Yerukola, Maarten Sap, and Graham
+Neubig.
+Ambig-SWE: Interactive agents to overcome underspecificity in
+software engineering.
+In International Conference on Learning Representations
+(ICLR), 2026.
+[13]
+Joachim Baumann, Vishakh Padmakumar, Xiang Li, John Yang, Diyi Yang, and
+Sanmi Koyejo.
+SWE-chat: Coding agent interactions from real users in the wild.
+In COLM, 2026. arXiv:2604.20779.
+[14]
+Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao
+Zhuang, Zi Lin, Zhuohan Li, Dacheng Li, Eric Xing, Hao Zhang, Joseph E.
+Gonzalez, and Ion Stoica.
+Judging LLM-as-a-judge with MT-Bench and Chatbot Arena.
+In Advances in Neural Information Processing Systems
+(NeurIPS), volume 36, pages 46595–46623, 2023.
+[15]
+Y. Katsis, et al.
+MTRAG: A Multi-Turn Conversational Benchmark for Evaluating
+Retrieval-Augmented Generation Systems.
+Transactions of the ACL, 13:784–808, 2025. arXiv:2501.03468.
+[16]
+Jiayang Cheng, Dongyu Ru, Lin Qiu, et al.
+AMemGym: Interactive memory benchmarking for assistants in
+long-horizon conversations.
+In International Conference on Learning Representations
+(ICLR), 2026.
+[17]
+Shunyu Yao, Noah Shinn, Pedram Razavi, and Karthik Narasimhan.
+In International Conference on Learning Representations
+(ICLR), 2025.
+[18]
+Victor Barres, Honghua Dong, Soham Ray, Xujie Si, and Karthik Narasimhan.
+In International Conference on Machine Learning (ICML), 2026.
+[19]
+Tarek Naous, Philippe Laban, Wei Xu, and Jennifer Neville.
+Flipping the dialogue: Training and evaluating user language models.
+In International Conference on Learning Representations
+(ICLR), 2026.
+[20]
+Preethi Seshadri, Samuel Cahyawijaya, Ayomide Odumakinde, Sameer Singh, and
+Seraphina Goldfarb-Tarrant.
+Lost in simulation: LLM-simulated users are unreliable proxies for
+human users in agentic evaluations.
+In Proceedings of the 64th Annual Meeting of the Association
+for Computational Linguistics (ACL), pages 47423–47439, 2026.
+[21]
+Xuhui Zhou, Weiwei Sun, Qianou Ma, Yiqing Xie, Jiarui Liu, Weihua Du, Sean
+Welleck, Yiming Yang, Graham Neubig, Sherry Tongshuang Wu, and Maarten Sap.
+Mind the Sim2Real gap in user simulation for agentic tasks.
+In Conference on Language Modeling (COLM), 2026.
+[22]
+Ashish Jain and Armaan Sandhu.
+UserProxyBench: Evaluating LLM user simulators for agent
+benchmarks and training.
+arXiv preprint arXiv:2609.38043, 2026.
+[23]
+Shirley Wu, Evelyn Choi, Arpandeep Khatua, Zhanghan Wang, Joy He-Yueya,
+Tharindu Cyril Weerasooriya, Wei Wei, Diyi Yang, Jure Leskovec, and James
+Zou.
+HumanLM: Simulating users with state alignment beats response
+imitation.
+arXiv preprint arXiv:2603.03303, 2026.
+[24]
+Arjun Panickssery, Samuel R. Bowman, and Shi Feng.
+LLM evaluators recognize and favor their own generations.
+In Advances in Neural Information Processing Systems
+(NeurIPS), volume 37, 2024.
+[25]
+Averill M. Law.
+Simulation Modeling and Analysis.
+McGraw-Hill Education, 5th edition, 2015.
+[26]
+M. A. Merrill, A. G. Shaw, N. Carlini, et al.
+Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in
+Command Line Interfaces.
+In ICLR, 2026. arXiv:2601.11868.
+[27]
+OpenThoughts Agent Team, Snorkel AI, and Bespoke Labs.
+OpenThoughts-TBLite: A difficulty-calibrated benchmark for
+building terminal agents.
+https://huggingface.co/datasets/open-thoughts/OpenThoughts-TBLite,
+2026.
+[28]
+M. Zhong, D. Yin, T. Yu, et al.
+QMSum: A New Benchmark for Query-based Multi-domain Meeting
+Summarization.
+In NAACL, 2021.
+[29]
+S. G. Patil, H. Mao, F. Yan, et al.
+The Berkeley Function Calling Leaderboard (BFCL): From Tool Use to
+Agentic Evaluation of Large Language Models.
+In ICML, 2025.
+[30]
+Kilo Code.
+PinchBench: benchmarking LLMs as the brain of an OpenClaw agent.
+https://github.com/pinchbench/skill, 2026.
+[31]
+I. Ong, A. Almahairi, V. Wu, et al.
+RouteLLM: Learning to Route LLMs from Preference Data.
+In ICLR, 2025.
+[32]
+S. Chen, W. Jiang, B. Lin, et al.
+RouterDC: Query-Based Router by Dual Contrastive Learning for
+Assembling Large Language Models.
+In NeurIPS, 2024a.
+[33]
+T. Feng, Y. Shen, and J. You.
+GraphRouter: A Graph-based Router for LLM Selections.
+In ICLR, 2025. arXiv:2410.03834.
+[34]
+Y. Zhang, H. Li, J. Chen, et al.
+Beyond GPT-5: Making LLMs Cheaper and Better via
+Performance-Efficiency Optimized Routing.
+In DAI, 2025.
+[35]
+J. Xue, Q. Lou, J. Xing, et al.
+R2-Router: A New Paradigm for LLM Routing with Reasoning.
+In ICML, 2026.
+[36]
+TokenRhythm Technologies.
+OpenSquilla: Token-Efficient Agent = Models + Routing Harness.
+aiXiv preprint aixiv.260822.000001, 2026.
+https://github.com/TokenRhythm/opensquilla.
+[37]
+NVIDIA.
+NeMo Switchyard.
+https://github.com/NVIDIA-NeMo/Switchyard, 2026.
+[38]
+D. Ding, A. Mallick, C. Wang, et al.
+Hybrid LLM: Cost-Efficient and Quality-Aware Query Routing.
+In ICLR, 2024.
+[39]
+Q. J. Hu, J. Bieker, X. Li, et al.
+RouterBench: A Benchmark for Multi-LLM Routing System.
+arXiv:2403.12031, 2024.
+[40]
+Wittawat Jitkrittum, Harikrishna Narasimhan, Ankit Singh Rawat, et al.
+Universal model routing for efficient LLM inference.
+In ICLR, 2026. arXiv:2502.08773.
+[41]
+L. Chen, M. Zaharia, and J. Zou.
+FrugalGPT: How to Use Large Language Models While Reducing Cost and
+Improving Performance.
+TMLR, 2024b.
+[42]
+P. Aggarwal, A. Madaan, A. Anand, et al.
+AutoMix: Automatically Mixing Language Models.
+In NeurIPS, 2024.
+[43]
+J. Dekoninck, M. Baader, and M. Vechev.
+A Unified Approach to Routing and Cascading for LLMs.
+In ICML, 2025. arXiv:2410.10347.
+[44]
+Haozhen Zhang, Tao Feng, and Jiaxuan You.
+Router-R1: Teaching LLMs multi-round routing and aggregation via
+reinforcement learning.
+In NeurIPS, 2025. arXiv:2506.09033.
+[45]
+Yanwei Yue, Guibin Zhang, Boyang Liu, et al.
+MasRouter: Learning to route LLMs for multi-agent systems.
+In ACL, 2025. arXiv:2502.11133.
+[46]
+Cloudflare Blog.
+Auto Router (AI Gateway).
+URL https://blog.cloudflare.com/auto-router/, 2026.
+[47]
+Augment Code Blog.
+Augment Prism: model routing to reduce cost and maintain quality.
+URL
+https://www.augmentcode.com/blog/augment-prism-model-routing-to-reduce-cost-and-maintain-quality, 2026.
+[48]
+GitHub Blog.
+Getting more from each token: how Copilot improves context handling
+and model routing.
+URL
+https://github.blog/ai-and-ml/github-copilot/getting-more-from-each-token-how-copilot-improves-context-handling-and-model-routing/, 2026.
+[49]
+J. Li, J. Jiang, Y. Fu, et al.
+AgentBaton: Efficient Model Collaboration in Agentic Tasks.
+arXiv:2610.35959, 2026.
+[50]
+D. Matos, L. Liu, and Y. Zhang.
+Handoff Curves: Initial Selection, Later Handoff, and Supervision
+Targets in Multi-turn LLM Routing.
+arXiv:2610.15993, 2026.
+[51]
+Higress.
+HiRoute.
+URL https://github.com/higress-group/HiRoute, 2026.
+[52]
+H. Li, Y. Zhang, Z. Guo, et al.
+LLMRouterBench: A Massive Benchmark and Unified Framework for LLM
+Routing.
+In Findings of ACL, 2026. arXiv:2601.07206.
+[53]
+M. Zheng, K. Han, B. Li, et al.
+Claw-SWE-Bench: A Benchmark for Evaluating OpenClaw-style Agent
+Harnesses on Coding Tasks.
+arXiv:2606.12344, 2026.
+[54]
+Kiran N. Kumar and Santhosh K. Saminathan.
+Task- and session-level model routing: A common-interface hybrid
+evaluation of four open-source routers across four benchmarks.
+arXiv:2608.14641, 2026.
+[55]
+Yanzhao Zhang, Mingxin Li, Dingkun Long, et al.
+Qwen3 Embedding: Advancing text embedding and reranking through
+foundation models.
+arXiv:2506.05176, 2025.
+Appendix A Actual Inference Cost Modeling and Validation Details
+A.1 Fixed-Trajectory Break-Even Case Analysis
+The closed-form analysis in Section 3.1 follows Section 2.2’s itemized pricing model under ideal prefix reuse: each model cold-starts on its first call and reuses its full prior cached prefix on revisits, with no TTL expiry, random eviction, or lookback overflow. With zero weak calls (4,
+When execution returns to
+An immediate sufficient condition follows: if
+•
+Write surcharge (
+•
+Write–read parity ( No write amortization is needed and
+Under read-price inversion (
+specifically
+A.2 Single-Model Calibration and Mixed-Trajectory Recurrences
+Single-Model Parameter Aggregation.
+At the Weak Solo and Strong Throughout endpoints under matched task weights, let
+recovers the four dimensionless inflation factors 2.
+Progress Interpolation, Discretization, and Recurrence Equations.
+Given initial prompt length 2.2), reference strong call count
+with realized weak share 2.2) evolve as:
+Per-request billing uses Section 2.2’s independent prefix-reuse model, omitting wall-clock TTL expiry and random eviction offline while enforcing provider cache-lookback limits and treating newly generated outputs as uncached. Under approximate uniform interleaving (
+A.3 Schedule-Shift Analysis and Validation Protocol Details
+Scope of Cost-Space Metrics.
+We fix
+52-Task Calibration Comparison and Shift Decomposition.
+Section 3.3’s schedule comparison uses a 52-task tool-use calibration set across four datasets with Claude Opus 5.5 as 11).
+At any jointly feasible grid point
+Unlike 3.1, which isolates early strong exit on a fixed trajectory, changing schedules alters the entire input-length progression and cannot be reduced to 3 reflects reordered input reads and cache writes rather than simulated repeated cache expiry.
+One-Dimensional Cost-Pressure Curve for 3-Step Single Relay.
+For Route 2 in Section 2.2 (where
+Evaluating strong-then-weak billing along the resulting 1D locus 7 (exempt from the 11.
+Protocol and Dollar Breakdown for od Leave-One-Out Validation.
+Separate from the 52 calibration tasks above, this validation uses the 56 od complex test tasks from Section 6.1. Dropping 5 tasks with abnormal termination or incomplete usage logs in at least one route leaves 51 complete tasks (normally terminated runs that fail test grading are kept, leaving Section 6’s denominator and pass rates unchanged; only working-step calls are modeled, excluding auxiliary calls). Every prediction in Tables 3 and 12 calibrates inflation factors strictly on the 50-task leave-one-out fold. This tests conditional extrapolation given the single-model endpoint
+A.4 Offline Calibration Protocols and Accounting Boundaries
+Comparable Telemetry and Shared-Task Calibration.
+Offline calibration logs disjoint four-tier token counts, contiguous context-segment markers, error flags, and task outcomes per request under matched model builds, providers, reasoning efforts, and harnesses; anomalous run costs are tracked separately and missing telemetry is never imputed as zero. Step increments are computed strictly within contiguous append-only segments (excluding cross-compaction or reset jumps); single-step tasks are omitted from increment estimation rather than defaulting missing ratios to 3.1’s fixed-trajectory criteria when multi-step increment logs are unavailable.
+Dual Validation Regimes and Ranking Stability.
+Candidate screening holds
+Error Sources and Modeling Scope.
+Cost pressure 4.
+Quadrant Expansion and Bidirectional Selection Rules.
+Section 3.4’s four-quadrant decomposition captures realized route probabilities across all four outcome regions—including uncaptured savings in
+In partner selection, pass-rate differences are not converted into arbitrary dollar penalties or uncalibrated soft weights; instead, deployment targets set the quality tolerance 6.1). For cost reduction (given a strong primary model), we enforce
+Appendix B Routing Decision Model Details
+B.1 Input Format and Retrieval Pools
+•
+Conversation view. The router receives the dialogue stripped of system prompts, with tool calls serialized as [tool-call name arguments]. Stage-1 checks take only the initial user request; Stage-2 checks append the assistant replies, tool calls, and environment outputs from the strong model’s first three working steps.
+•
+Paired model cards. Each card lists the model’s public role, itemized token rates, relative price ratios, and general lightweight-model traits (excluding benchmark leaderboard scores), populated with the active pair’s model names. Switching across og, od, and sl swaps only the paired model cards and experience store while keeping the 4B router weights fixed.
+•
+Pair-specific historical outcomes. Incoming requests are embedded with Qwen3-Embedding-0.6B [55] using an instruction prefix tuned for matching task type and complexity, retrieving the top-20 cosine-similar entries from the active pair’s store. At Stage 1, the retrieval pool combines an offline seed pool (384 development routine tasks and 60 held-out terminal tasks) with earlier completed tasks in a causal evaluation stream (labeled from their Strong Throughout and Weak Solo runs). Each entry pairs a request excerpt and cosine similarity score with a one-line outcome summary (e.g., “requires strong model: weak pass rate 0%, strong 100%”); retrieval filters out only the query itself and exact text duplicates, allowing distinct tasks from the same source benchmark. At Stage 2, handoff priors provide three-route outcomes (Weak Solo, Single Relay, and Strong Throughout) from a separate development batch of long-horizon terminal tasks disjoint from the test set.
+B.2 Fine-Tuning and Threshold Calibration
+•
+Base model and fine-tuning. We fine-tune StartLux-Decision-v1-4B via LoRA (StartLux-Decision-v1-4B carries a CC BY-NC license, commercial deployment requires separate licensing or a commercially permissive discriminative backbone.
+•
+Training data and mixed-input supervision. We build 444 training instances per pair across og, od, and sl (384 development routine tasks and 60 held-out terminal tasks, each supervised with that pair’s multi-run empirical pass rate as a soft target), strictly excluding all complex test tasks. Retrieved top-20 records are retained in 50% of training instances and dropped in the other 50%.
+•
+Cross-stage weight reuse. Router weights are fine-tuned solely on Stage-1 queries (
+•
+Threshold calibration and route plans. On single-turn dsh, we estimate complex-task pass rates from pooled per-task route averages and choose the lowest-cost thresholds og, od, and sl. Owing to pooling optimism and run-to-run variance, realized single-turn complex-task deltas are
+B.3 Online Runtime and Local Deployment
+Run-Level Decision Caching.
+Callers tag all requests within a task execution with a shared run ID. The proxy runs Stage 1 at run start and, if needed, Stage 2 after the third cumulative working step, caching the chosen route by run ID. Sharing a route across sub-agents does not merge their contexts into a single append-only chain: prefix-cache reads and writes are billed independently per contiguous context chain, Section 3’s single-trajectory equations apply to each chain, and multi-agent task cost sums spend across chains. The proxy logs the chosen route, predicted probability, and actual cost per request.
+Working-Step Counting.
+Every non-auxiliary call from the main agent or any sub-agent counts as one working step, while lightweight auxiliary calls are excluded (Section 2.3). In multi-agent harnesses such as Raven [3], counting only host-agent calls could let the “first three steps” span an entire task; counting working calls across all agents anchors the three-step window to early execution in both single- and multi-agent runs.
+Safety Fallbacks.
+If a router call fails or times out, the proxy defaults to the strong model; if experience retrieval is unavailable, the router falls back to zero-example inference, a regime directly covered by mixed-input training (Section 4.3).
+Local Co-Located Deployment.
+The 4B router runs on a single local GPU (6.1).
+Appendix C User Simulator Details
+C.1 Corpus and Behavioral Parameters
+We estimate the simulator’s behavioral parameters from 2,246 user turns in SWE-chat v2 [13]—sampled from 15,633 cleaned sessions (158,369 user turns) and re-annotated with DeepSeek V4.1 Flash (Table 13).
+C.2 Deterministic Scheduling and Generation Rules
+At each user turn
+•
+Information-visibility boundary. The opening prompt retains all output paths, format specifications, and interface contracts. The reply generator sees only disclosed requirement slices and visible dialogue history, never the full original task description.
+•
+Inquiry and assumption resolution. Whenever the agent asks a question, proposes an approach, or states an assumption, its message is matched against remaining undisclosed slices. Matching slices are supplied verbatim in response to the trailing context of the agent’s reply; if none match and the specification leaves the choice open, the simulator replies “up to you.”
+•
+Proposal scope gating. Agent proposals are checked against task scope first: in-scope proposals within disclosed requirements are approved, whereas out-of-scope proposals are declined.
+•
+Suppression of ungrounded corrections. Correction actions (correct / challenge and provide logs / error) are retained only when the agent reports an explicit visible error—triggering a “please fix it” reply—and are otherwise remapped to confirm / continue. Although
+•
+Progressive slice release. When the agent claims completion without asking a question, confirm / continue releases the next undisclosed slice, or terminates the session once all slices have been disclosed—never sending a bare “continue” prompt.
+•
+Verification and horizon caps. Each session permits at most one verification request and at most two additional user turns after all requirement slices have been disclosed.
+•
+Pre-send guardrail audit. Before transmission, an independent verifier blocks task alterations, premature slice disclosure, test-suite hints, and meta-benchmark phrasing that betrays a written specification (e.g., “the task requires…”). Failing drafts are regenerated up to a retry cap before falling back to a deterministic safe template.
