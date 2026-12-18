@@ -1,0 +1,758 @@
+EMMA: Structured Episodic Memory for Multi-Agent Workflow Synthesis
+Ruijia Niu
+††thanks: Work done during an internship at Amazon.
+Email: rniu@ucsd.edu
+Kaiwen Liu
+Email: kaiwenl@amazon.com
+Rose Yu
+††thanks: Work performed while Rose Yu was an Amazon Scholar; no longer affiliated with Amazon.
+Email: roseyu@ucsd.edu
+Kristina Klinkner
+Email: klinkner@amazon.com
+Abstract
+Deploying LLM agents in specialized domains often require fine-grained task-specific procedures and knowledge a general model lacks,
+yet parameter training is costly and non-interpretable, and hand-engineered agent systems shift
+the cost to expert labor. Episodic memory updates at context level, but single agent adaptation struggles to alleviate cross-task interference, especially with complex tasks such as multi-application navigation or data pool analysis. Although multi-agent evolution alleviates this problem, existing methods lack clear definitions on update rules and rely on the backbone model to decide where
+and how much the system changes. This ill-scoped evolution makes learning
+follow the backbone’s structural preferences rather than the observed failures: one
+backbone accumulates skills while another spawns agents. We present EMMA
+(structured Episodic Memory for Multi-Agent workflow synthesis), which treats the
+configuration of a multi-agent system (controller routing memory, specialists
+inheriting a generalist prompt, and per-step procedural skills) as episodic
+memory. EMMA makes the ownership and admissibility of updates explicit: a reflector
+assigns each diagnosed failure to the scope owning its correction and proposes one
+edit within it, and backbone-independent guards keep every accepted edit
+scoped, incremental and bounded. Across KramaBench, AppWorld and BBEH with five
+backbones and four baselines (ACE, GEPA, EvoMAS and ADAS), EMMA attains the
+best overall performance on every benchmark, up to 32.5% over the strongest baseline,
+maintains consistent improvements across backbones, and uses 17–38% fewer
+training executions than the most efficient baseline.
+11footnotetext: University of California San Diego22footnotetext: Amazon††footnotetext: Correspondence to: Ruijia Niu <rniu@ucsd.edu>.
+1 Introduction
+Deploying LLM agents in specialized domains demands more than general capability.
+Real-world applications such as data-to-insight pipelines and multi-application tasks
+require tailored conventions and procedures that a general model does not
+possess (Lai et al., 2026; Trivedi et al., 2024). Two mechanisms are conventionally used to supply
+such knowledge, and each incurs a distinct cost. Parameter training, whether
+supervised fine-tuning or reinforcement learning under objectives such as GRPO and
+DAPO (Shao et al., 2024; Yu et al., 2025), is computationally expensive and yields an artifact that can
+be neither inspected nor selectively corrected. Human engineering of agent systems
+avoids that cost but transfers it to expert labor: hand-specified roles and topologies
+perform well (Du et al., 2024; Hong et al., 2024; Li et al., 2025) but must be re-authored for every new domain.
+Episodic memory offers a more efficient mechanism, in which the experience of solving
+a task is persisted as text and reused on later tasks with the model weights held
+fixed. Reflexion, A-Mem and MemRL store retrievable reflections, notes and
+utility-ranked entries (Shinn et al., 2023; Xu et al., 2025; Zhang et al., 2026b), while ACE and GEPA adapt the
+context of a ReAct-style agent, as an accumulating playbook and as a reflectively
+optimized prompt (Zhang et al., 2026a; Agrawal et al., 2026). Both use a single generic agent
+and adapt only its context. Complex applications such as data lake analysis, however,
+involve thousands of files from various sources (Lai et al., 2026). A single
+agent cannot specialize its behavior per subtask, and its failure becomes observable
+only at the end of a long trajectory, so the learning signal cannot be attributed to
+the step that caused it.
+Multi-agent evolution and learning systems supply the missing structure. EvoMAS,
+EvoAgent, ADAS and AFlow search over agent configurations or programs through
+mutation, recombination or meta-agent proposals guided by a task
+score (Hu et al., 2026; Yuan et al., 2025; Hu et al., 2025; Zhang et al., 2025b). In these systems, however, the
+optimizing backbone decides where and how extensively to change the
+system: a meta-model proposes a whole new configuration or program, and although
+EvoMAS constrains each update step to one component per mutation, there is no limit on
+which component is selected, a choice that relies entirely on the backbone model
+(Appendix D.1). This ill-scoped evolution makes learning
+heavily dependent on the backbone’s own behavior. As demonstrated in
+Figure 1, without scope constraints, different backbone models have
+almost orthogonal structural preferences, which overshadow the knowledge
+actually learned from the task.
+We present EMMA, structured Episodic Memory for
+Multi-Agent workflow synthesis, which makes the ownership and
+admissibility of updates explicit. EMMA treats reusable configurations as
+memory derived from task experience. Its controller selects planning knowledge,
+agents, and procedural skills, executes one step at a time, and revises unfinished
+work from intermediate outputs. Training assigns each diagnosed failure to a scope and
+permits a single corresponding edit. Generalization instructions encourage
+transferable corrections; programmatic guards enforce scope–action compatibility,
+preserve existing prompt content, bound memory growth, and require a change of
+strategy after repeated unsuccessful edits. Specialized agents inherit the current
+generalist prompt, allowing general improvements to propagate without duplicating
+them. Our contributions are:
+•
+Configuration as episodic memory. We formulate multi-agent workflow
+synthesis as episodic learning over routing knowledge, inheriting agents and
+procedural skills.
+•
+Explicit, guarded updates for consistent update behavior. Each
+diagnosed failure is assigned to a scope and corrected by a single guarded edit
+within it. This keeps reflection focused on the information a task actually
+provides, instead of superficial structural modifications, repetitive additions, or
+destructive rewrites of existing entries.
+•
+Consistent gains across model families. EMMA achieves the best mean
+performance on every benchmark, improving over the strongest baseline by up to
+32.5%, while ranking first in 17 of 20 settings and using the fewest
+training executions.
+2 Preliminaries
+We consider a distribution fixed; the controller, the sub-agents and the reflector are all
+instantiated from the same
+2.1 Episodic Learning
+Episodic learning improves an agent by accumulating experience in an external store of
+textual entries rather than by updating (Shinn et al., 2023; Zhang et al., 2026b). Executing the
+agent system on
+Definition 1 (Episodic learning problem).
+Given fixed
+(1)
+where
+With no gradient, where and how much
+2.2 Multi-Agent Workflow with Orchestration
+We adopt the orchestrated setting of Magentic-One, in which a lead agent plans,
+tracks progress and re-plans while directing sub-agents that operate the
+environment (Fourney et al., 2024), and add the per-step assignment of procedural
+skills. Let 3.1.1). A
+controller
+(2)
+and the sub-agent returns
+Because step (Fourney et al., 2024), and multi-agent search methods fix (Hu et al., 2026; Hu et al., 2025; Zhang et al., 2025b).
+3 EMMA: Structured Episodic Memory for Multi-Agent Workflow Synthesis
+EMMA instantiates Definition 1 with a memory whose entries
+are the configuration of the multi-agent system of
+Section 2.2. Section 3.1 describes the
+architecture that reads this memory, Section 3.2 the training
+procedure that writes it, and Section 3.3 summarizes training and
+inference. Algorithms 1–3 in
+Appendix A give the exact inputs and outputs of each step.
+3.1 Architecture
+As shown in Figure 2, EMMA consists of a controller, a persistent
+episodic memory, and a task-local execution environment. The memory persists across
+tasks and is written only during training; the execution environment is created for
+each attempt and discarded afterwards.
+3.1.1 Hierarchical Episodic Memory
+The memory consists of three pools at decreasing levels of generality,
+(3)
+The controller memory
+The agent pool specialization that inherits the generalist’s current prompt,
+(4)
+so a general habit written once in
+The skill pool classes of sub-problems (an algorithm, a rule system, a pitfall checklist,
+a format convention), indexed by a one-line “when to use” description. The
+controller sees only the index and assigns skills per step; the
+sub-agent receives their full text.
+The three levels answer different questions: how the task is
+divided and routed; the agent prompts, how an agent works on any subtask; and
+how a class of sub-problem is solved. This separation gives
+every lesson a single home, which the training procedure in §3.2 exploits.
+3.1.2 Step-Wise Synthesis with Overflow Decomposition
+Given a task, the controller loads its selected memory and emits an ordered plan in
+which each step names an agent, a subtask and the skills to assign. It dispatches one
+step at a time (Eq. 2), reads the output, and then continues,
+revises the remaining steps, or terminates. Each sub-agent receives the task, its
+subtask, its skills and a controller-curated summary of earlier outputs, which keeps
+context small while passing on what the step needs.
+A step may exhaust its sub-agent, by filling the context window or by running out of
+rounds. EMMA reads this as evidence that the subtask was specified too coarsely, not
+that the agent failed, and applies overflow decomposition: the controller uses
+the partial trace to split the unfinished step into smaller steps over existing
+agents, splices them into the plan, and resumes at the same position with completed
+work preserved. Every overflow is also recorded as evidence for the reflector;
+the full procedure is given in Algorithm 2 in
+Appendix A.
+3.2 Training Procedure
+Figure 3 presents the training procedure. Each training task is solved,
+gated, diagnosed and revised in a loop, and every revision is one scoped,
+guarded edit that is re-tested before the next task.
+3.2.1 Structured Reflection
+Attempt chains. Training processes each task as an attempt chain,
+shown as steps 1–2 and 5 of Figure 3: the task is executed in a fresh
+environment and gated by its own correctness signal (an LLM judge, unit tests or
+exact match). A correct answer ends the chain; an incorrect one triggers reflection,
+one memory edit and a re-run, up to a fixed number of revisions. No edit is made
+after the final failure, since an edit that is never re-run is untested memory.
+What the reflector sees. Unlike a scalar fitness, the reflector receives the
+whole trajectory of the failed attempt: the plan, the code each sub-agent issued, the
+evaluator’s explanation of the failure, the history of earlier revisions of this task,
+the full prompts of the agents that ran, the assigned skills, and any overflow
+events. It may also inspect the full execution log of selected steps.
+What it decides. As shown in step 3 of Figure 3, the
+reflector follows a fixed four-step procedure. It localizes the step where the
+outcome went wrong; classifies the failure into one of the five scopes listed in
+Table 1;
+generalizes the correction so that it applies to every task of the same kind,
+naming no entity or answer of this one, as the reflector’s generalization
+instructions require; and minimizes it to the smallest change
+within the lesson’s designated scope. It then outputs exactly one action. These
+ownership rules make the update scoped: each failure scope execution_slip is never written to durable memory;
+a failed working habit (agent_behavior) is written into a prompt, in procedure) into a skill; and a wrong decomposition or dispatch
+(routing) into controller memory. New agents are reserved for work that no
+agent can do or that repeatedly overflows one agent.
+3.2.2 Guarded Update
+As shown in step 4 of Figure 3, a proposed action is applied only if
+it passes a set of programmatic guards, which depend on the memory, the task and the
+revision history but never on the backbone:
+scope–action compatibility, the action is one of the available actions prompt preservation, a prompt change keeps most of the existing prompt and may
+only touch an agent that ran in the failed attempt;
+bounded memory growth, the agent and skill pools and every entry stay within
+fixed sizes, and a new agent must be a genuine specialization rather than a duplicate
+or a label;
+no leakage, no artifact may contain the reference answer or copy a span of the
+task text; and
+change of strategy, no memory level is edited in more than two consecutive
+failed revisions, and if the same step overflows twice in a row, the action must
+change how the work is split. A refused proposal returns its reason to the reflector,
+which tries again; persistent refusals default to no change. A newly created or
+revised skill or agent is named in the re-run’s plan, so the edit is actually
+exercised.
+Together, the scoped update and the guards fix the envelope of learning: every
+accepted edit touches one entry within its designated scope, is incremental, and keeps
+the memory bounded, whichever backbone proposed it. The backbone decides which available
+edit to make, so a stronger model can still learn better memory, but no backbone can
+make a larger, misplaced or destructive one, so what is learned follows the training
+feedback rather than the backbone’s habits. Multi-agent search methods lack such an
+envelope, since the meta-model proposes a whole new configuration; as
+Figure 1a shows, when the update is ill-scoped even the kind of
+edit becomes a backbone habit.
+3.3 Training and Inference
+As stated in Algorithm 1 in Appendix A, training makes a single pass over the
+training set in a fixed order, running one attempt chain per task; accepted edits persist
+regardless of the re-run’s outcome. After each chain, one chain-aware controller
+update records a few routing lessons, and the memory is snapshotted. After the pass
+the memory is frozen, one artifact per benchmark and backbone, with no checkpoint
+selection. At inference on held-out tasks, the controller keeps memory selection,
+replanning and overflow decomposition, but no reflector is called and nothing is
+written.
+4 Related Work
+LLM-based multi-agent systems. Hand-designed systems such as
+ChatDev (Qian et al., 2024), MetaGPT (Hong et al., 2024), AutoGen (Wu et al., 2024),
+debate and mixture-of-agents topologies (Du et al., 2024; Xu et al., 2023; Li et al., 2025) and
+Magentic-One (Fourney et al., 2024) established role specialization and orchestration,
+but remain task-specific and carry a coordination
+cost (Cemri et al., 2025; Tran et al., 2025; Wang et al., 2025a; Zhang et al., 2025a; Li, 2026).
+Automatic design treats the system as code to search, as in ADAS (Hu et al., 2025) and
+MAS-GPT (Ye et al., 2025); optimizes its structure, as in
+GPTSwarm (Zhuge et al., 2024), AFlow (Zhang et al., 2025b),
+AgentSquare (Shang et al., 2025), AutoAgents (Chen et al., 2024) and generated
+topologies (Li et al., 2026a); or evolves agents and whole configurations, as
+in EvoAgent (Yuan et al., 2025) and EvoMAS (Hu et al., 2026). As discussed in Section 1, these methods
+let the backbone propose whole candidates, with safeguards for executability or
+novelty rather than for the scope of a change (Appendix D.1),
+which makes what they learn sensitive to backbone behavior; EMMA instead admits one
+guarded edit within a diagnosed scope.
+Episodic learning and procedural memory. Reflexion (Shinn et al., 2023),
+TextGrad (Yuksekgonul et al., 2024), MIPRO (Opsahl-Ong et al., 2024) and GEPA (Agrawal et al., 2026) improve agents
+from natural-language feedback on traces; Dynamic Cheatsheet (Suzgun et al., 2026),
+A-Mem (Xu et al., 2025), Agent Workflow Memory (Wang et al., 2025b), MemRL (Zhang et al., 2026b) and
+ACE (Zhang et al., 2026a) accumulate a store, ACE through incremental curation that
+avoids collapse under wholesale rewriting. Skill libraries study how procedures are
+authored (Zhou et al., 2026; Liu et al., 2026), selected (Li et al., 2026b) and
+routed (Zheng et al., 2026; Li, 2026). These serve a fixed, usually single
+ReAct agent (Yao et al., 2023); EMMA stores a multi-agent configuration
+and extends incremental updating with a level hierarchy and deterministic
+guards.
+5 Experiments
+5.1 Experimental Setup
+Benchmarks. KramaBench (Lai et al., 2026) (28 train / 76 held-out):
+data extraction, integration and analysis across six scientific domains; macro
+accuracy over domains. AppWorld (Trivedi et al., 2024) (90 train / 168
+test_normal / 417 test_challenge): tasks across nine applications
+through APIs, where challenge tasks need an application unseen in training; task-goal
+(TGC) and scenario-goal completion (SGC, all variants of a scenario must pass) from
+state-based unit tests. BBEH-mini (Kazemi et al., 2025) (92 train / 368 held-out): 23
+equally sized reasoning categories; accuracy. Splits are disjoint and shared by all
+methods (Appendix C).
+Backbones and baselines. Claude Opus 5 (Anthropic, 2026a) and
+Sonnet 5 (Anthropic, 2026b), and the open-weight GLM-5 (GLM-5 Team, 2026),
+DeepSeek v3.2 (DeepSeek-AI, 2025) and Kimi-K2.5 (Kimi Team, 2026); within a run the controller, sub-agents and
+reflector share one backbone. We compare with four methods that learn persistent
+artifacts from the same training split with ground-truth feedback and freeze them
+(Appendix D): ACE (Zhang et al., 2026a), a curated playbook for a
+fixed ReAct agent; GEPA (Agrawal et al., 2026), reflective prompt evolution;
+EvoMAS (Hu et al., 2026), evolution of whole multi-agent configurations rewarded
+by the dataset evaluator minus a cost term; and ADAS (Hu et al., 2025), meta-agent
+search over agent programs with a budget matched to GEPA. EMMA’s budgets, caps and
+guard settings are listed in Appendix B.
+5.2 Experimental Results
+As shown in Tables 2 and 3, EMMA attains the
+highest mean on all three benchmarks: first in 17 of 20 benchmark–backbone settings and second in the
+other three (KramaBench and AppWorld challenge on Kimi-K2.5, BBEH on Sonnet 5); TGC and
+SGC give the same rankings. The runner-up changes with the benchmark (GEPA on
+KramaBench and BBEH, ACE on AppWorld), so the advantage does not rest on one weak
+comparison. The largest gains are on AppWorld challenge with open-weight backbones
+(
+5.2.1 Consistency Across Model Families
+Figure 4 shows how each method’s held-out performance changes
+across backbones, and reveals three regularities.
+(i) Multi-agent search methods are the most backbone-sensitive. On AppWorld
+challenge, EvoMAS and ADAS approach EMMA with Opus 5 (89.0 and 84.4 vs. 89.2 TGC) but
+fall to 7.2 (EvoMAS, GLM-5) and 0.5 (ADAS, DeepSeek v3.2); on two open-weight backbones
+ADAS finds no program better than its hand-written seed. When the backbone authors the
+whole configuration, the result is only as good as that authorship.
+(ii) EMMA’s weakest backbone is stronger than every baseline’s weakest
+backbone on every benchmark (58.5 on KramaBench, 61.2 TGC on AppWorld challenge and
+56.3 on BBEH), and on KramaBench and AppWorld normal it even exceeds every baseline’s
+five-backbone mean.
+(iii) EMMA’s margin grows on open-weight backbones on AppWorld and BBEH: over
+the strongest baseline per backbone, it leads by
+5.2.2 Update Efficiency
+As reported in Table 5, EMMA achieves the best mean performance with
+the fewest training executions on every benchmark, 17–38% fewer than the most
+efficient baseline. EMMA re-runs only failed tasks, and each re-run tests one localized,
+guarded edit. This result demonstrates that these updates are on-point: each training
+execution yields a targeted correction rather than a speculative restructuring, which
+maximizes learning efficiency over the baselines.
+5.3 Ablation Studies
+All ablations are conducted on KramaBench with Claude Opus 4.5 (Anthropic, 2025),
+under which full EMMA attains 0.647; Table 5 reports all compared
+configurations.
+Memory levels. This ablation asks whether treating the multi-agent
+configuration as memory contributes beyond what a fixed system can learn. Controller
+memory is learned in every arm, while the skill and agent pools are either kept at
+their initial state or learned. Learning procedural skills accounts for the larger of the
+two gains, which indicates that much of the transferable knowledge concerns how
+recurring classes of sub-problems are solved. Learning the agent pool as well brings a
+further gain (0.591 to 0.647), showing that specialized agents capture knowledge that
+skills alone do not, and supporting our premise that the structure of the system,
+not only its context, should be learned. Because controller memory is present in all
+arms, its individual contribution is not isolated.
+Episodic learning vs. test-time adaptation. This ablation asks whether the
+gains stem from memory learned on training tasks rather than from adaptation on the
+evaluated tasks themselves. We compare EMMA with within-task reflection (DACode,
+Reflexion and smolagents DeepResearch; Huang et al., 2024; Shinn et al., 2023; Roucher et al., 2025), which
+revises a solution within one trajectory, and with EvoMAS applied as cross-task
+self-evolution on the test split without ground truth. All test-time variants remain
+well below EMMA, indicating that corrections derived from verified training failures
+transfer to held-out tasks more effectively than additional adaptation at test time.
+As these arms also differ in feedback access and adaptation split, the comparison
+supports the transfer of learned memory rather than isolating persistence alone.
+Case study: what training produces. In the Sonnet 5 run on BBEH, a single
+failed zebra puzzle led to three artifacts, each written at the level that owns it: a
+constraint-satisfaction skill, a specialist agent created from overflow evidence, and
+a routing rule in controller memory. Subsequent zebra tasks were solved on the first
+attempt, and a held-out puzzle was solved and verified unique in a single dispatched
+step (Appendix F). This illustrates how scoped updates distribute
+one lesson across the memory hierarchy and how the resulting artifacts are reused.
+6 Conclusion and Limitations
+In this paper, we present EMMA, structured Episodic Memory for Multi-Agent workflow
+synthesis, which treats the configuration of a multi-agent system (controller routing
+memory, inheriting agents and procedural skills) as episodic memory and updates it
+only within the scope of each diagnosed failure, through a single edit that passes
+backbone-independent guards. The experimental results show that EMMA achieves the
+highest mean performance on every benchmark and split across five backbones from two
+model families, ranks first in 17 of 20 benchmark–backbone settings, and uses the
+fewest training executions, while the multi-agent search baselines degrade sharply on
+open-weight backbones. These results indicate that scoped, guarded updates let what
+is learned follow the training feedback rather than the backbone’s structural
+preferences.
+Despite these advantages, EMMA narrows but does not eliminate the performance gap
+between backbone families, and pairing a strong reflector with weaker executor agents
+is a natural way to exploit this. In addition, accepted edits persist even when an
+attempt chain ends unsolved; we observed no systematic degradation, but ineffective or
+harmful entries may remain, and cross-verification on mini-batches or multiple epochs
+could identify them. We consider both directions as future work.
+References
+Agrawal et al. (2026)
+L. A. Agrawal, S. Tan, D. Soylu, N. Ziems, R. Khare, K. Opsahl-Ong, A. Singhvi, H. Shandilya, M. J. Ryan, M. Jiang, C. Potts, K. Sen, A. G. Dimakis, I. Stoica, D. Klein, M. Zaharia, and O. Khattab
+GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2507.19457
+Cited by: §D.1,
+Appendix D,
+§1,
+§4,
+§5.1.
+Anthropic (2025)
+Anthropic
+System card: Claude Opus 4.5.
+Note: https://www.anthropic.com/claude-opus-4-5-system-card
+Cited by: §5.3.
+Anthropic (2026a)
+Anthropic
+System card: Claude Opus 5.
+Note: https://www-cdn.anthropic.com/c5fbac3f0b1280a933ebd26d3cb8bb9f5bdeaf48/Claude%20Opus%205%20System%20Card.pdf
+Cited by: §5.1.
+Anthropic (2026b)
+Anthropic
+System card: Claude Sonnet 5.
+Note: https://www.anthropic.com/claude-sonnet-5-system-card
+Cited by: §5.1.
+Cemri et al. (2025)
+M. Cemri, M. Z. Pan, S. Yang, L. A. Agrawal, B. Chopra, R. Tiwari, K. Keutzer, A. Parameswaran, D. Klein, K. Ramchandran, M. Zaharia, J. E. Gonzalez, and I. Stoica
+Why do multi-agent LLM systems fail?.
+In Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track,
+Note: arXiv:2503.13657
+Cited by: §4.
+Chen et al. (2024)
+G. Chen, S. Dong, Y. Shu, G. Zhang, J. Sesay, B. F. Karlsson, J. Fu, and Y. Shi
+AutoAgents: a framework for automatic agent generation.
+In International Joint Conference on Artificial Intelligence (IJCAI),
+pp. 22–30.
+Note: arXiv:2309.17288
+Cited by: §4.
+DeepSeek-AI (2025)
+DeepSeek-AI
+DeepSeek-V3.2: pushing the frontier of open large language models.
+arXiv preprint arXiv:2512.02556.
+Cited by: §5.1.
+Du et al. (2024)
+Y. Du, S. Li, A. Torralba, J. B. Tenenbaum, and I. Mordatch
+Improving Factuality and Reasoning in Language Models through Multiagent Debate.
+In International Conference on Machine Learning (ICML),
+Cited by: §1,
+§4.
+Fourney et al. (2024)
+A. Fourney, G. Bansal, H. Mozannar, C. Tan, E. Salinas, E. Zhu, F. Niedtner, G. Proebsting, G. Bassman, J. Gerrits, J. Alber, P. Chang, R. Loynd, R. West, V. Dibia, A. Awadallah, E. Kamar, R. Hosn, and S. Amershi
+Magentic-One: A Generalist Multi-Agent System for Solving Complex Tasks.
+arXiv preprint arXiv:2411.04468.
+Cited by: §2.2,
+§2.2,
+§4.
+GLM-5 Team (2026)
+GLM-5 Team
+GLM-5: from vibe coding to agentic engineering.
+arXiv preprint arXiv:2602.15763.
+Cited by: §5.1.
+Hong et al. (2024)
+S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, J. Wang, C. Zhang, Z. Wang, S. K. S. Yau, Z. Lin, L. Zhou, C. Ran, L. Xiao, C. Wu, and J. Schmidhuber
+MetaGPT: Meta Programming for A Multi-Agent Collaborative Framework.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2308.00352
+Cited by: §1,
+§4.
+Hu et al. (2025)
+S. Hu, C. Lu, and J. Clune
+Automated Design of Agentic Systems.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2408.08435
+Cited by: §D.1,
+Appendix D,
+§1,
+§2.2,
+§4,
+§5.1.
+Hu et al. (2026)
+Y. Hu, Y. Zhang, M. Trager, Y. Zhang, S. Yang, W. Xia, and S. Soatto
+EvoMAS: Evolutionary Generation of Multi-Agent Systems.
+In International Conference on Machine Learning (ICML),
+Note: arXiv:2602.06511
+Cited by: §D.1,
+Appendix D,
+§1,
+§2.2,
+§4,
+§5.1.
+Huang et al. (2024)
+Y. Huang, J. Luo, Y. Yu, Y. Zhang, F. Lei, Y. Wei, S. He, L. Huang, X. Liu, J. Zhao, and K. Liu
+DA-Code: Agent Data Science Code Generation Benchmark for Large Language Models.
+In Conference on Empirical Methods in Natural Language Processing (EMNLP),
+Note: arXiv:2410.07331
+Cited by: §5.3.
+Kazemi et al. (2025)
+M. Kazemi, B. Fatemi, H. Bansal, J. Palowitch, C. Anastasiou, S. V. Mehta, L. K. Jain, V. Aglietti, D. Jindal, P. Chen, N. Dikkala, G. Tyen, X. Liu, U. Shalit, S. Chiappa, K. Olszewska, Y. Tay, V. Q. Tran, Q. V. Le, and O. Firat
+BIG-Bench Extra Hard.
+In Annual Meeting of the Association for Computational Linguistics (ACL),
+Note: arXiv:2502.19187
+Cited by: §5.1.
+Kimi Team (2026)
+Kimi Team
+Kimi K2.5: visual agentic intelligence.
+arXiv preprint arXiv:2602.02276.
+Cited by: §5.1.
+Lai et al. (2026)
+E. Lai, G. Vitagliano, Z. Zhang, O. Chabra, S. Sudhir, A. Zeng, A. A. Zabreyko, C. Li, F. Kossmann, J. Ding, J. Chen, M. Markakis, M. Russo, W. Wang, Z. Wu, M. J. Cafarella, L. Cao, S. Madden, and T. Kraska
+KramaBench: A Benchmark for AI Systems on Data-to-Insight Pipelines over Data Lakes.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2506.06541
+Cited by: §1,
+§1,
+§5.1.
+Li et al. (2025)
+D. Li, Z. Tan, P. Qian, Y. Li, K. S. Chaudhary, L. Hu, and J. Shen
+SMoA: Improving Multi-agent Large Language Models with Sparse Mixture-of-Agents.
+In Pacific-Asia Conference on Knowledge Discovery and Data Mining (PAKDD),
+pp. 54–65.
+Cited by: §1,
+§4.
+Li et al. (2026a)
+S. Li, Y. Liu, Q. Wen, C. Zhang, and S. Pan
+Assemble your crew: automatic multi-agent communication topology design via autoregressive graph generation.
+In AAAI Conference on Artificial Intelligence (AAAI),
+Vol. 40, pp. 23142–23150.
+Note: arXiv:2507.18224
+Cited by: §4.
+Li (2026)
+X. Li
+When Single-Agent with Skills Replace Multi-Agent Systems and When They Fail.
+arXiv preprint arXiv:2601.04748.
+Cited by: §4,
+§4.
+Li et al. (2026b)
+Y. Li, W. Liu, B. Gao, J. Xie, Z. Ai, N. Zou, Y. Li, and T. Fu
+SkillsInjector: Dynamic Skill Context Construction for LLM Agents.
+arXiv preprint arXiv:2605.29794.
+Cited by: §4.
+Liu et al. (2026)
+Y. Liu, Z. Su, L. Xie, Y. Zhang, Q. Zong, J. Guo, Z. Xie, Y. Ji, Y. Yim, H. Luo, X. Ren, R. Chenyu, H. Li, and Y. Song
+SkillRevise: Improving LLM-Authored Agent Skills via Trace-Conditioned Skill Revision.
+arXiv preprint arXiv:2606.01139.
+Cited by: §4.
+Opsahl-Ong et al. (2024)
+K. Opsahl-Ong, M. J. Ryan, J. Purtell, D. Broman, C. Potts, M. Zaharia, and O. Khattab
+Optimizing Instructions and Demonstrations for Multi-Stage Language Model Programs.
+In Conference on Empirical Methods in Natural Language Processing (EMNLP),
+Note: arXiv:2406.11695
+Cited by: §4.
+Qian et al. (2024)
+C. Qian, W. Liu, H. Liu, N. Chen, Y. Dang, J. Li, C. Yang, W. Chen, Y. Su, X. Cong, J. Xu, D. Li, Z. Liu, and M. Sun
+ChatDev: communicative agents for software development.
+In Annual Meeting of the Association for Computational Linguistics (ACL),
+pp. 15174–15186.
+Note: arXiv:2307.07924
+Cited by: §4.
+Roucher et al. (2025)
+A. Roucher, A. Villanova del Moral, T. Wolf, L. von Werra, and E. Kaunismäki
+smolagents: a smol library to build great agentic systems.
+Note: https://github.com/huggingface/smolagents
+Cited by: §5.3.
+Shang et al. (2025)
+Y. Shang, Y. Li, K. Zhao, L. Ma, J. Liu, F. Xu, and Y. Li
+AgentSquare: Automatic LLM Agent Search in Modular Design Space.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2410.06153
+Cited by: §4.
+Shao et al. (2024)
+Z. Shao, P. Wang, Q. Zhu, R. Xu, J. Song, X. Bi, H. Zhang, M. Zhang, Y. K. Li, Y. Wu, and D. Guo
+DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models.
+arXiv preprint arXiv:2402.03300.
+Cited by: §1.
+Shinn et al. (2023)
+N. Shinn, F. Cassano, A. Gopinath, K. Narasimhan, and S. Yao
+Reflexion: language agents with verbal reinforcement learning.
+Advances in neural information processing systems 36, pp. 8634–8652.
+Cited by: §1,
+§2.1,
+§4,
+§5.3.
+Suzgun et al. (2026)
+M. Suzgun, M. Yuksekgonul, F. Bianchi, D. Jurafsky, and J. Zou
+Dynamic Cheatsheet: test-time learning with adaptive memory.
+In Conference of the European Chapter of the Association for Computational Linguistics (EACL),
+pp. 7080–7106.
+Note: arXiv:2504.07952
+Cited by: §4.
+Tran et al. (2025)
+K. Tran, D. Dao, M. Nguyen, Q. Pham, B. O’Sullivan, and H. D. Nguyen
+Multi-agent collaboration mechanisms: a survey of LLMs.
+arXiv preprint arXiv:2501.06322.
+Cited by: §4.
+Trivedi et al. (2024)
+H. Trivedi, T. Khot, M. Hartmann, R. Manku, V. Dong, E. Li, S. Gupta, A. Sabharwal, and N. Balasubramanian
+AppWorld: A Controllable World of Apps and People for Benchmarking Interactive Coding Agents.
+In Annual Meeting of the Association for Computational Linguistics (ACL),
+Note: arXiv:2407.18901
+Cited by: §1,
+§5.1.
+Wang et al. (2025a)
+Q. Wang, Z. Tang, Z. Jiang, N. Chen, T. Wang, and B. He
+AgentTaxo: Dissecting and Benchmarking Token Distribution of LLM Multi-Agent Systems.
+In ICLR 2025 Workshop on Foundation Models in the Wild (FM-Wild),
+Note: OpenReview: https://openreview.net/forum?id=0iLbiYYIpC
+Cited by: §4.
+Wang et al. (2025b)
+Z. Z. Wang, J. Mao, D. Fried, and G. Neubig
+Agent Workflow Memory.
+In International Conference on Machine Learning (ICML),
+Note: arXiv:2409.07429
+Cited by: §4.
+Wu et al. (2024)
+Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu, A. H. Awadallah, R. W. White, D. Burger, and C. Wang
+AutoGen: enabling next-gen LLM applications via multi-agent conversations.
+In Conference on Language Modeling (COLM),
+Note: arXiv:2308.08155
+Cited by: §4.
+Xu et al. (2025)
+W. Xu, Z. Liang, K. Mei, H. Gao, J. Tan, and Y. Zhang
+A-MEM: Agentic Memory for LLM Agents.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Note: arXiv:2502.12110
+Cited by: §1,
+§4.
+Xu et al. (2023)
+Z. Xu, S. Shi, B. Hu, J. Yu, D. Li, M. Zhang, and Y. Wu
+Towards reasoning in large language models via multi-agent peer review collaboration.
+arXiv preprint arXiv:2311.08152.
+Cited by: §4.
+Yao et al. (2023)
+S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao
+ReAct: synergizing reasoning and acting in language models.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2210.03629
+Cited by: §4.
+Ye et al. (2025)
+R. Ye, S. Tang, R. Ge, Y. Du, Z. Yin, S. Chen, and J. Shao
+MAS-GPT: training LLMs to build LLM-based multi-agent systems.
+In International Conference on Machine Learning (ICML),
+Note: arXiv:2503.03686
+Cited by: §4.
+Yu et al. (2025)
+Q. Yu, Z. Zhang, R. Zhu, Y. Yuan, X. Zuo, Y. Yue, W. Dai, T. Fan, G. Liu, J. Liu, L. Liu, X. Liu, H. Lin, Z. Lin, B. Ma, G. Sheng, Y. Tong, C. Zhang, M. Zhang, R. Zhang, W. Zhang, H. Zhu, J. Zhu, J. Chen, J. Chen, C. Wang, H. Yu, Y. Song, X. Wei, H. Zhou, J. Liu, W. Ma, Y. Zhang, L. Yan, Y. Wu, and M. Wang
+DAPO: An Open-Source LLM Reinforcement Learning System at Scale.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Note: arXiv:2503.14476
+Cited by: §1.
+Yuan et al. (2025)
+S. Yuan, K. Song, J. Chen, X. Tan, D. Li, and D. Yang
+EvoAgent: Towards Automatic Multi-Agent Generation via Evolutionary Algorithms.
+In Conference of the North American Chapter of the Association for Computational Linguistics (NAACL),
+Note: arXiv:2406.14228
+Cited by: §1,
+§4.
+Yuksekgonul et al. (2024)
+M. Yuksekgonul, F. Bianchi, J. Boen, S. Liu, Z. Huang, C. Guestrin, and J. Zou
+TextGrad: Automatic "Differentiation" via Text.
+arXiv preprint arXiv:2406.07496.
+Cited by: §4.
+Zhang et al. (2025a)
+G. Zhang, Y. Yue, Z. Li, S. Yun, G. Wan, K. Wang, D. Cheng, J. X. Yu, and T. Chen
+Cut the Crap: An Economical Communication Pipeline for LLM-based Multi-Agent Systems.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2410.02506
+Cited by: §4.
+Zhang et al. (2025b)
+J. Zhang, J. Xiang, Z. Yu, F. Teng, X. Chen, J. Chen, M. Zhuge, X. Cheng, S. Hong, J. Wang, B. Zheng, B. Liu, Y. Luo, and C. Wu
+AFlow: Automating Agentic Workflow Generation.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2410.10762
+Cited by: §1,
+§2.2,
+§4.
+Zhang et al. (2026a)
+Q. Zhang, C. Hu, S. Upasani, B. Ma, F. Hong, V. Kamanuru, J. Rainton, C. Wu, M. Ji, H. Li, U. Thakker, J. Zou, and K. Olukotun
+Agentic Context Engineering: Evolving Contexts for Self-Improving Language Models.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2510.04618
+Cited by: §D.1,
+Appendix D,
+§1,
+§4,
+§5.1.
+Zhang et al. (2026b)
+S. Zhang, J. Wang, R. Zhou, J. Liao, Y. Feng, Z. Li, Y. Zheng, W. Zhang, Y. Wen, Z. Li, F. Xiong, Y. Qi, B. Tang, and M. Wen
+MemRL: Self-Evolving Agents via Runtime Reinforcement Learning on Episodic Memory.
+arXiv preprint arXiv:2601.03192.
+Cited by: §1,
+§2.1,
+§4.
+Zheng et al. (2026)
+Y. Zheng, Z. Zhang, C. Ma, Y. Yu, J. Zhu, Y. Wu, T. Xu, B. Dong, H. Zhu, R. Huang, and G. Yu
+SkillRouter: Skill Routing for LLM Agents at Scale.
+arXiv preprint arXiv:2603.22455.
+Cited by: §4.
+Zhou et al. (2026)
+H. Zhou, S. Guo, A. Liu, Z. Yu, Z. Gong, B. Zhao, Z. Chen, M. Zhang, Y. Chen, J. Li, R. Yang, Q. Liu, X. Yu, J. Zhou, N. Wang, C. Sun, and J. Wang
+Memento-Skills: Let Agents Design Agents.
+arXiv preprint arXiv:2603.18743.
+Cited by: §4.
+Zhuge et al. (2024)
+M. Zhuge, W. Wang, L. Kirsch, F. Faccio, D. Khizbullin, and J. Schmidhuber
+GPTSwarm: language agents as optimizable graphs.
+In International Conference on Machine Learning (ICML),
+Note: arXiv:2402.16823
+Cited by: §4.
+Appendix A Algorithms
+Algorithm 1 states the training loop of Figure 3. Algorithm 2
+states Rollout, which executes one attempt under the current memory, and
+Algorithm 3 states ReflectGuarded, which produces one
+available action for a failed attempt. Notation: 4); a plan
+Appendix B Configuration
+Table 6 lists the configuration of the final method. Model weights are
+never updated; the values govern the memory-editing loop and the per-task execution
+budget. Constants are pre-registered: a change defines a new condition, not a tuning.
+Action vocabulary. Table 7 lists the reflector’s actions.
+The guards of Section 3.2.2 are checked in the following order:
+scope–action compatibility; change of strategy (escalation after repeated overflow,
+then level rotation); no leakage (answer in artifacts or directives, verbatim task
+text); prompt preservation (participant-only edit, line retention, length); bounded
+memory growth (skill bounds, pool cap, duplicate, locator and label-only agents,
+dataset or run paths in an artifact).
+Appendix C Benchmarks and Splits
+Every split is disjoint: no training task appears in any evaluation set, and every
+system is trained and evaluated on the same split. Split membership is generated once
+from pinned sources and loaded through a fingerprint-verifying loader that refuses to
+run on a mismatch. Table 8 summarizes the splits.
+KramaBench. The benchmark supplies 104 tasks across six domains and defines
+no split. Within each domain, tasks are separated into the easy and
+hard groups the benchmark labels, sorted by identifier, and every fifth task
+is assigned to training. The rule is index-based, requires no random seed, and
+stratifies over both domain and difficulty; the per-domain counts are given in
+Table 9.
+AppWorld. We use the benchmark’s own test_normal and
+test_challenge splits without modification and train on its 90-task
+training split. TGC and SGC are computed by the benchmark’s state-based unit tests.
+BBEH-mini. 23 categories
+Appendix D Baseline Methods
+All four baselines in the main comparison learn persistent artifacts from training
+feedback and freeze them for evaluation. DACode, smolagents DeepResearch and Reflexion
+appear only in the ablation of Section 5.3.
+ACE [Zhang et al., 2026a] grows a playbook of identified bullets for a fixed ReAct agent
+with code execution. A generator solves the task with the playbook in context, a
+reflector tags bullets as helpful or harmful, and a curator applies incremental edits;
+the playbook with the best validation accuracy is frozen. Feedback is answer
+correctness on KramaBench and, on AppWorld, the no-ground-truth mode in which the
+reflector sees only unit-test pass/fail and the trace.
+GEPA [Agrawal et al., 2026] evolves the prompt texts of a compound system. Candidates are
+evaluated on training mini-batches; a reflection model reads the traces and rewrites
+one component; a Pareto front over validation tasks (drawn from the training split)
+selects survivors. Feedback is the benchmark metric plus the execution traces.
+EvoMAS [Hu et al., 2026] evolves complete multi-agent configurations (topology,
+prompts, models, tools) by meta-model selection, mutation and crossover for three
+steps, keeping successful configurations in an experience memory. In the main
+comparison the reward is the dataset evaluator (oracle mode) minus a token-and-latency
+cost term, and the best configuration and memory are frozen. The separate EvoMAS arm
+of Table 5 adapts on test tasks through self-reflection without
+ground truth.
+ADAS [Hu et al., 2025] has a meta-agent write complete agent programs in code,
+evaluates each on the training split, and keeps an archive that conditions the next
+proposal, with a budget matched to GEPA. The best archived program is frozen; where no
+discovered program beat the hand-written seed (DeepSeek v3.2 and Kimi-K2.5 on
+AppWorld), the seed is reported.
+D.1 Update Constraints in Learned Baselines
+Table 10 compares how each method constrains a single update, as
+described in the respective papers [Zhang et al., 2026a, Agrawal et al., 2026, Hu et al., 2026, Hu et al., 2025]. “Not described”
+means that the paper specifies no such mechanism. The two multi-agent search methods
+leave both the locus and the magnitude of a change to the backbone: ADAS checks a
+proposal only for novelty (two self-reflection steps) and executability (up to five
+debugging rounds), and EvoMAS restricts a mutation to one component type (prompts,
+models, tools or topology) but not how much of that component changes. Neither types
+the update by a diagnosed failure, bounds the resulting system, or checks for
+leakage. ACE’s incremental delta bullets with embedding de-duplication are the
+closest analogue of an edit guard, but act on a single context level.
+Appendix E Reflector Prompt
+The prompt below drives the reflection step. Run-time inputs appear in angle brackets,
+pre-registered constants are filled in, and the two conditional sections (overflow
+evidence; escalation) are shown where they appear when present.
+Appendix F What Training Produces: Learned Artifacts
+In the Sonnet 5 BBEH run, one failure chain populated all three levels
+. A failed training zebra puzzle was classified as
+procedure and produced the skill zebra-csp-encode-and-verify; the
+re-run split the puzzle across many steps and overflowed, and with this evidence the
+reflector created csp_solver, a constraint-satisfaction specialist inheriting
+the generalist. The task passed on attempt 5, and the end-of-task update wrote a
+routing rule: solve large zebra puzzles in a single csp_solver step.
+The next three zebra training tasks passed on the first attempt. On a held-out puzzle
+with 52 clues, the controller loaded 8 of 101 entries, dispatched one
+csp_solver step with the skill, and obtained a solution verified unique by a
+blocking re-solve in 9 rounds. None of the three entries names an entity or answer of
+the training puzzles.
+The artifacts below are the frozen final memory of this run and the corresponding
+evaluation log.
+Controller-memory entry (type workflow_pattern, generality
+domain_specific, domain bbeh_zebra_puzzles). Two later entries
+restate the rule, noting that it “succeeded on first attempt with no revision
+needed” and “scales fine even with 15+ categories per position”.
+Agent specialization csp_solver (inherits generalist; 31
+recorded invocations), appended to the generalist’s current prompt at dispatch. Its
+description reads: “Handles large constraint-satisfaction problems (e.g. many-clue
+logic-grid/zebra puzzles): incremental model construction, solving, and
+unsat-core-based debugging, split into small checkpointed batches so no single call
+needs to do transcription+encoding+solving+diagnosis all at once.”
+Procedural skill zebra-csp-encode-and-verify, indexed as “Use when a
+subtask requires encoding a multi-category zebra/logic-grid puzzle (many numbered
+clues, many categories, positions in a row/grid) into a CSP and verifying it”.
+Evaluation trace on held-out task bbeh_zebra_puzzles-00.
+Table 11 summarizes how the three levels cooperate on this task.

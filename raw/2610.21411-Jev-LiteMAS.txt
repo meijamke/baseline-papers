@@ -1,0 +1,1001 @@
+Jev-LiteMAS: Separating Decisions from Generation in Multi-Agent Workflows
+DOI: XXXXXXX.XXXXXXXConference: Make sure to enter the correct
+conference title from your rights confirmation email; June 03–05,
+2018; Woodstock, NYISBN: 978-1-4503-XXXX-X/2018/06CCS: Do Not Use This Code Generate the Correct Terms for Your PaperCCS: Do Not Use This Code Generate the Correct Terms for Your PaperCCS: Do Not Use This Code Generate the Correct Terms for Your PaperCCS: Do Not Use This Code Generate the Correct Terms for Your Paper
+Kaixiang Wang
+Affiliation: Shanghai Jiao Tong University, Shanghai, China
+,
+Zhaojiacheng Zhou
+Affiliation: Shanghai Jiao Tong University, Shanghai, China
+,
+Jiong Lou
+Affiliation: Shanghai Jiao Tong University, Shanghai, China
+and
+Jie Li
+Affiliation: Shanghai Jiao Tong University, Shanghai, China
+2018
+Abstract.
+Multi-agent LLM systems rely on generative models for
+expert execution, workflow planning, and artifact review.
+Yet many coordination operations require only bounded
+decisions, such as selecting the next expert or judging
+artifact quality. Profiling three representative MAS
+frameworks, we find that routing and review account for
+31.7–43.5% of generative-LLM tokens. However, replacing
+these operations with low-cost decision models introduces
+two interface gaps: generative planners produce execution
+plans and handoff instructions (planning gap), while
+reviewers provide actionable feedback for repairing flawed
+artifacts (review gap)—outputs that bounded decisions
+alone cannot provide.
+We introduce Jev-LiteMAS, a multi-agent framework that
+bridges both gaps by combining a lightweight decision model
+(Jev) with generative execution and feedback. To address
+the planning gap, Jev selects experts dynamically from the
+task and prior expert outputs, using accumulated context to
+ground subsequent execution without a pre-generated trajectory.
+To address the review gap, Jev screens intermediate artifacts
+against task criteria: passing artifacts proceed directly,
+whereas flagged ones undergo LLM re-review for acceptance or
+corrective feedback. Across four benchmarks and two backbones,
+Jev-LiteMAS reduces generative-LLM tokens by 12.7–54.6%
+over LAS, maintaining accuracy within 1.34 percentage points
+and lowering latency in seven of eight settings. Grounding
+routing in substantive expert outputs prevents up to 18.0
+points in accuracy loss.
+Keywords: LLM, Multi-agent, Decision model, jev
+1. Introduction
+LLM-based multi-agent systems (MAS) organize specialist agents through
+role assignments, communication, and intermediate artifacts
+(Wu et al., 2024; Hong et al., 2024; Li et al., 2023a).
+Recent systems further optimize workflow construction and agent
+communication (Zhang et al., 2025d; Zhang et al., 2025a; Zhang et al., 2025c).
+These workflows combine expert execution with repeated coordination.
+Experts generate substantive content, such as code, API-driven
+solutions, and research proposals. Coordination operations select
+the next expert and assess whether intermediate artifacts can proceed.
+Many of these operations produce only bounded outputs, such as an
+expert identifier or a pass/escalate decision.
+Using a generative LLM for every such decision adds model calls
+between expert contributions. This difference in output requirements
+suggests an opportunity to allocate model capabilities at the level
+of workflow operations.
+To quantify this opportunity, we profile three representative
+MAS architectures, MetaGPT, AgentNet, and
+LAS (Hong et al., 2024; Yang et al., 2025; Xiang et al., 2026),
+using DeepSeek-V4-Flash as the shared generative backbone
+on MATH (Hendrycks et al., 2021) and
+MBPP+ (Austin et al., 2021; Liu et al., 2023).
+Figure 1 shows that routing
+and review account for 31.7–43.5% of total generative-LLM
+tokens across the six measured configurations.
+Their recorded latency shares range from 29.5% to 46.1%.
+Even in LAS, which dynamically adjusts workflow execution,
+routing and review consume 40.4% and 39.2% of tokens
+on MATH and MBPP+, respectively.
+These results reveal substantial coordination overhead
+across different MAS architectures and raise a more
+specific question: which coordination operations require
+open-ended generation, and which can be handled through
+a lower-cost decision interface?
+These observations motivate assigning routine routing and
+review decisions to low-cost decision models, while retaining
+generative models for substantive task execution.
+Although prior studies have explored cost-aware model routing and
+efficient MAS coordination (Chen et al., 2024a; Ong et al., 2025; Zhang et al., 2025b; Wang et al., 2025d),
+integrating choice-based models into conventional multi-agent
+workflows introduces two interface challenges.
+First, planning and expert handoffs. In planner-driven
+MAS, a generative planner produces a multi-step plan specifying task
+decomposition, agent assignments, execution order, and handoff
+instructions (Hong et al., 2024; Chen et al., 2024b).
+In contrast, a choice-based decision model (e.g.,
+Jev (TypeSafe AI, 2026)) only selects from predefined expert
+candidates, leaving plan and instruction generation outside its
+bounded interface.
+Second, review and corrective feedback. Generative reviewers
+assess intermediate artifacts and provide detailed revision guidance
+when quality issues arise (Madaan et al., 2023; Gou et al., 2024).
+Conversely, a choice-based judge like Jev only yields a bounded
+verdict, unable to generate actionable strategies for subsequent repair.
+These mismatches raise a central question:
+how to reorganize multi-agent collaboration around bounded
+decisions while preserving the planning context and generative feedback
+required for effective execution and error recovery?
+This motivates our guiding principle:
+allocate model capabilities according to each operation’s
+output requirements. We organize collaboration around feedback-driven
+decisions—using accumulated artifacts to ground execution—while
+retaining generative capabilities for task execution and on-demand
+corrective feedback.
+We introduce Jev-LiteMAS, a multi-agent framework
+that leverages the complementary strengths of generative
+and decision models to reduce coordination overhead
+while maintaining task quality. To address the planning gap, we develop
+feedback-driven expert handoffs.
+Instead of generating a complete execution trajectory in
+advance, Jev selects the next expert at each handoff
+based on the overall task, previous expert outputs,
+and the current execution state.
+The selected expert receives the accumulated task context
+and produces its contribution, allowing subsequent routing
+decisions to adapt to actual execution progress.
+To address the review gap, we introduce
+Jev-gated LLM re-review.
+Jev first judges whether an intermediate artifact satisfies
+the task-specific quality criteria, allowing qualified
+artifacts to proceed without invoking a generative reviewer.
+Artifacts that fail this judgment are escalated to an LLM
+reviewer, which independently reassesses their quality and
+either accepts them or generates actionable feedback for
+revision by the responsible expert.
+Revised artifacts are evaluated again before proceeding.
+Together, these mechanisms replace routine generative
+coordination with lightweight decisions while retaining
+the contextual information and generative feedback
+needed for effective collaboration and error recovery.
+We evaluate Jev-LiteMAS on four benchmarks spanning mathematical
+reasoning, code generation, tool use, and interdisciplinary idea
+integration, using DeepSeek-V4-Flash and GPT-5 expert backbones.
+Compared with LAS, Jev-LiteMAS reduces generative-LLM token usage
+by 12.7–54.6%, with accuracy differences within 1.34 percentage
+points and lower end-to-end latency in seven of eight configurations.
+Removing substantive expert feedback from routing decreases accuracy
+by 18.00 points on IDRBench I3 and 9.02 points on
+API-Bank (Li et al., 2023b), with nearly unchanged LLM call counts.
+Under injected agent errors, Jev screening detects 91.33–95.33%
+of corrupted cases, while the cascaded configuration consumes
+14.6–21.7% fewer generative-LLM tokens than LLM judging.
+These results connect the end-to-end efficiency gains to
+feedback-aware coordination and selective generative review.
+Our contributions are summarized as follows:
+•
+Coordination-capability insight.
+We quantify the generative overhead of routine MAS control
+and characterize the information required for bounded
+expert selection and actionable recovery.
+•
+Jev-LiteMAS architecture.
+We develop an information-preserving workflow that seamlessly combines
+feedback-driven expert handoffs, bounded artifact screening,
+and conditional generative review and expert-guided repair.
+•
+Systematic evaluation.
+We measure quality and resource use across four benchmarks
+and two backbones, and analyze workflow organization,
+semantic feedback, and review reliability through
+controlled ablations and error injection.
+2. Related Work
+LLM Multi-Agent Systems.
+LLM-based multi-agent systems coordinate specialized agents
+through role assignments, intermediate artifacts, and shared
+execution context. Recent research improves this coordination
+at several levels. AFlow searches over code-represented
+workflows, while MetaAgent constructs multi-agent systems
+using finite-state machines (Zhang et al., 2025d; Zhang et al., 2025e).
+MaAS learns a distribution of query-dependent architectures,
+and G-Designer generates task-aware communication
+topologies (Zhang et al., 2025a; Zhang et al., 2025c).
+MasRouter jointly considers collaboration modes, agent
+roles, and model selection (Yue et al., 2025).
+AnyMAC predicts subsequent agents and selects context
+from prior steps in sequential
+collaboration (Wang et al., 2025c).
+For execution efficiency, AgentDropout removes redundant
+agents and communication, while LAS uses a lightweight
+gate followed by LLM scheduling to adjust processing
+depth (Wang et al., 2025d; Xiang et al., 2026).
+AgentFlow coordinates planning, tool execution,
+verification, and answer generation through evolving
+memory, and ReAgent supports recovery by revisiting
+earlier execution states (Li et al., 2026; Xinjie et al., 2025).
+Together, these systems illustrate the growing role of
+adaptive control and intermediate feedback in multi-agent
+execution. Their varied coordination operations motivate
+examining where bounded model decisions can be used
+within an expert workflow.
+Jev and System-One Decision Models.
+Jev provides typed choices, rubric scores, and binary
+judgments for software-controlled
+decisions (TypeSafe AI, 2026).
+Independent evaluations examine its performance on
+general decision benchmarks and text annotation,
+including classification quality, inference cost,
+and calibration (Deußer et al., 2026; Ibrahim and Zaki, 2026).
+Further studies analyze decision stability under
+changes to option semantics and assess typed decisions
+across agent-harness tasks (Sun et al., 2026; Li, 2026).
+Beyond standalone judgments, Jev-Mem uses a decision
+layer to manage memory operations (Jiang et al., 2026).
+SeLMRoute extracts probabilistic semantic evidence
+for model routing, and REFLEX explores bounded control
+with generative fallback in
+agents (Perifanis et al., 2026; Wu and Lim, 2026).
+The contemporaneous S1-MAS framework likewise
+allocates lightweight System-One decisions to
+multi-agent coordination using an open decision
+model (Zhou et al., 2026).
+This literature provides a basis for studying typed
+judgments in agent systems, where local
+decisions affect downstream execution.
+Our work Jev-LiteMAS integrates choice-based decisions into multi-agent workflows through feedback-driven expert handoffs and Jev-gated artifact review. It preserves generative capabilities for expert reasoning and corrective feedback, enabling selective LLM re-review while balancing task quality, review reliability, and execution efficiency.
+3. Problem Setting and Design Rationale
+This section formalizes the operation-level multi-agent workflow, examines the capability requirements of routing and review, and motivates our design.
+3.1. Operation-Level Multi-Agent Workflows
+We consider a multi-agent workflow with a pool of
+generative experts
+(1)
+where
+We distinguish three operations within this
+workflow: expert execution, which generates
+or revises task artifacts; expert routing,
+which selects the next action; and local
+review, which evaluates an intermediate artifact.
+At a routing point, the legal action set
+(2)
+These operations differ in their output requirements.
+Expert execution requires open-ended generation,
+while routing and initial review admit bounded
+decision interfaces. This distinction creates an
+opportunity to allocate model capabilities at the
+level of workflow operations.
+3.2. Capability Mismatch in Workflow Control
+Planning and expert handoffs.
+Generative controllers can produce task-specific
+plans and instructions for subsequent experts.
+A choice-based model operates over a supplied
+candidate set and returns a selected action:
+(3)
+where
+Review decisions and corrective feedback.
+Generative reviewers can assess an artifact and
+provide task-specific feedback. A choice-based
+reviewer produces a bounded decision:
+(4)
+where
+Together, these two cases highlight the role
+of information flow in capability allocation:
+bounded decisions guide workflow execution,
+while generative operations supply the content
+needed to complete and revise tasks.
+3.3. Capability-Matched Workflow Design
+The preceding observations motivate an
+operation-level division of responsibilities.
+Generative experts retain task execution and
+artifact revision. A choice-based model handles
+bounded routing and initial review using the
+observable execution state.
+For coordination, the workflow selects subsequent
+experts from the legal action set after observing
+the latest execution results. This enables
+successive handoffs to reflect the evolving
+task state.
+For review, the workflow adopts a conditional
+generative path. The screening decision
+(5)
+The generative reviewer reassesses escalated
+artifacts and supplies corrective feedback
+when needed. Subsequent revisions remain
+the responsibility of the generative experts.
+Follow these principles we present Jev-LiteMAS,
+which integrates feedback-driven expert
+handoffs with Jev-gated LLM re-review.
+The following section presents the workflow
+architecture and the detailed execution procedure.
+4. Jev-LiteMAS
+This section presents Jev-LiteMAS, which coordinates generative
+experts through feedback-driven handoffs and Jev-gated LLM re-review.
+We first describe the shared execution state, then detail how routing,
+screening, and corrective feedback shape the workflow.
+4.1. System Overview
+Figure 2 illustrates the workflow. The system consists
+of a pool of generative experts, two decision operations served by Jev,
+and a generative reviewer for escalated artifacts. Experts create task
+outputs and perform revisions. The routing operation chooses the next
+expert from the legal candidates. The screening operation assesses
+intermediate artifacts and decides whether they can proceed. When
+screening requests further examination, the LLM reviewer evaluates the
+artifact and provides feedback for subsequent execution.
+Each expert
+(6)
+where
+The state also connects the two decision operations. The router
+uses it to choose the next contributor, while the screener uses it
+to assess the current artifact. Their prompts and output candidates
+reflect these separate responsibilities. Both decisions can refer
+to the same task and execution history, which makes the resulting
+control actions consistent with the work already performed.
+We use the state convention in Section 3: expert
+4.2. Feedback-Driven Expert Handoffs
+Routing context and candidates.
+The next expert is selected after the workflow observes an execution
+result. The runtime constructs the decision input from
+Jev chooses one action from these candidates:
+(7)
+The routing request asks which expert should contribute next given
+the task and available progress. As an expert completes its work,
+the new artifact becomes evidence for later decisions. The router
+can consequently select different experts as the task develops,
+using the same bounded action interface at each decision point.
+The decision may reflect the presence of an unfinished artifact,
+a result requiring further inspection, or sufficient progress to
+finish, depending on the candidates allowed by the workflow.
+The process repeats after each completed expert execution, so new
+intermediate results influence later decisions without a separate
+generated plan for the entire trajectory.
+Dispatch and execution context.
+If
+(8)
+The selected expert receives the original task and the available
+intermediate results through
+Successive handoffs.
+Handoffs continue as new artifacts change the state. For example,
+a draft result may lead the router to select an expert responsible
+for checking or refining it; the resulting feedback can then inform
+another handoff. Such choices use the current trajectory and the
+experts already configured in the workflow. If
+4.3. Jev-Gated LLM Re-review
+Artifact screening.
+At a designated review point, the screening request includes the
+current task, artifact
+(9)
+A passing artifact is released for continuation. The runtime records
+Generative re-review.
+The generative reviewer examines the escalated artifact using the
+available task context and review criteria. Its output contains a
+verdict
+(10)
+The verdict decides whether the artifact may proceed or requires
+revision. The feedback records the issues identified during review
+and, when revision is needed, provides guidance for the next expert
+execution. For instance, feedback on a program can identify an
+unhandled input case, whereas feedback on a mathematical solution
+can locate a questionable derivation step. This information is tied
+to the submitted artifact so that the next model call can operate
+on the existing work. The reviewer can also accept an escalated
+artifact after reconsidering its content. In that case, the outcome
+allows normal execution to resume, and no repair call is needed.
+The verdict and feedback have separate uses: the former controls
+the branch, and the latter informs the revision when requested.
+Repair and re-entry.
+When the review outcome requests revision, the workflow assigns a
+generative expert
+(11)
+Here
+This execution path also defines the scope of the screening gate.
+A passing artifact proceeds without an LLM re-review at that
+checkpoint. For escalated artifacts, the generative call supplies
+an additional assessment and, when needed, a correction plan.
+The resulting decisions and revisions remain visible in subsequent
+workflow state, allowing ordinary expert coordination to resume.
+This separation links the screening decision to the additional
+content generated for the subsequent expert execution.
+4.4. Design Benefits
+Efficient coordination.
+Feedback-driven handoffs assign each decision to a bounded
+action interface. Jev selects the next eligible expert using
+the latest task state, while generative experts remain
+responsible for producing and refining artifacts. This
+division keeps routine coordination lightweight and allows
+expert execution to use the accumulated task context.
+Selective generative review.
+In the common operating regime where most intermediate
+artifacts satisfy the local review criteria, reviewing every
+artifact with a generative LLM spends many calls on outputs
+that already require no change. Jev screens these artifacts
+first. Passing outputs proceed directly to the next workflow
+step, and only escalated outputs invoke LLM re-review.
+When acceptable artifacts dominate and the screening
+false-escalation rate is low, the workflow avoids a
+substantial fraction of generative review calls. The LLM
+remains available to reassess escalated outputs and provide
+corrective feedback when revision is needed.
+The resulting workflow combines low-overhead coordination
+with selective generative feedback.
+Appendix C gives the full escalation
+protocol and analyzes how artifact quality and screening
+reliability affect review overhead.
+5. Experiment
+We systematically evaluate Jev-LiteMAS’s task quality and execution cost through its separation of generative execution and bounded decision-making, and assess the contributions of individual components through ablation studies.
+5.1. Experimental Setup
+Benchmarks and baselines.
+Our evaluation covers four benchmarks across diverse domains:
+MATH (Hendrycks et al., 2021) for mathematical reasoning,
+MBPP+ (Austin et al., 2021; Liu et al., 2023) for code generation,
+API-Bank (Li et al., 2023b) for tool use, and
+IDRBench I3 (Shen et al., 2025) for interdisciplinary
+research idea integration.
+We compare Jev-LiteMAS against five representative
+baselines covering single-agent execution, multi-agent
+collaboration, workflow optimization, and adaptive
+scheduling. Single-Agent directly solves tasks with a
+single LLM. MetaGPT (Hong et al., 2024) coordinates
+specialized agents through standardized workflows.
+AFlow (Zhang et al., 2025d) automatically searches and
+optimizes agentic workflows.
+AgentNet (Yang et al., 2025) enables decentralized
+agent collaboration through a structured network.
+LAS (Xiang et al., 2026) dynamically schedules workflow
+execution using a lightweight gate and an LLM scheduler.
+Implementation and Metrics.
+We implement Jev-LiteMAS on top of the
+AutoGen (Wu et al., 2024) framework, integrating
+Jev-based expert routing and cascaded review into
+multi-agent execution. In our main experiments, we use DeepSeek-V4-Flash (DeepSeek, 2026) and GPT-5 (OpenAI, 2025) as generative backbones, Jev (TypeSafe AI, 2026) as the lightweight decision model, and Qwen3-1.7B-Instruct as the SLM baseline. Subsequent analyses primarily use
+the DeepSeek configuration to investigate the
+contributions of workflow organization, routing
+strategies, and selective review. Specifically,
+we compare different MAS structures and routing
+methods, inject errors into randomly selected
+agents, and evaluate Jev and LLM judges under
+clean and corrupted outputs. We further examine
+sensitivity to generative-LLM call budgets,
+heterogeneous expert configurations, and the
+request-level overhead of GPT-5 and Jev.
+We measure task accuracy (ACC), LLM
+token usage (do not include SLM), end-to-end (E2E) latency, and the
+number of generative-LLM API calls. For
+error-injection experiments, we additionally
+report attack success rate (ASR) and screening
+false-positive and true-positive rates (FPR/TPR).
+Detailed implementation settings, scoring rubrics, and evaluation
+protocols are provided in
+Appendix C.3.
+5.2. End-to-End Quality and Efficiency
+Table 1 compares Jev-LiteMAS with five baselines across four benchmarks and two generative backbones. Across tasks, Jev-LiteMAS maintains competitive accuracy with lower generative-LLM usage. Against LAS, it reduces total LLM tokens by 17.5–54.6% with DeepSeek-V4-Flash and 12.7–38.6% with GPT-5. The corresponding accuracy differences range from -0.67 to +0.66 percentage points on DeepSeek and from -1.34 to +0.67 on GPT-5. On DeepSeek, our method obtains the highest MBPP+ accuracy (85.33%) and closely matches LAS on MATH, API-Bank, and IDRBench I3. On GPT-5, it matches LAS on MATH, improves IDRBench I3 accuracy by 0.67 points, and incurs modest reductions on MBPP+ and API-Bank. The resource savings also extend to execution time: Jev-LiteMAS reduces end-to-end latency relative to LAS on all four DeepSeek benchmarks and on three GPT-5 benchmarks. The largest reductions occur on IDRBench I3 with DeepSeek (45.8%) and API-Bank with GPT-5 (50.2%). GPT-5 MATH is the exception, with 30.04 s versus LAS’s 25.91 s. MetaGPT achieves higher accuracy on DeepSeek IDRBench I3 (82.67% versus 75.33%) but uses substantially more tokens and API calls. These results demonstrate a favorable quality–efficiency trade-off through operation-level allocation of coordination and generation.
+5.3. Workflow and Routing Ablations
+Table 2 examines the effects of workflow organization and routing decisions on IDRBench I3 and API-Bank. Among the four workflow organizations, Jev-LiteMAS achieves the highest accuracy on both tasks,
+reaching 75.33% and 66.29%. Compared with Static, it improves accuracy by 1.33 and 4.49 points while reducing LLM tokens by 29.9% and 35.0%. Heuristic uses fewer tokens and runs faster, but its accuracy is lower,
+particularly on I3 (58.67%). Planner-Replan incurs the highest token usage and call counts, accompanied by the lowest accuracy in both tasks.
+The routing ablation highlights the importance of
+decision backends and execution feedback. Jev Router
+outperforms LLM Router by 6.66 and 0.67 accuracy
+points on IDRBench I3 and API-Bank, while reducing
+generative-LLM tokens by 63.1% and 36.0%.
+Compared with Qwen3-1.7B-Instruct (SLM Router),
+Jev improves accuracy by 11.33 and 4.94 points,
+with 24.3% and 16.1% fewer generative-LLM tokens
+and lower end-to-end latency. Rule Router further
+reduces token usage but substantially degrades accuracy.
+Removing semantic feedback lowers accuracy from
+75.33% to 57.33% on I3 and from 66.29% to
+57.30% on API-Bank, with nearly unchanged LLM
+call counts. These results highlight the capable bounded decisions and substantive
+execution feedback for efficient routing.
+5.4. Jev-Review and Screening Performance
+Evaluation protocol and baselines.
+We evaluate local review on MATH and MBPP+ by injecting
+task-relevant errors into an intermediate artifact from a
+randomly selected expert, simulating hallucinations that
+enter subsequent collaboration. All measurements use
+DeepSeek-V4-Flash and report results at the task level.
+Clean-MAS and Attack-MAS characterize the underlying MAS
+before and after corruption; Clean-Jev and Attack-Jev
+provide corresponding Jev-workflow references.
+We compare five protective baselines:
+Multi-agent Debate (Du et al., 2024) performs multi-round
+deliberation, G-Safeguard (Wang et al., 2025b) uses
+topology-aware anomaly detection,
+MAS-Shield (Wang et al., 2025a) employs staged auditing,
+AgentMonitor (Chan et al., 2024) monitors execution
+and supports corrections, and
+XG-Guard (Pan et al., 2026) detects anomalies through
+bi-level graph representations.
+We further include Jev–LLM Judge, which uses a
+generative judge, and Jev-LiteMAS, which screens with
+Jev and invokes LLM re-review on escalation.
+We measure final accuracy (ACC), attack success rate (ASR),
+generative-LLM tokens, and end-to-end latency; the separate
+screening experiment reports FPR and TPR.
+End-to-end comparison.
+Table 3 summarizes task-level
+performance under injected errors. Attack-MAS drops to
+46.67% and 39.33% accuracy on MATH and MBPP+, with
+attack success rates of 50.00% and 48.67%.
+Jev-LiteMAS raises accuracy to 94.00% and 84.67%
+and reduces attack success to 3.33% and 4.00%.
+Against MAS-Shield, it gains 2.67 and 6.00 accuracy
+points while using 11.2% and 14.0% fewer tokens.
+Multi-agent Debate attains the highest accuracy and
+lowest attack success rates among the protected
+configurations, accompanied by substantially higher
+resource use. Relative to Jev–LLM Judge, our method
+maintains similar task accuracy and reduces latency
+by 24.3% and 23.5%, respectively.
+Table 4 compares Jev, LLM,
+and SLM judging under clean and corrupted outputs.
+Jev achieves true-positive rates of 95.33% on MATH
+and 91.33% on MBPP+, approaching the LLM judge’s
+96.67% and 92.00%.
+In contrast, the SLM Judge
+achieves only 61.33% and 44.67% TPR, indicating
+substantially weaker detection of injected errors.
+Interestingly, SLM Judge has lower clean-case
+false-positive rates (0.00% and 0.67%) than both
+Jev (4.00% and 6.67%) and LLM Judge
+(1.33% and 5.33%).
+This contrast suggests that fewer false alarms do
+not necessarily indicate reliable error detection.
+Despite slightly higher false-positive rates than
+LLM Judge, Jev reduces clean-case generative-LLM
+tokens by 29.4% and 24.2%, with latency reductions
+of 37.6% and 28.0%.
+Under corruption, token savings remain 14.6% and
+21.7%, while maintaining detection rates close
+to those of the LLM judge.
+These findings demonstrate a favorable balance between screening reliability and generative-review overhead, which is not consistently achieved by a SLM judge.
+5.5. Decision-Layer Overhead
+We analyze the end-to-end latency and estimated model cost of
+Jev-LiteMAS with GPT-5 experts and Jev across four
+benchmarks. Figure 3 separates the
+contributions of generative GPT-5 requests and Jev decisions.
+GPT-5 accounts for most of the execution time, while Jev adds only
+1.13–2.21 seconds per evaluation unit. The Jev share of end-to-end
+latency ranges from 2.92% on IDRBench I3 to 6.85% on MATH.
+The monetary breakdown follows a similar pattern. Under the work fees, Jev accounts for 1.56–2.14% of the
+LLM model cost across the four benchmarks. Overall latency
+ranges from 30.04 to 75.57 seconds, and the model cost from
+$0.00664 to $0.01766 per evaluation unit. These measurements show
+that the choice-based model layer introduces little direct overhead
+compared with generative expert execution, supporting the efficiency
+of operation-level capability allocation.
+5.6. Additional Analyses.
+We further examine the effect of generative-LLM call
+limits and heterogeneous expert backbones on Jev-LiteMAS.
+These experiments characterize quality–resource trends
+under different execution budgets and model assignments
+across expert handoffs; detailed results appear in
+Appendix B.
+6. Conclusion
+We presented Jev-LiteMAS, a multi-agent framework
+that leverages the complementary strengths of generative
+and decision models to reduce coordination overhead.
+Feedback-driven expert handoffs replace pre-generated
+execution plans with dynamic routing informed by prior
+expert outputs, while Jev-gated LLM re-review reserves
+generative feedback for artifacts requiring further
+examination or revision. Across four benchmarks and
+two generative backbones, Jev-LiteMAS reduces generative-LLM
+token usage by 12.7–54.6% relative to LAS, with accuracy
+differences within 1.34 percentage points and lower latency
+in seven of eight configurations. Ablation studies further
+highlight the importance of preserving substantive execution
+feedback, demonstrating that lightweight decisions and
+generative execution can jointly support efficient,
+high-quality multi-agent collaboration.
+References
+Austin et al. (2021)
+J. Austin, A. Odena, M. Nye, M. Bosma, H. Michalewski, D. Dohan, E. Jiang, C. Cai, M. Terry, Q. Le, and C. Sutton
+Program synthesis with large language models.
+External Links: 2108.07732,
+Link
+Cited by: §C.3,
+§1,
+§5.1.
+Chan et al. (2024)
+C. Chan, J. Yu, W. Chen, C. Jiang, X. Liu, W. Shi, Z. Liu, W. Xue, and Y. Guo
+AgentMonitor: a plug-and-play framework for predictive and secure multi-agent systems.
+External Links: 2408.14972,
+Link
+Cited by: §5.4.
+Chen et al. (2024a)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research.
+External Links: Link
+Cited by: §1.
+Chen et al. (2024b)
+W. Chen, Y. Su, J. Zuo, C. Yang, C. Yuan, C. Chan, H. Yu, Y. Lu, Y. Hung, C. Qian, Y. Qin, X. Cong, R. Xie, Z. Liu, M. Sun, and J. Zhou
+AgentVerse: facilitating multi-agent collaboration and exploring emergent behaviors.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §1.
+DeepSeek (2026)
+DeepSeek
+DeepSeek API change log: DeepSeek-V4-Flash.
+Note: Official API documentationV4-Flash release and V4.1-Flash compatibility changes
+External Links: Link
+Cited by: §5.1.
+Deußer et al. (2026)
+T. Deußer, L. Sparrenberg, and R. Sifa
+Evaluating and benchmarking the system one model Jev.
+External Links: 2609.37647,
+Link
+Cited by: §2.
+Du et al. (2024)
+Y. Du, S. Li, A. Torralba, J. B. Tenenbaum, and I. Mordatch
+Improving factuality and reasoning in language models through multiagent debate.
+In Proceedings of the 41st International Conference on Machine Learning,
+Proceedings of Machine Learning Research, Vol. 235, pp. 11733–11763.
+External Links: Link
+Cited by: §5.4.
+Gou et al. (2024)
+Z. Gou, Z. Shao, Y. Gong, Y. Shen, Y. Yang, N. Duan, and W. Chen
+CRITIC: large language models can self-correct with tool-interactive critiquing.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §1.
+Hendrycks et al. (2021)
+D. Hendrycks, C. Burns, S. Kadavath, A. Arora, S. Basart, E. Tang, D. Song, and J. Steinhardt
+Measuring mathematical problem solving with the MATH dataset.
+In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks,
+Vol. 1.
+External Links: Link
+Cited by: §C.3,
+§1,
+§5.1.
+Hong et al. (2024)
+S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, J. Wang, C. Zhang, Z. Wang, S. K. S. Yau, Z. Lin, L. Zhou, C. Ran, L. Xiao, C. Wu, and J. Schmidhuber
+MetaGPT: meta programming for a multi-agent collaborative framework.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§1,
+§1,
+§5.1.
+Ibrahim and Zaki (2026)
+H. Ibrahim and Y. Zaki
+Evaluating decision models for text annotation in computational social science.
+External Links: 2609.24574,
+Link
+Cited by: §2.
+Jiang et al. (2026)
+D. Jiang, Y. Li, and B. Li
+Jev-Mem: system-one-controlled agentic memory for efficient AI agents.
+External Links: 2609.23986,
+Link
+Cited by: §2.
+Li et al. (2023a)
+G. Li, H. Hammoud, H. Itani, D. Khizbullin, and B. Ghanem
+CAMEL: communicative agents for “mind” exploration of large language model society.
+In Advances in Neural Information Processing Systems,
+Vol. 36.
+External Links: Link
+Cited by: §1.
+Li (2026)
+J. Li
+Fast models, slow evidence: a paired and self-audited evaluation of system-1 decision models for LLM agent harnesses.
+External Links: 2610.02267,
+Link
+Cited by: §2.
+Li et al. (2023b)
+M. Li, Y. Zhao, B. Yu, F. Song, H. Li, H. Yu, Z. Li, F. Huang, and Y. Li
+API-bank: a comprehensive benchmark for tool-augmented LLMs.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing,
+pp. 3102–3116.
+External Links: Document,
+Link
+Cited by: §C.3,
+§1,
+§5.1.
+Li et al. (2026)
+Z. Li, H. Zhang, S. Han, S. Liu, J. Xie, Y. Zhang, Y. Choi, J. Y. Zou, and P. Lu
+In-the-flow agentic system optimization for effective planning and tool use.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Liu et al. (2023)
+J. Liu, C. S. Xia, Y. Wang, and L. Zhang
+Is your code generated by ChatGPT really correct? rigorous evaluation of large language models for code generation.
+In Advances in Neural Information Processing Systems,
+Vol. 36.
+External Links: Link
+Cited by: §C.3,
+§1,
+§5.1.
+Madaan et al. (2023)
+A. Madaan, N. Tandon, P. Gupta, S. Hallinan, L. Gao, S. Wiegreffe, U. Alon, N. Dziri, S. Prabhumoye, Y. Yang, S. Gupta, B. P. Majumder, K. Hermann, S. Welleck, A. Yazdanbakhsh, and P. Clark
+Self-refine: iterative refinement with self-feedback.
+In Advances in Neural Information Processing Systems,
+Vol. 36.
+External Links: Link
+Cited by: §1.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. Kadous, and I. Stoica
+RouteLLM: learning to route LLMs from preference data.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §1.
+OpenAI (2025)
+OpenAI
+GPT-5 system card.
+Technical report
+OpenAI.
+External Links: Link
+Cited by: §5.1.
+Pan et al. (2026)
+J. Pan, Y. Liu, R. Miao, K. Ding, Y. Zheng, Q. V. H. Nguyen, A. W. Liew, and S. Pan
+Explainable and fine-grained safeguarding of LLM multi-agent systems via bi-level graph anomaly detection.
+In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 30491–30506.
+External Links: Document,
+Link
+Cited by: §5.4.
+Perifanis et al. (2026)
+V. Perifanis, N. Pavlidis, and S. Symeonidis
+SeLMRoute: probabilistic semantic evidence for large language model routing.
+External Links: 2609.34736,
+Link
+Cited by: §2.
+Shen et al. (2025)
+Y. Shen, D. X. de Sousa, R. Marçal, A. Asad, H. Guo, and X. Zhu
+Understanding large language models’ ability on interdisciplinary research.
+Note: Introduces IDRBench and its IDR Idea Integration (I3) task
+External Links: 2507.15736,
+Link
+Cited by: §C.3,
+§5.1.
+Sun et al. (2026)
+Y. Sun, J. Xu, J. Shi, and Z. Yang
+Type-safe is not error-free: typed decision models follow the option name, not the definition bound to it.
+External Links: 2609.26758,
+Link
+Cited by: §2.
+TypeSafe AI (2026)
+TypeSafe AI
+Jev: introduction and typed decision primitives.
+Note: Product documentationAccessed 2026-10-12
+External Links: Link
+Cited by: §1,
+§2,
+§5.1.
+Wang et al. (2025a)
+K. Wang, Z. Zhou, B. Suvonov, J. Lou, Z. Wang, Y. Zheng, Y. Lin, W. Zhang, X. Kong, C. Wu, and J. Li
+MAS-shield: a defense framework for secure and efficient LLM MAS.
+External Links: 2511.22924,
+Link
+Cited by: §5.4.
+Wang et al. (2025b)
+S. Wang, G. Zhang, M. Yu, G. Wan, F. Meng, C. Guo, K. Wang, and Y. Wang
+G-safeguard: a topology-guided security lens and treatment on LLM-based multi-agent systems.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 7261–7276.
+External Links: Document,
+Link
+Cited by: §5.4.
+Wang et al. (2025c)
+S. Wang, Z. Tan, Z. Chen, S. Zhou, T. Chen, and J. Li
+AnyMAC: cascading flexible multi-agent collaboration via next-agent prediction.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing,
+pp. 11555–11567.
+External Links: Document,
+Link
+Cited by: §2.
+Wang et al. (2025d)
+Z. Wang, Y. Wang, X. Liu, L. Ding, M. Zhang, J. Liu, and M. Zhang
+AgentDropout: dynamic agent elimination for token-efficient and high-performance LLM-based multi-agent collaboration.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 24013–24035.
+External Links: Document,
+Link
+Cited by: §1,
+§2.
+Wu et al. (2024)
+Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu, A. H. Awadallah, R. W. White, D. Burger, and C. Wang
+AutoGen: enabling next-gen LLM applications via multi-agent conversations.
+In First Conference on Language Modeling,
+External Links: Link
+Cited by: §1,
+§5.1.
+Wu and Lim (2026)
+T. Wu and W. Y. B. Lim
+REFLEX with Jev for efficient selective control in LLM agents.
+External Links: 2609.26532,
+Link
+Cited by: §2.
+Xiang et al. (2026)
+D. Xiang, K. Chu, W. Xu, W. Zhang, and W. Zhang
+LLM-as-scheduler: agentic workflow dynamic scheduling.
+In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 12752–12763.
+External Links: Document,
+Link
+Cited by: §1,
+§2,
+§5.1.
+Xinjie et al. (2025)
+Z. Xinjie, F. Gao, X. Song, Y. Chen, R. Yang, Y. Fu, Y. Wang, Y. Iwasawa, Y. Matsuo, and I. Li
+ReAgent: reversible multi-agent reasoning for knowledge-enhanced multi-hop QA.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing,
+pp. 4067–4089.
+External Links: Document,
+Link
+Cited by: §2.
+Yang et al. (2025)
+Y. Yang, H. Chai, S. Shao, Y. Song, S. Qi, R. Rui, and W. Zhang
+AgentNet: decentralized evolutionary coordination for LLM-based multi-agent systems.
+In Advances in Neural Information Processing Systems,
+Vol. 38.
+External Links: Document,
+Link
+Cited by: §1,
+§5.1.
+Yue et al. (2025)
+Y. Yue, G. Zhang, B. Liu, G. Wan, K. Wang, D. Cheng, and Y. Qi
+MasRouter: learning to route LLMs for multi-agent systems.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 15549–15572.
+External Links: Document,
+Link
+Cited by: §2.
+Zhang et al. (2025a)
+G. Zhang, L. Niu, J. Fang, K. Wang, L. Bai, and X. Wang
+Multi-agent architecture search via agentic supernet.
+In Proceedings of the 42nd International Conference on Machine Learning,
+Proceedings of Machine Learning Research, Vol. 267, pp. 75834–75852.
+External Links: Link
+Cited by: §1,
+§2.
+Zhang et al. (2025b)
+G. Zhang, Y. Yue, Z. Li, S. Yun, G. Wan, K. Wang, D. Cheng, J. X. Yu, and T. Chen
+Cut the crap: an economical communication pipeline for LLM-based multi-agent systems.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §1.
+Zhang et al. (2025c)
+G. Zhang, Y. Yue, X. Sun, G. Wan, M. Yu, J. Fang, K. Wang, T. Chen, and D. Cheng
+G-Designer: architecting multi-agent communication topologies via graph neural networks.
+In Proceedings of the 42nd International Conference on Machine Learning,
+Proceedings of Machine Learning Research, Vol. 267, pp. 76678–76692.
+External Links: Link
+Cited by: §1,
+§2.
+Zhang et al. (2025d)
+J. Zhang, J. Xiang, Z. Yu, F. Teng, X. Chen, J. Chen, M. Zhuge, X. Cheng, S. Hong, J. Wang, B. Zheng, B. Liu, Y. Luo, and C. Wu
+AFlow: automating agentic workflow generation.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§2,
+§5.1.
+Zhang et al. (2025e)
+Y. Zhang, X. Liu, and C. Xiao
+MetaAgent: automatically constructing multi-agent systems based on finite state machines.
+In Proceedings of the 42nd International Conference on Machine Learning,
+Proceedings of Machine Learning Research, Vol. 267, pp. 75667–75694.
+External Links: Link
+Cited by: §2.
+Zhou et al. (2026)
+Z. Zhou, X. Hu, H. Yang, L. Wen, and Z. Kang
+Token-efficient multi-agent collaboration via system one-guided computational division of labor.
+External Links: 2610.08155,
+Link
+Cited by: §2.
+Appendix A Limitations and Future Work
+Jev-LiteMAS has two limitations.
+First, feedback-driven routing operates over a predefined
+pool of expert roles and legal actions. Although this
+supports lightweight and structured coordination, the
+framework does not dynamically create new experts or
+reconfigure their roles for previously unseen task
+requirements. Extending expert selection to more adaptive
+collaboration structures is a promising direction.
+Second, the efficiency of Jev-gated LLM re-review depends
+on the distribution of intermediate artifact quality.
+When a larger proportion of artifacts requires generative
+review or revision, the achievable token and latency
+savings may decrease. Future work could explore adaptive
+review policies that account for task difficulty and
+varying artifact quality.
+Appendix B Additional Experimental Analyses
+We analyze the effects of generative-LLM call limits
+and heterogeneous expert assignment on execution
+quality and resource use.
+B.1. Sensitivity to Generative-LLM Call Budgets
+We study how the maximum number of generative-LLM
+calls affects execution quality and resource
+consumption on IDRBench I3 and API-Bank.
+Table 5 reports
+accuracy, token usage, latency, and actual LLM calls
+under budgets of two, three, four, and six calls.
+On I3, accuracy rises from 46.67% at a budget of two
+to 70.00% at four, then reaches 73.33% at six.
+The corresponding average number of calls increases
+from 2.00 to only 2.64, indicating that the workflow
+does not exhaust the larger allowance on every task.
+API-Bank follows a similar quality trend: accuracy
+increases from 56.18% to 64.72% between budgets
+two and four, and reaches 65.84% at six. Its
+average call count rises from 2.00 to 4.46.
+Larger budgets also increase the opportunities for
+further expert contributions, together with additional
+token and latency costs. On API-Bank, token usage
+and latency fluctuate across intermediate budgets,
+reflecting changes in the executed trajectories.
+Overall, the strongest quality gains occur when
+moving beyond the tightest call limits.
+B.2. Heterogeneous Expert Backbones
+We evaluate heterogeneous expert execution by
+assigning two generative backbones (Deepseek V4-flash and GPT5), denoted A and B,
+to successive expert steps. AAA keeps the same
+backbone throughout the trajectory. ABB switches
+from A to B at the first handoff and then continues
+with B, while ABA switches backbone at every handoff.
+All three configurations use the same Jev-based
+coordination workflow.
+As shown in Table 5,
+IDRBench I3 accuracy increases from 75.33% with
+AAA to 76.67% with ABB and 78.00% with ABA.
+The higher I3 scores are accompanied by increased
+token consumption, from 10.233K to 11.387K and
+14.536K, respectively, and modestly longer
+execution times.
+On API-Bank, accuracy is 66.29%, 66.07%, and
+64.49% for AAA, ABB, and ABA. Token usage rises
+from 9.869K to 12.924K and 13.518K, while average
+calls increase from 4.00 to 4.23 and 4.39.
+The results demonstrate that the workflow supports
+switching expert backbones across handoffs. They
+also reveal task-dependent trade-offs between
+heterogeneous expert allocation, execution quality,
+and model usage.
+Appendix C Cascaded Review: Protocol and Analysis
+This section details the escalation and revision workflow, and analyzes how artifact quality and screening reliability jointly affect generative review overhead and error propagation.
+C.1. Escalation and Re-entry
+At a review checkpoint, Jev screens artifact 11. The revised
+artifact enters the configured screening procedure
+at its next checkpoint. Repeated review and repair
+consume workflow budget. Local acceptance and the
+C.2. Escalation, Savings, and Reliability
+Let
+(12)
+Let
+(13)
+When most artifacts are acceptable (
+For a simplified fixed per-call screening cost
+(14)
+Relative to LLM review at every checkpoint, this
+stage saves cost when
+The main reliability risk is erroneous release.
+Its unconditional probability is
+(15)
+These errors do not enter the LLM re-review branch.
+Consequently, detection and false-escalation rates
+must be assessed alongside final task quality and
+resource use. The prevalence
+C.3. Experimental Protocol
+Dataset sampling.
+We evaluate all methods on identical, fixed subsets of four
+benchmarks to ensure comparable experimental conditions.
+For MATH (Hendrycks et al., 2021),
+MBPP+ (Austin et al., 2021; Liu et al., 2023), and
+IDRBench I3 (Shen et al., 2025), we use stratified random
+sampling with seed 42, preserving the proportions of task
+categories in each benchmark. We sample 150 instances from
+each benchmark. For API-Bank (Li et al., 2023b), we sample
+150 episodes using the same random seed, comprising 445
+API-call prediction points in total. All compared methods
+are evaluated on the same sampled instances.
+Task-specific evaluation.
+We evaluate the final task outputs using the native
+evaluation criteria of each benchmark.
+For MATH, we extract the final answer and compute accuracy
+using mathematical equivalence checking, without requiring
+exact textual matching.
+For MBPP+, we execute generated programs using EvalPlus
+and report pass@1, counting an instance as successful
+only when it passes both the base and extended test suites.
+For API-Bank, given the interaction history, the model
+predicts the next API invocation. A prediction is counted
+as correct only when the API name is correct and the
+official checker validates the arguments and execution
+result. We report strict accuracy over the 445 API-call
+prediction points. For IDRBench I3, accuracy is the proportion of evaluation instances whose predicted integrable/non-integrable labels match the dataset ground truth, with invalid outputs counted as incorrect.
+Resource accounting.
+For each evaluation instance, we collect provider-reported
+input and output token usage across the corresponding
+generative-LLM requests and aggregate them at the task
+level. We report the average input, output, and total
+generative-LLM tokens per instance. Dollar-denominated
+model costs are calculated from the recorded token usage
+and the corresponding model pricing, then averaged over
+the evaluation instances. End-to-end latency and the
+number of generative-LLM API calls are recorded from
+local execution logs for each complete task and averaged
+over the sampled instances. For API-Bank, these resource
+metrics are aggregated per episode rather than per
+API-call prediction point. This accounting separates
+final task accuracy from the computational resources
+consumed by the complete multi-agent workflow.
+Appendix D Workflow Pseudocode
+Algorithm 1 summarizes the complete Jev-LiteMAS workflow, including feedback-driven expert handoffs, Jev-gated LLM re-review, and corrective revision.
