@@ -1,6 +1,6 @@
 # 分类主清单（端边云 / 端端 / agent多步 / 理论 / 工业 / 系统 / 审计）
 
-> 覆盖 `notes/` 全部 48 篇精读笔记（21 篇核心 + 27 篇扩展）。每篇的**质量/成本/延迟定义**均来自全文精读（引原文），详见 `notes/`。⚠️=降级（非模型级路由）。「延迟」一列能一眼看出文献缺口。分类口径与「成本是否含延迟」逐字复核见 `成本延迟口径辨析.md`。
+> 覆盖 `notes/` 全部 48 篇精读笔记（21 篇核心 + 27 篇扩展）。每篇的**质量/成本/延迟定义**均来自全文精读（引原文），详见 `notes/`。⚠️=降级（非模型级路由，或纯云端多模型路由/网关，仅广义参考）。「延迟」一列能一眼看出文献缺口。分类口径与「成本是否含延迟」逐字复核见 `成本延迟口径辨析.md`。
 
 ## 一、端边云模型路由（真实设备/边缘/云端拓扑的模型级路由，最贴近 edge-router）
 
@@ -13,6 +13,7 @@
 | **BABR** (2612.02027) | 12-01 · AAAI'27 | 正确率（MMLU exact option-letter / HotpotQA normalized exact match，二值） | 轨迹成本=累计模型调用 + 人工 deferral（A10 等值 GPU-seconds，云端 $ 换算） | 缺失（仅 intro 一句） | 轨迹成本-自动化覆盖率（质量作约束） | ✅官方 | [notes](notes/2612.02027-BABR.md) |
 | **Hybrid-LLM** (2404.14618) | 04-22 · ICLR'24 | BART score q(z)；quality gap H(x)=q(S(x))−q(L(x)) | cost advantage=路由到小模型的查询占比（**无量纲代理，非货币**） | 缺失（§4.4 router latency 仅证开销可忽略） | 质量-成本 2D | 无 | [notes](notes/2404.14618-Hybrid-LLM.md) |
 | **Self-REF** (2410.13284) | 10-17 · 预印本(v3 2025-06) | accuracy（预测正确性 ŷ=y，无显式公式） | **复合："GPU hours and latency"（含延迟）** | **并入成本**；per-token latency 又单报 | 质量-成本(延迟并入) 2D | 无 | [notes](notes/2410.13284-Self-REF.md) |
+| **RSI-Router** (2609.34712) | 09-28 · 预印本 | 成功率 % / reward（WebShop 0–1） | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D（端边云两档） | 无 | [notes](notes/2609.34712-RSI-Router.md) |
 
 ## 二、端端（质量-延迟）
 
@@ -38,16 +39,15 @@
 | **Three Types** (2612.07500) | 12-04 · 预印本 | q_ij∈[0,1] 响应质量（LLMRouterBench 分） | 货币($) 或 估算能耗(J，归一化) | 缺失（仅 router decision-time ms） | 质量-成本 2D（MCR/ICR/ACR 三口径） | 无 | [notes](notes/2612.07500-Three-Types.md) |
 | **Smart Model Routing** (2611.15911) | 11-11 · 预印本 | q_i(x)∈[0,1]（偏好分/exact-match/rubric，抽象） | 纯货币 $/token（三档价） | 缺失（仅 qualitative） | 成本-质量 2D | 无 | [notes](notes/2611.15911-Smart-Routing.md) |
 
-## 五、工业范式（云端模型路由 / 在线方法，无端/边拓扑）
+## 五、工业范式（云端模型路由 / 在线方法，无端/边拓扑）（⚠️ 纯云端多模型路由/网关，降级为广义参考）
 
 | 论文 | 日期·会议 | 质量定义 | 成本定义 | 延迟定义 | 帕累托 | 代码 | 笔记 |
 |---|---|---|---|---|---|---|---|
 | **FrugalGPT** (2305.05176) | 2023-05-09 · 预印本 | 任务性能 r(a,â)（accuracy，无显式公式） | 纯货币 $/token（c̃₂·生成+c̃₁·prompt+c̃₀ 固定） | 缺失（future work 提及） | 质量-成本 2D | 无 | [notes](notes/2305.05176-FrugalGPT.md) |
 | **RouteLLM** (2406.18665) | 06-26 · 预印本 | r(平均响应质量)/PGR | 强模型调用%（Eq.4）+ $/token（Sec 5.4） | 缺失（未定义） | 质量-成本 2D | ✅(待核实) | [notes](notes/2406.18665-RouteLLM.md) |
-| **MoA** (2406.04692) | 06-07 · 预印本 | LC win rate（AlpacaEval 2.0） | 纯货币 $/token（API 定价） | 独立轴（tflops 代理，Fig 5b） | 质量-成本-延迟(tflops 代理)，**非路由（多模型聚合）** | ✅(待核实) | [notes](notes/2406.04692-MoA.md) |
+| **MoA** (2406.04692) | 06-07 · 预印本 | LC win rate（AlpacaEval 2.0） | 纯货币 $/token（API 定价） | 独立轴（tflops 代理，Fig 5b） | 质量-成本-延迟(tflops 代理)，⚠️ **非路由（多模型聚合）** | ✅(待核实) | [notes](notes/2406.04692-MoA.md) |
 | **RouterDC** (2409.19886) | 09-30 · NeurIPS'24 | testing accuracy（正确率） | 未定义（附录 cost，量纲未知） | 独立轴（总推理时间 Time(m)） | 质量优先（accuracy 为主，无显式前沿） | ✅(待核实) | [notes](notes/2409.19886-RouterDC.md) |
 | **RLCascadeRouter** (2608.15817) | 08-16 · 预印本 | 最后选中模型 benchmark 得分（10 任务宏平均） | API 费用 $（**单位未定义**） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2608.15817-RLCascadeRouter.md) |
-| **RSI-Router** (2609.34712) | 09-28 · 预印本 | 成功率 % / reward（WebShop 0–1） | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D（端边云两档） | 无 | [notes](notes/2609.34712-RSI-Router.md) |
 | **RouteFM** (2609.37362) | 09-29 · 预印本 | realized quality∈[0,1] | 情节内归一化相对成本 | 未定义 | 质量-相对成本 2D | ✅可跑 | [notes](notes/2609.37362-RouteFM.md) |
 | **CarbonRouter** (2610.35230) | 10-26 · 预印本 | 预测答案质量 Q∈[0,1]（约束，R2-Router 分） | **碳排放 gCO2e = 碳强度 CI×能耗 E（非货币/非 FLOPs/非内存）** | TTFT 独立约束（仅 prefill 计算侧估算，非端到端） | **质量-碳-延迟 3D（多维）** | 匿名仓库(未核实) | [notes](notes/2610.35230-CarbonRouter.md) |
 | **ADP-HT** (2611.05835) | 11-04 · 预印本 | solve∈{0,1}（停机前解决任务数） | 纯货币 $/token（Eq.1 ρ_in·ℓ_in+ρ_out·ℓ_out） | 缺失 | 预算约束最大化解决数 | 无 | [notes](notes/2611.05835-ADP-HT.md) |
