@@ -1,0 +1,618 @@
+WISERouter: LLM Routing with Workload Budget Constraint
+Yifei Li
+††thanks: Corresponding author: yfli@cs.ubc.ca
+Zihui Gao
+Laks V.S. Lakshmanan
+Affiliation: The University of British Columbia
+Abstract
+Large language models (LLMs) achieve impressive performance across multiple domains, but using the most capable model for every query is prohibitive at scale. LLM routing exploits diversity in model capability and cost by assigning each query to a suitable model to balance utility and budget. Current methods have two limitations: (i) they either use heuristics that do not always enforce the budget constraint or impose a fixed per-query budget that cannot adapt across the workload and leads to suboptimal performance; (ii) they require supervised learning on a dense dataset with statistics for every query–model pair, which is expensive to collect. To address these challenges, we formulate LLM routing as a constrained contextual multi-armed bandit problem and introduce WISERouter (WR for short), a framework that supports offline learning from historical interactions as well as online learning with exploration. We further prove that WR-Online achieves a sublinear regret bound of
+1 Introduction
+While state-of-the-art large language models (LLMs) continue to advance their remarkable capabilities, their token-wise inference cost often makes them prohibitively expensive for high-throughput workloads. Leading AI services can charge $100 per user per month [1] under business subscription; at the API billing level, frontier models like GPT-5.5 cost up to 6.7[31], pushing organizations or businesses that process high-throughput workload queries – such as customer support ticket resolution or document summarization – to inference bills exceeding thousands of dollars per month. It has been found that smaller models can often serve as effective proxies, delivering comparable performance at a fraction of cost [9, 30]. Furthermore, various benchmark leaderboards [7, 39] and empirical studies reveal that different LLMs exhibit varying strengths across different query types [38, 25], making inference-time model selection attractive for both cost saving and quality improvement.
+Inference-time model selection has emerged as a practical approach to this challenge. The two dominant paradigms are LLM routing [9, 30], which assigns each query directly to the most suitable model, and cascading [6, 41], which queries models sequentially and may invoke multiple models per query until a quality threshold is met.
+Recent work has validated inference-time LLM selection across diverse benchmarks [15, 38, 26, 6], demonstrating consistent performance-cost trade-offs. Despite this promise, current inference-time model selection methods still share two limitations.
+First, they do not directly enforce a workload-level budget constraint. Majority of prior works either enforce no hard budget (e.g., [9, 30, 26]) or constrain cost only per-query (e.g., [6, 8, 29]).
+However, real-world deployments operate under workload-level resource constraints: API token quotas or monthly subscription fees apply across an entire set of queries, not individually.
+LLM selection algorithms that directly reason at the workload-level can prioritize complex or high utility queries for larger and expensive models while being conservative on easier queries, something that per-query constrained algorithms cannot do by construction.
+Second, most algorithms need expensive supervision signals. Existing inference-time LLM selection methods typically follow a train-deploy paradigm which requires dense supervision: outputs and costs must be collected for every query-model pair before training a routing policy [9, 30], which becomes prohibitively expensive as the number of model candidates or training queries increases.
+We focus on LLM routing because routing each query to exactly one model avoids the redundant inference costs of cascading, enabling tighter budget constraint. LLM Routing maps naturally to the multi-armed bandit setting (Section 3.1). These limitations lead to two central questions:
+(1) How can we perform LLM routing w.r.t. a workload-level budget constraint? (2) How can routing be learned when query-model interactions are sparse or are gradually being observed?
+We introduce WISERouter (Workload-Informed Sequential Efficient Router, WR for short), a unified framework that addresses both limitations by formulating LLM routing as a Constrained Contextual Bandit (CCB) [3] problem, where each query embedding is the context, the selected LLM is the action, and the observed response quality is the reward. The goal is to maximize cumulative expected reward while satisfying a workload-level expected cost budget over the horizon. WISERouter addresses the first limitation of enforcing a workload-level budget via Adaptive Linear Programming (ALP) [40], which translates the remaining budget into a per-round constraint at each query step, enabling dynamic budget allocation across queries by resolving a lightweight linear program without retraining. To address the second limitation and learn from sparse supervision signal, we propose WR-Online, which jointly learns reward and cost statistics online via an 1 illustrates how WISERouter differs from prior methods along these two dimensions.
+Concretely, WISERouter operates in two stages: query embedding discretization followed by ALP-based model selection, with WR-Offline for data-rich settings (e.g., responses from all candidate models collected per query) and WR-Online for data-scarce settings (e.g., responses from only a subset of candidate models per query). On datasets RouterBench [15] and SWE-Bench [20], WR-Offline consistently matches or outperforms the baselines.
+WR-Offline improves average quality by
+Our contributions are: (i) To the best of our knowledge, we are the first to formulate workload-constrained LLM routing as a CCB problem and develop WR-Offline, which enforces a global budget via solving ALP and adapts to new budget constraints without retraining. (ii) We propose WR-Online, an online variant that jointly learns reward and cost statistics from sparse interactions, and prove the first end-to-end regret bound for bandit algorithm applied on LLM routing covering both exploration and exploitation under a shared workload budget. (iii) We empirically validate WISERouter on RouterBench and SWE-Bench, demonstrating superior performance at tight budgets, precise budget utilization, and significant reduction in training data with WR-Online.
+2 Related Work
+Efficient LLM inference is a central challenge in large-scale AI deployment, with recent work spanning algorithmic improvements such as speculative decoding [23, 5], pruning [14, 22], quantization [18, 37], efficient KV caching [4], and others [21, 34, 12]. Orthogonally to these techniques which have access to model internal architectures, inference-time model selection reduces inference cost by routing queries to black-box models of varying capability and price [9, 30, 26], cascading through a fixed model sequence [6, 8], or ensembling multiple outputs [19, 16]. Below, we focus on the two directions most directly related to WISERouter; a full survey appears in Appendix B.
+Efficient LLM Selection with Cost Constraint.
+Prior work on cost-aware LLM selection has addressed budget constraints in different ways, but none jointly enforces a workload-level budget across both learning and deployment. MetaLLM [29] treats model selection as a contextual bandit, using UCB [2] to satisfy per-query cost constraint by tuning a cost scaling factor in reward function. FrugalGPT [6] and CascadeRouting [8] cascade queries through increasingly capable models until a quality threshold is met, enforcing an explicit per-query budget. Such per-query constraints can be myopic, and adapting these methods to different cost constraints typically requires retraining the routing policy. PILOT [32] combines a LinUCB router with an online knapsack solver for budget enforcement, but applies the budget only during deployment: specifically, the exploration phase with LinUCB is unconstrained, and the regret analysis covers router learning alone rather than the full stages. WR-Online, the online variant of WISERouter, is the first LLM routing method to enforce a single workload-level budget across both exploration and exploitation, and to provide an end-to-end regret bound covering the complete online routing process.
+Constrained Contextual Bandits.
+Badanidiyuru et al. [3] establishes the theoretical foundation for budget-constrained contextual bandits with an Wu et al. [40] proposes UCB-ALP for uniform-cost settings and
+3 Preliminaries
+3.1 LLM routing as Constrained Contextual Bandit
+We consider a routing setting with
+We formulate LLM routing as a Constrained Contextual Bandit (CCB) problem. Each incoming query provides a context, represented by its query embedding (detailed in Section 4.1), and each LLM selection is an action. The router receives bandit feedback
+We optimize expected reward subject to expected cost to account for stochasticity in model generation, following prior work on efficient LLM selection [6, 8].
+3.2 Adaptive Linear Programming
+Wu et al. [40] propose ALP for constrained contextual bandits over a finite horizon finite context space known reward and cost statistics
+(1)
+s.t.
+(2)
+(3)
+(4)
+ALP was designed for finite contexts with known statistics. Neither assumption holds directly in LLM routing: query embeddings are continuous and high-dimensional, and reward and cost statistics are not known a priori and must be estimated from data. Section 4 addresses both limitations.
+4 Our Method
+WISERouter (Figure 2) addresses the two limitations identified in Section 3.2 in two steps: (1) discretize the query embedding space into a finite context set compatible with ALP (Section 4.1); and (2) perform ALP-based model selection under two regimes - WR-Offline (Section 4.2), which estimates statistics from historical data, and WR-Online (Section 4.3), which learns them online under a shared workload budget. We close with a discussion of the assumptions of our formulation.
+4.1 Context Discretization
+For the CCB formulation to be meaningful, the context must encode query-level features that explain the variation in LLM performance across queries. Since different LLMs can perform unevenly across query semantics [38], we use a pretrained encoder H.7 show stable performance across cluster counts and algorithms, with small intra-cluster reward and cost variance (Appendix H.4).
+4.2 WR-Offline with Known Statistics
+WR-Offline addresses the data-rich regime, where a historical dataset 4.1 to 1.
+4.3 WR-Online with Exploration
+When model responses have not been pre-collected across all candidate models for the historical queries, either because they are expensive or are not available beforehand, supervised learning is infeasible. WR-Online instead learns mean reward and cost online all under the same shared budget
+WR-Online extends the Wu et al. [40] to jointly estimate 5 derives the sufficient condition on 2.
+Practical validity of assumptions.
+The CCB formulation (Section 3.1) rests on three assumptions that hold under standard deployment conditions. I.i.d. contexts: queries from a stable user population are well-approximated by the stationary distribution Finite horizon  corresponds to a planning window (e.g., a monthly API quota) estimable from historical traffic. Feedback acquisition: token-count costs are available immediately after generation; quality scores are read from A discusses practical mitigation for distributional shift and reward feedback.
+5 Regret Analysis for WR-Online
+Regret measures the cumulative expected reward gap between a bandit policy and an oracle policy with full knowledge of all statistics [40, 2]. We analyze the regret of WR-Online by first establishing an oracle upper bound, then deriving a sufficient condition on the exploration length, and finally proving an end-to-end bound that jointly covers exploration and exploitation under a shared budget.
+Since this condition depends on unknown ground-truth statistics, we further provide a confidence level test as a criterion for certifying when exploration is theoretically sufficient.
+Oracle upper bound.
+Let 4.2) but with a fixed per-round budget C. The regret of WR-Offline is thus bounded by
+Restating regret of ALP.
+The solution of upper bound algorithm boundary if it coincides exactly with a switching point in this ordering; otherwise it is non-boundary. ALP’s regret arises from fluctuations in [40] in Theorem 5.1. The full theorem statement and proof sketch are provided in Appendix D.
+Theorem 5.1.
+Given any fixed
+Sufficient exploration for WR-Online.
+In WR-Online, 5.1.
+Our goal is therefore to characterize how much exploration suffices to guarantee correct ordering with high probability. The following quantities characterize how difficult this ordering is to recover from finite samples. We assume 5.2 shows that if
+Lemma 5.2 (Sufficient exploration).
+Let
+(5)
+then for any contexts
+Absent in prior regret analyses with known costs, the core challenge is that both F) reformulates ratio comparison as an equivalent sign test on the difference of their cross-products, avoiding random denominators entirely. We apply Hoeffding’s inequality to the individual empirical means
+Theorem 5.3 (End-to-end regret of WR-Online).
+Let 5), then the regret of WR-Online satisfies:
+(1) for non-boundary cases, (2) for boundary cases,
+Proof sketch.
+When rankings are correct, the exploitation phase runs ALP with correctly ordered statistics and incurs the regret from Theorem 5.1. The exploration phase contributes an additional 5.2 that contributes a total of
+Confidence level test.
+We further derive a confidence level test (Appendix G) that certifies when the estimated statistics are accurate enough to guarantee correct ordering of
+6 Experiments
+We evaluate WISERouter under varying workload-level budgets. Section 6.2 compares WR-Offline against cost-constrained LLM selection baselines on performance, budget adherence, and latency. Section 6.3 evaluates WR-Online’s learning efficiency against offline methods and includes simulation results on empirical regret and budget consumption. Ablation study is provided in Appendix H.7.
+6.1 LLM Routing Experiment Setup
+Datasets.
+We evaluate the LLM routing baselines on RouterBench [15] and SWE-Bench-verified [20] (SWE-Bench). RouterBench contains H.1.
+Implementation Details for WISERouter.
+We embed queries using OpenAI’s text-embedding-3-small ([27] with H.7 shows robustness to these choices. Deployment budgets range from the cost of routing all queries to the cheapest model to that of always routing all to the most expensive. For WR-Offline,
+Evaluation Metrics.
+For each dataset, we use the per-query performance scores and monetary costs as the reward and cost observations; details are in Appendix H.1.
+Baselines.
+We compare WISERouter against the following baselines, all of which are inference-time LLM selection methods under cost constraints: (1) FrugalGPT [6] – an LLM cascading method that constrains on a per-query budget; (2) CascadeRouting [8] – a unified LLM cascade and routing method, with a per-query budget constraint; (3) MetaLLM [29] – a bandit-based routing method that controls the per-query cost as a cost-scaling penalty in the reward function and uses UCB [2] for model selection; (4) SingleBest – for each context H.2. 11
+1
+PILOT [32] is not publicly available; we therefore omit it from experiments and discuss it analytically in Section 2.
+6.2 Offline Baseline Comparison
+Performance comparison.
+Table 1 reports test performance across budget levels on RouterBench and SWE-Bench.
+WR-Offline consistently matches or outperforms all baselines at low-to-mid budgets.
+FrugalGPT fails entirely at the lowest budgets on both datasets, as its cascade policy requires invoking multiple models per query and thus cannot satisfy tight per-query cost constraints. CascadeRouting is competitive on RouterBench, where it uses test-set statistics following its original setting, but drops on SWE-Bench where only regression-based estimates are available, revealing sensitivity to estimation quality.
+At the highest budget, most methods converge as any model can be freely invoked.
+Budget Utilization.
+Figure 3 plots the ratio of remaining to total budget; positive values near zero indicate effective utilization without overspending, while negative values indicate violations. On RouterBench, WR-Offline maintains this ratio closest to zero across all budget levels because its adaptive re-solving with 1).
+Latency Comparison.
+Table 2 reports training and per-query inference latency on RouterBench. FrugalGPT and CascadeRouting re-optimize cascade parameters per budget level, incurring high training cost. WR-Offline trains in
+Adaptive LP vs. Static LP constraint.
+To assess whether WR-Offline’s adaptive constraint is essential for budget compliance, we compare it against a static variant that solves 4 shows its budget consumption and performance difference w.r.t. WR-Offline at one budget value. Without adaptive constraint, the static variant overshoots the workload budget by
+6.3 WR-Online Experiment
+Performance Under End-to-End Budget.
+We compare WR-Online with offline methods under end-to-end budgets covering both data collection and deployment, in two scenarios: generous – full training and maximum deployment budget and constrained – full training and minimum deployment budget (Figure 5(a)). In the generous setting, all offline methods converge to around 6, Appendix H.5), WR-Online improves with more exploration, reflecting that this dataset requires longer exploration to accurately estimate reward statistics.
+In the constrained setting, offline methods pre-commit training expense against deployment budget. WR-Online reallocates unspent exploration budget to deployment, matching the generous-setting performance under the same end-to-end budget. Appendix H.6 validates that the exploration converges accurately to ground-truth statistics.
+Simulation Experiment for WR-Online.
+To validate Theorem 5.3, we run a controlled simulation under a global budget (Figure 5(b)). WR-Online’s amortized regret decays faster than 5.3, and nearly matches H.8 for detailed settings.
+7 Conclusions and Limitations
+We present WISERouter, a unified LLM routing framework that formulates routing as a constrained contextual bandit under a workload-level budget. WR-Offline enforces budget via Adaptive Linear Programming and adapts to new budgets at inference without retraining; WR-Online extends this to the data-scarce setting by jointly learning reward and cost statistics online under a common shared budget. We prove the end-to-end regret bound for WR-Online covering exploration and exploitation, and demonstrate superior performance at tight budgets, precise budget utilization, and up to
+Limitations.
+The i.i.d. context assumption holds in stable API query workloads but may be violated when queries exhibit dependencies or distributional shift, in which case regret bound no longer applies; see more discussion in Appendix A.
+We only explored monetary cost as the constraint on two datasets; extending to other cost definitions and benchmarks with larger model pools is a natural direction for future work.
+References
+[1]
+Anthropic (2026)
+Claude Team.
+Note: https://claude.com/pricing/teamAccessed: 2026-04-28
+Cited by: §1.
+[2]
+P. Auer, N. Cesa-Bianchi, and P. Fischer (2002)
+Finite-time analysis of the multiarmed bandit problem.
+Mach. Learn. 47 (2–3), pp. 235–256.
+External Links: ISSN 0885-6125,
+Link,
+Document
+Cited by: Appendix B,
+§2,
+§5,
+§6.1.
+[3]
+A. Badanidiyuru, J. Langford, and A. Slivkins (2014)
+Resourceful contextual bandits.
+In Proceedings of The 27th Conference on Learning Theory,  M. F. Balcan, V. Feldman, and C. Szepesvári (Eds.),
+Proceedings of Machine Learning Research, Vol. 35, Barcelona, Spain, pp. 1109–1134.
+Cited by: Appendix B,
+§1,
+§2.
+[4]
+Z. Cai, Y. Zhang, B. Gao, Y. Liu, Y. Li, T. Liu, K. Lu, W. Xiong, Y. Dong, J. Hu, and W. Xiao (2025)
+PyramidKV: dynamic KV cache compression based on pyramidal information funneling.
+In Second Conference on Language Modeling,
+External Links: Link
+Cited by: §2.
+[5]
+C. Chen, S. Borgeaud, G. Irving, J. Lespiau, L. Sifre, and J. Jumper (2023)
+Accelerating large language model decoding with speculative sampling.
+arXiv preprint arXiv:2302.01318.
+Cited by: §2.
+[6]
+L. Chen, M. Zaharia, and J. Zou (2024)
+FrugalGPT: How to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research.
+External Links: ISSN 2835-8856
+Cited by: Appendix B,
+§1,
+§1,
+§2,
+§2,
+§3.1,
+§6.1.
+[7]
+W. Chiang, L. Zheng, Y. Sheng, A. N. Angelopoulos, T. Li, D. Li, B. Zhu, H. Zhang, M. I. Jordan, J. E. Gonzalez, and I. Stoica (2024)
+Chatbot arena: an open platform for evaluating llms by human preference.
+In Proceedings of the 41st International Conference on Machine Learning,
+ICML’24.
+Cited by: §1.
+[8]
+J. Dekoninck, M. Baader, and M. Vechev (2025)
+A unified approach to routing and cascading for LLMs.
+In Forty-second International Conference on Machine Learning,
+External Links: Link
+Cited by: Appendix B,
+§1,
+§2,
+§2,
+§3.1,
+§6.1.
+[9]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah (2024)
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: Appendix B,
+§1,
+§1,
+§1,
+§1,
+§2.
+[10]
+D. Ding, A. Mallick, S. Zhang, C. Wang, D. Madrigal, M. D. C. H. Garcia, M. Xia, L. V. S. Lakshmanan, Q. Wu, and V. Rühle (2025)
+BEST-route: adaptive LLM routing with test-time optimal compute.
+In Forty-second International Conference on Machine Learning,
+External Links: Link
+Cited by: Appendix B.
+[11]
+W. Ding, T. Qiny, X. Zhang, and T. Liu (2013)
+Multi-armed bandit with budget constraint and variable costs.
+In Proceedings of the Twenty-Seventh AAAI Conference on Artificial Intelligence,
+AAAI’13, pp. 232–238.
+Cited by: Appendix B.
+[12]
+W. Fedus, B. Zoph, and N. Shazeer (2022)
+Switch transformers: scaling to trillion parameter models with simple and efficient sparsity.
+J. Mach. Learn. Res. 23 (1).
+External Links: ISSN 1532-4435
+Cited by: §2.
+[13]
+N. Gupta, H. Narasimhan, W. Jitkrittum, A. S. Rawat, A. K. Menon, and S. Kumar (2024)
+Language model cascades: token-level uncertainty and beyond.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: Appendix B.
+[14]
+B. Hassibi, D.G. Stork, and G.J. Wolff (1993)
+Optimal brain surgeon and general network pruning.
+In IEEE International Conference on Neural Networks,
+Vol. , pp. 293–299 vol.1.
+External Links: Document
+Cited by: §2.
+[15]
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay (2024)
+RouterBench: A benchmark for multi-llm routing system.
+CoRR abs/2403.12031.
+External Links: Link,
+Document,
+2403.12031
+Cited by: §1,
+§1,
+§6.1.
+[16]
+K. Huang, Y. Shi, D. Ding, Y. Li, Y. Fei, L. Lakshmanan, and X. Xiao (2025)
+ThriftLLM: on cost-effective selection of large language models for classification queries.
+Proc. VLDB Endow. 18 (11), pp. 4410–4423.
+External Links: ISSN 2150-8097,
+Link,
+Document
+Cited by: Appendix B,
+§2.
+[17]
+Y. Huang, X. Feng, B. Li, Y. Xiang, H. Wang, B. Qin, and T. Liu (2024)
+Ensemble learning for heterogeneous large language models with deep parallel collaboration.
+In Neural Information Processing Systems,
+External Links: Link
+Cited by: Appendix B.
+[18]
+B. Jacob, S. Kligys, B. Chen, M. Zhu, M. Tang, A. Howard, H. Adam, and D. Kalenichenko (2018)
+Quantization and training of neural networks for efficient integer-arithmetic-only inference.
+In 2018 IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+Vol. , pp. 2704–2713.
+External Links: Document
+Cited by: §2.
+[19]
+D. Jiang, X. Ren, and B. Y. Lin (2023)
+LLM-blender: ensembling large language models with pairwise ranking and generative fusion.
+In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),  A. Rogers, J. Boyd-Graber, and N. Okazaki (Eds.),
+Toronto, Canada, pp. 14165–14178.
+External Links: Document
+Cited by: Appendix B,
+§2.
+[20]
+C. E. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press, and K. R. Narasimhan (2024)
+SWE-bench: can language models resolve real-world github issues?.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§6.1.
+[21]
+Y. Jin, C. Wu, D. Brooks, and G. Wei (2023)
+S3: increasing gpu utilization during generative inference for higher throughput.
+In Proceedings of the 37th International Conference on Neural Information Processing Systems,
+NIPS ’23, Red Hook, NY, USA.
+Cited by: §2.
+[22]
+Y. LeCun, J. Denker, and S. Solla (1989)
+Optimal brain damage.
+In Advances in Neural Information Processing Systems,  D. Touretzky (Ed.),
+Vol. 2.
+Cited by: §2.
+[23]
+Y. Leviathan, M. Kalman, and Y. Matias (2023)
+Fast inference from transformers via speculative decoding.
+In International Conference on Machine Learning,
+pp. 19274–19286.
+Cited by: §2.
+[24]
+L. Li, W. Chu, J. Langford, and R. E. Schapire (2010)
+A contextual-bandit approach to personalized news article recommendation.
+In Proceedings of the 19th International Conference on World Wide Web,
+WWW ’10, New York, NY, USA, pp. 661–670.
+External Links: ISBN 9781605587998,
+Document
+Cited by: Appendix B,
+§H.8.
+[25]
+P. Liang, R. Bommasani, T. Lee, D. Tsipras, D. Soylu, M. Yasunaga, Y. Zhang, D. Narayanan, Y. Wu, A. Kumar, B. Newman, B. Yuan, B. Yan, C. Zhang, C. Cosgrove, C. D. Manning, C. Re, D. Acosta-Navas, D. A. Hudson, E. Zelikman, E. Durmus, F. Ladhak, F. Rong, H. Ren, H. Yao, J. WANG, K. Santhanam, L. Orr, L. Zheng, M. Yuksekgonul, M. Suzgun, N. Kim, N. Guha, N. S. Chatterji, O. Khattab, P. Henderson, Q. Huang, R. A. Chi, S. M. Xie, S. Santurkar, S. Ganguli, T. Hashimoto, T. Icard, T. Zhang, V. Chaudhary, W. Wang, X. Li, Y. Mai, Y. Zhang, and Y. Koreeda (2023)
+Holistic evaluation of language models.
+Transactions on Machine Learning Research.
+External Links: ISSN 2835-8856
+Cited by: §1.
+[26]
+K. Lu, H. Yuan, R. Lin, J. Lin, Z. Yuan, C. Zhou, and J. Zhou (2024)
+Routing to the expert: efficient reward-guided ensemble of large language models.
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers),  K. Duh, H. Gomez, and S. Bethard (Eds.),
+Mexico City, Mexico, pp. 1964–1974.
+External Links: Document
+Cited by: Appendix B,
+§1,
+§1,
+§2.
+[27]
+J. B. McQueen (1967)
+Some methods of classification and analysis of multivariate observations.
+In Proc. of 5th Berkeley Symposium on Math. Stat. and Prob.,
+pp. 281–297.
+Cited by: §6.1.
+[28]
+K. Mei, W. Xu, M. Guo, S. Lin, and Y. Zhang (2026)
+OmniRouter: budget and performance controllable multi-llm routing.
+SIGKDD Explor. Newsl. 27 (2), pp. 107–116.
+External Links: ISSN 1931-0145,
+Link,
+Document
+Cited by: Appendix B.
+[29]
+Q. H. Nguyen, T. Dao, D. C. Hoang, J. Decugis, S. Manchanda, N. V. Chawla, and K. D. Doan (2025)
+MetaLLM: a high-performant and cost-efficient dynamic framework for wrapping llms.
+External Links: 2407.10834,
+Link
+Cited by: Appendix B,
+§1,
+§2,
+§6.1.
+[30]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica (2025)
+RouteLLM: learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: Appendix B,
+§1,
+§1,
+§1,
+§1,
+§2.
+[31]
+OpenAI (2026)
+API Pricing.
+Note: https://openai.com/api/pricing/Accessed: 2026-04-28
+Cited by: §1.
+[32]
+P. Panda, R. Magazine, C. Devaguptapu, S. Takemori, and V. Sharma (2025)
+Adaptive LLM routing under budget constraints.
+In Findings of the Association for Computational Linguistics: EMNLP 2025,  C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng (Eds.),
+Suzhou, China, pp. 23934–23949.
+External Links: Document,
+ISBN 979-8-89176-335-7
+Cited by: Appendix B,
+§2,
+footnote 1.
+[33]
+M. Poon, X. Dai, X. Liu, F. Kong, J. C.S. Lui, and J. Zuo (2026)
+Online Multi-LLM Selection via Contextual Bandits under Unstructured Context Evolution.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 40.
+Cited by: Appendix B.
+[34]
+N. Shazeer, A. Mirhoseini, K. Maziarz, A. Davis, Q. V. Le, G. E. Hinton, and J. Dean (2017)
+Outrageously large neural networks: the sparsely-gated mixture-of-experts layer.
+In 5th International Conference on Learning Representations, ICLR 2017,
+Toulon, France, April 24-26, 2017, Conference Track Proceedings,
+External Links: Link
+Cited by: §2.
+[35]
+R. S. Sutton and A. G. Barto (2018)
+Reinforcement learning: an introduction.
+A Bradford Book, Cambridge, MA, USA.
+External Links: ISBN 0262039249
+Cited by: Appendix B,
+§H.8.
+[36]
+L. Tran-Thanh, A. Chapman, E. Munoz de Cote, A. Rogers, and N. R. Jennings (2010)
+Epsilon–first policies for budget–limited multi-armed bandits.
+Proceedings of the AAAI Conference on Artificial Intelligence 24 (1), pp. 1211–1216.
+External Links: Document
+Cited by: Appendix B.
+[37]
+V. Vanhoucke, A. Senior, and M. Z. Mao (2011)
+Improving the speed of neural networks on cpus.
+In Deep Learning and Unsupervised Feature Learning Workshop, NIPS 2011,
+Cited by: §2.
+[38]
+X. Wang, Y. Liu, W. Cheng, X. Zhao, Z. Chen, W. Yu, Y. Fu, and H. Chen (2025)
+MixLLM: Dynamic Routing in Mixed Large Language Models.
+In Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers),  L. Chiruzzo, A. Ritter, and L. Wang (Eds.),
+Albuquerque, New Mexico, pp. 10912–10922.
+External Links: ISBN 979-8-89176-189-6
+Cited by: Appendix B,
+Appendix B,
+§1,
+§1,
+§4.1.
+[39]
+C. White, S. Dooley, M. Roberts, A. Pal, B. Feuer, S. Jain, R. Shwartz-Ziv, N. Jain, K. Saifullah, S. Dey, Shubh-Agrawal, S. S. Sandha, S. V. Naidu, C. Hegde, Y. LeCun, T. Goldstein, W. Neiswanger, and M. Goldblum (2025)
+LiveBench: a challenging, contamination-free LLM benchmark.
+In The Thirteenth International Conference on Learning Representations,
+Cited by: §1.
+[40]
+H. Wu, R. Srikant, X. Liu, and C. Jiang (2015)
+Algorithms with logarithmic or sublinear regret for constrained contextual bandits.
+In Proceedings of the 29th International Conference on Neural Information Processing Systems - Volume 1,
+NIPS’15, Cambridge, MA, USA, pp. 433–441.
+Cited by: Appendix B,
+Appendix D,
+Appendix D,
+Appendix D,
+Appendix E,
+Appendix E,
+§H.8,
+§1,
+§2,
+§3.2,
+§4.3,
+§5,
+§5.
+[41]
+M. Yue, J. Zhao, M. Zhang, L. Du, and Z. Yao (2024)
+Large language model cascades with mixture of thought representations for cost-efficient reasoning.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: Appendix B,
+§1.
+Appendix contents
+Appendix A Discussion of Assumptions
+We elaborate on the three assumptions introduced in Section 3.1 and discuss their practical validity.
+I.i.d. contexts.
+There are two distinct aspects of this assumption. First, query independence: queries arrive without state transitions between them, enabling the contextual bandit formulation. This holds in the majority of real-world LLM API usage scenarios (e.g., document summarization, customer support all treat each query as a self-contained request), and is implicit in all supervised routing baselines, which also treat queries independently. Second, stationarity: the context distribution
+Finite horizon
+A finite
+Feedback acquisition.
+The monetary cost
+Appendix B Related Work
+We expand on the related work highlights in Section 2 with inference-time LLM selection and constrained bandit methods.
+Inference-time LLM selection.
+Motivated by the notable cost quality heterogeneity across today’s LLMs, recent work on efficient LLM inference has developed into three paradigms: routing, cascading and ensembling.
+LLM Routing aims to learn a policy that routes a query to the most suitable model from a pool of candidate LLMs. HybridLLM [9] and RouteLLM [30] focus on a two-model setting, train a router that preserves quality while reducing cost by sending easy queries to a smaller model. Subsequent work such as Zooter [26] and MixLLM [38] extends this supervise-trained router idea to larger model pools and explicitly manages the quality-cost trade-off. OmniRouter [28] predicts cost and performance for each model-query pair using a retrieval-augmented predictor, then uses Lagrangian dual optimization to minimize global cost subject to a global performance threshold. This predictor requires dense historical model-query pair statistics, collecting which can be expensive. BestRoute [10] explores best-of-
+LLM Cascading method [6, 41, 13] executes a pre-defined LLM sequence: a small, cheap model answers first and the system escalates to larger ones when a learned threshold criterion fails; Dekoninck et al. [8] cast routing and cascading within one framework and enforce explicit per-query budget. While they derive optimality results, per-query constraints can be myopic and suboptimal under a workload-level budget.
+LLM Ensemble methods such as DeePEn [17] aligns model logits in a shared space and aggregates them at the token level, while LLMBlender [19] ensembles post hoc by training a T5-based model to fuse multiple model outputs into a refined response. These methods primarily optimize accuracy without explicit cost or latency constraints. ThriftLLM [16] enforces per-query budget and achieves cost-efficient classification. Given our focus on single-model LLM routing with workload-level budget, we do not compare with these methods further.
+Constrained Contextual Bandits.
+Contextual bandits extends the well-known multi-armed bandits (MAB) by utilizing additional context at each round, allowing the agent to choose an action conditioned on the context. Common baselines include [35],
+UCB [2], and LinUCB [24].
+In a constrained bandit setting, an agent optimizes the cumulative reward subject to a global budget constraint. A well-known strategy for budget-constrained MAB without contexts is [36]. Badanidiyuru et al. [3] studies budget constrained contextual bandits and establishes an [40] proposes UCB-ALP for unit-cost systems where all arms have a uniform cost and [11]. Our work extends
+LLM Routing as a Bandit Problem.
+Several recent studies explicitly formulate LLM routing as a contextual bandits problem: each candidate model is an action, query embeddings provide context, and reward is reflected by task performance or human preference. MetaLLM [29] uses UCB to select an LLM per query, leveraging reward estimates learned from offline preference data to balance cost against performance. MixLLM [38] integrates contextual bandits and selects a model by a LinUCB-like score augmented by uncertainty and a latency penalty. Poon et al. [33] applies Greedy LinUCB to the context evolved from multi-step chat interaction under global budget.
+PILOT [32] initializes a LinUCB router from preference-aligned embeddings and enforces budget at deployment via an online knapsack solver; its regret analysis covers only the router learning phase, not the full exploration-to-deployment pipeline. All these works either apply budget constraints only at deployment or lack end-to-end regret guarantees jointly covering learning and routing.
+Appendix C Proof of
+Lemma C.1.
+For a heterogeneous cost system with
+Proof.
+Let
+Moreover, because we start with a feasible algorithm, the expected budget constraint is met for all realizations, i.e.,
+Feasibility in expectation implies
+Thus, the expected total reward obtained by any feasible algorithm, including the oracle algorithm, is upper bounded by
+Appendix D Detailed Regret Bound of ALP
+To derive this upper bound, we need to derive the explicit solution of the upper bounding linear program [40], are provided in Appendix E. Here, we introduce the essential concepts and quantities that will be used in the main regret bound of Theorem D.1.
+Deriving explicit LP solution.
+The goal is to rank all pairs globally by their reward rates, then apply greedy algorithm to prioritize pairs with the highest reward rates and select those actions with corresponding probabilities.
+We first prune the candidate sets of context-action pairs using two measurements. The reward rate E). After pruning, the remaining actions within each context admit a consistent ordering w.r.t.
+We then define a transformation detailed in Appendix E to obtain an equivalent linear program
+Boundary and non-boundary cases.
+The performance of ALP depends on how the average remaining budget
+We define the cumulative expected cost mass up to index non-boundary if boundary if
+Concentration of
+Since regret mainly occurs when the empirical average remaining budget [40] based on the Azuma–Hoeffding inequality to obtain the tail bound
+The following theorem states that the ALP algorithm has a
+Theorem D.1.
+Given any fixed
+(1)
+(Non-boundary cases) If  for any , then
+where .
+(2)
+(Boundary cases) If  for some , then
+where  and
+.
+Proof Sketch. The proof for Theorem D.1 follows a similar structure as the unit-cost ALP regret proof in Appendix B.2 from [40]. For the non-boundary cases, the single-round expected reward satisfies
+Appendix E Solution Formulation for
+In this section, we first decompose
+Lemma E.1.
+For any given
+1.
+For , if there exists another action  such that
+and ,
+then ;
+2.
+For , if there exist two actions  and  such that
+,
+, and
+then .
+Intuitively, the first part of Lemma E.1 shows that if an action has small normalized and original expected reward, then it can be removed.
+The second part of Lemma E.1 shows that if an action has small normalized expected reward and medium original expected reward, but the increasing rate is smaller than another action with larger expected reward, then it can also be removed. Detailed proof can be found in [40]
+With probabilities
+(6)
+s.t.
+(7)
+(8)
+(9)
+The intra-context constraint
+The constraints can be decoupled by first allocating budget for each context, and then solving a subproblem with the allocated budget constraint for each context. Specifically, let
+s.t.
+where
+(10)
+s.t.
+(11)
+(12)
+(13)
+After we introduce the transformations of
+For each
+The global LP reduces to a threshold solution by greedy algorithm:
+sorting all virtual pairs
+Step 1: Solution formulation of
+To simplify the LP solution, we first remove context-action pairs that do not contribute to the optimum [40]. Define the reward rate
+We then introduce the following transformations:
+By formulating the initial LP into the
+After removing the intra-context constraint, all pairs
+The optimal solution of
+Appendix F Proof of Lemma 5.2
+Proof.
+Lowerbound of context-action pair. We first analyze the number of executions for each context-action pair
+From Lemma 1, we have the lower bound 2, we know that if
+(14)
+Therefore,
+Condition on observing sign flip. Now, we want to investigate, at the end of exploration stage, the probability of having the order
+with empirical counterparts
+To avoid working with Hoeffding’s inequality on ratios, we apply with the cross-products and define
+(15)
+(16)
+Using the triangle inequality together with
+If
+Concentration of empirical estimates.
+For each context-action pair
+(17)
+(18)
+Set the threshold
+(19)
+Using 14):
+For a ground truth order
+Upper bound on  If each single estimation error satisfies
+Since utilities and costs are both in
+Applying the triangle inequality:
+(20)
+Since 19) yields:
+(21)
+Therefore:
+(22)
+For all rankings to be correct, we need each individual estimate to concentrate and enough exploration have been made to each context-action pair:
+(23)
+∎
+Appendix G Confidence Level Test
+We present the Confidence Level Test (CLT) for WR-Online in Algorithm 3.
+At any time 3 iterates over all ordered pairs of ratios; if every comparison passes, the policy stops exploration and switches to exploitation using the current empirical statistics; otherwise it continues exploring.
+CLT is conservative in practice for two reasons. First, LLM pricing tiers place competing models close in cost, so the gaps sufficient condition: the exploitation phase performs well whenever the estimated ordering is approximately correct, even if the test never formally passes. We therefore use a fixed exploration schedule in our experiments.
+Appendix H Experimental Details
+H.1 Dataset
+RouterBench
+RouterBench contains 3. The queries are drawn from eight diverse datasets(MMLU, HellaSwag, GSM8k, ARC Challenge, Winogrande, MBPP, MT-Bench, and RAG).
+SWE-Bench
+For the SWE-Bench dataset, we use its verified subset. We analyze the performance and instance cost of
+•
+20250511_sweagent_lm_32b, referred to as sweagent-lm-32b
+•
+20240402_sweagent_gpt4_performance, referred to as sweagent-gpt-4
+•
+20240620_sweagent_claude3.5sonnet , referred to as sweagent-claude-3.5-sonnet
+•
+20240728_sweagent_gpt4o, referred to as sweagent-gpt-4o
+•
+20250522_sweagent_claude-4-sonnet-20250514, referred to as sweagent-claude-4-sonnet
+Those 4.
+Both datasets are split into training and test sets (50:50) using a fixed random seed for reproducibility, with the same split used across all methods.
+H.2 Baseline Implementation
+We provide the details of our implementation for each baseline methods:
+•
+FrugalGPT: A cascading method with a per-query budget constraint. To control training time latency, we cap the cascade length to be
+•
+CascadeRouting: We implement the method following the original paper, restricted to a cascade length of 2. The estimation strategy varies by dataset: For RouterBench, quality and cost estimators utilize ground-truth statistics with added noise. To ensure a fair comparison with baselines that lack ground-truth access, we adopt the High standard deviation setting as defined in the original work. For SWE-Bench, where we measure instance-level costs, we employ a linear regression model to estimate cost via query embeddings and a logistic regression model to predict quality.
+•
+SingleBest: For each cluster
+•
+MetaLLM: We adapt the algorithm from the official implementation, using the same cluster and context-action pair statistics as in other baselines. Actions are selected by UCB with a Lagrangian penalty
+H.3 Running Environment
+Our FrugalGPT experiments were run as Slurm jobs on a Linux GPU node, requesting one NVIDIA H100, while all other baselines were run on Slurm CPU nodes with 4 CPU tasks and 52GB host memory.
+H.4 Intra-Cluster Variance.
+The intra-cluster homogeneity assumption (Section 4.1) treats
+all queries in a cluster as sharing the same expected reward and cost for each model.
+Table 5 reports the average intra-cluster variance
+of reward and normalized cost at
+H.5 WR-Offline Experiment Result on SWE-Bench
+We provide the performance comparison between WR-Online and other offline baselines under end-to-end budget in Figure 6.
+H.6 Exploration Estimation Accuracy
+To validate that the exploration phase of WR-Online produces reliable statistics for
+the subsequent LP routing policy, we compare the empirical estimates 6 reports mean absolute error (MAE) and Pearson
+correlation across all context–action pairs
+H.7 Ablation Study
+Here we present the hyperparameter tuning and ablation study result performed on the RouterBench dataset. All experiment results are conducted on RouterBench train set with cross validation and the validation set ratio is 20%. Each experiment is runned 5 times and compute the average score. We first examine the sensitivity of our embedding method generated from a commercial API OpenAI’s text-embedding-3-small and an opensource model Qwen3-Embedding-0.6B, Table 7 shows that the result on validation set over 5 runs is relatively stable, suggesting our method is robust towards the embedding methods and vector dimension choice.
+We select 8, all values of
+We also examined other density based clustering methods DBSCAN. Table 9 shows results when replacing K-means with DBSCAN. Across all
+H.8 Simulation Experiment
+Simulation Setup.
+We consider a synthetic contextual decision-making environment with a finite horizon of
+Each context–action pair
+Budget construction.
+To characterize the feasible budget range in the simulated environment, we compute reference workload-level budgets based on the mean cost structure.
+Let
+The minimum per-step expected cost is defined as
+For a horizon of
+Making Bandit Algorithms Budget-Aware.
+To enable a fair comparison, all baseline methods are adapted to respect the global budget constraint through an adaptive cost constraint. Specifically, at each round
+Compared Methods and Evaluation Protocol.
+We compare WR-Online against several baselines modified with the budget aware mechanism described above, including a random policy, [35], and budget-aware LinUCB [24], all equipped with the adaptive average cost mechanism described above. We additionally evaluate a variants of WR-Online when it is provided with the true expected cost value [40]). Both variants use identical reward observations and budget accounting, differing only in their access to cost information.
+An oracle linear-programming policy with full knowledge of

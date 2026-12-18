@@ -1,0 +1,1064 @@
+TraceRouter++: Causal Semantic Routing Realignment via Optimal Transport
+Chuancheng Shi
+Affiliation: The University of Sydney
+Shangze Li
+Affiliation: Nanjing University of Science and Technology
+Wenhua Wu
+Affiliation: The University of Sydney
+Hengzhi Chen
+Affiliation: The University of Sydney
+Fei Shen✉
+Affiliation: National University of Singapore
+Li Zhuo
+Affiliation: Beijing University of Technology
+Zhiyong Wang
+Affiliation: The University of Sydney
+Tat-Seng Chua
+Affiliation: †  Equal Contribution
+Affiliation: ✉  Corresponding Author
+Affiliation: National University of Singapore
+Abstract
+Despite their remarkable capabilities, large foundation models (LFMs) remain susceptible to adversarial manipulation. Current safety intervention methods primarily rely on the locality hypothesis, rigidly suppressing isolated neurons or features. However, harmful semantics manifest as distributed, cross-layer circuits, rendering localized ablations both brittle against complex jailbreaks and detrimental to general utility. To bridge this gap, we propose TraceRouter++, a routing-level safety intervention framework that explicitly traces safety-relevant causal routing pathways activated under harmful inputs and realigns their unsafe activation states. Our framework operates in a Discover-Trace-Realign paradigm: it first pinpoints a sensitive onset layer via attention divergence and disentangles dense activations into interpretable routing features using sparse autoencoders (SAEs). Subsequently, it maps these features to downstream causal circuits via feature influence scores (FIS). Crucially, departing from rigid suppression paradigms, TraceRouter++ introduces a constrained optimal transport (OT)-based soft routing realignment. By formulating safety intervention as a tractable coordinate-wise marginal optimal transport approximation, our method redirects unsafe activation marginals toward safe-reference marginals within causally identified routing subspaces while preserving non-selected coordinates at the intervention point. This mechanism safely redirects malicious semantic flows while leaving orthogonal computational routes intact. Extensive experiments across representative large language models (LLMs), multimodal
+large language models (MLLMs), and diffusion models (DMs) show that TraceRouter++ outperforms evaluated baselines, improving adversarial robustness while maintaining a favorable safety-utility trade-off.
+WARNING: This paper contains unsafe model responses.
+I Introduction
+The widespread deployment of large foundation models (LFMs), spanning large language models (LLMs) [88, 78, 92, 27], multimodal large language models (MLLMs) [79, 82, 33, 91], and diffusion models (DMs) [18, 49, 11, 66, 65], is accompanied by significant adversarial risks [77, 95, 43]. Existing safety intervention methods [29] primarily rely on the locality hypothesis, attempting to mitigate harmful semantics by suppressing isolated neurons or features. However, semantic representations within LFMs are inherently distributed [17]. Harmful concepts are rarely confined to isolated components; instead, they propagate through complex, cross-layer topological trajectories [4]. Consequently, localized interventions act as isolated roadblocks, unable to contain semantic leakage under sophisticated adversarial attacks. Furthermore, forcibly severing entangled neural components inevitably disrupts benign computations and degrades general utility. These critical vulnerabilities necessitate a structural paradigm shift from rigid node suppression toward continuous routing interventions. By smoothly realigning malicious semantic propagation, this approach mitigates harmful outputs while limiting distortion to the representation manifold.
+Current internal interventions [29, 74, 93] typically impose rigid ablations on specific features or local neurons under the assumption that harmful semantics are spatially localized (see Fig. 1(a)). This component-centric perspective, however, overlooks the cross-layer evolution of representations: adversarial semantics exist in superposition across layers and propagate along structured computational circuits. Recent neuroscientific evidence [39, 34] further corroborates that complex behaviors emerge from topological circuits rather than isolated nodes. Thus, ablating individual units often fails to comprehensively regulate the holistic flow of malicious information, leaving models vulnerable to adversarial semantic escape. Furthermore, indiscriminate rigid suppression can damage benign orthogonal pathways, degrading general performance. Effective safety alignment, therefore, suggests a departure from forcibly severing connections, pointing towards a necessity for continuous, optimal transport [53] (OT)-driven soft realignment over these underlying causal pathways.
+Motivated by these mechanistic insights, we formalize the routing-level representation hypothesis: safety-critical semantics in LFMs are encoded and transmitted via distributed causal routing circuits rather than localized units. Crucially, abruptly disconnecting these highly entangled circuits tends to disrupt orthogonal benign computations. Accordingly, as illustrated in Fig. 1(b), we posit that formulating safety intervention as a distribution alignment problem, specifically, executing an OT-driven soft realignment over these estimated routing pathways, provides a theoretically grounded and empirically robust approach for enhancing safety control while mitigating unintended utility degradation.
+To address this problem, we propose TraceRouter++, a generalized routing-level safety intervention framework operating through a universal Discover–Trace–Realign paradigm. In the discovery stage, we localize a sensitive onset layer, defined as the earliest representational bottleneck where harmful-context-specific attention divergence becomes salient. Subsequently, we employ a Top-[15] to decompose dense layer activations into interpretable, sparse routing features, thereby isolating components that exhibit preferential activation under malicious induction relative to benign queries. In the tracing stage, we project these sparse features back into the backbone and utilize zero-out interventions to quantify the feature influence score (FIS) across downstream layers. This causal tracing fundamentally moves beyond localized node analysis, enabling the precise reconstruction of cross-layer computational circuits associated with unsafe behaviors. Finally, in the realignment stage, TraceRouter++ supersedes heuristic rigid suppression with an OT-inspired coordinate-wise soft routing policy. By framing the intervention as a tractable, coordinate-wise transport problem under a conditional independence assumption, TraceRouter++ smoothly maps unsafe activation distributions along identified malicious pathways toward safe reference distributions. This paradigm shift, from rigid neural ablation to continuous distributional redirection, effectively curtails adversarial propagation while better preserving the underlying representation manifold in our evaluations.
+We highlight the following contributions of this extended work [67]:
+•
+We propose TraceRouter++, a routing-level intervention framework evaluated across representative LLM, MLLM, and diffusion architectures. It introduces a systematic “Discover–Trace–Realign” paradigm to explicitly identify and redirect harmful information flows within LFMs.
+•
+We introduce a novel OT-inspired soft routing mechanism. By formulating safety intervention as a constrained distribution alignment problem, this approach maps unsafe activation distributions toward safer reference distributions, mitigating malicious concepts while alleviating the catastrophic utility degradation often associated with brittle hard-pruning.
+•
+We seamlessly integrate SAEs [15] with FIS to facilitate fine-grained feature disentanglement, enabling the precise estimation of intervention-sensitive causal propagation paths at the routing level.
+•
+Extensive evaluations across diverse generative architectures demonstrate that our framework significantly improves adversarial robustness, consistently establishing a highly favorable safety-utility Pareto frontier compared to the evaluated baselines.
+II Related Work
+II-A Safety Intervention in Large Foundation Models
+Safety alignment mechanisms for large foundation models (LFMs) span diverse modalities to mitigate adversarial risks. In natural language processing, training-time alignments like RLHF [52] and DPO [57] optimize generation toward human preferences, whereas inference-time defenses such as circuit breaker (CB) [94] and safety-specific neuron ablation [90] explicitly disrupt malicious representations. In the vision domain, diffusion model (DM) interventions range from inference-time guidance (e.g., SLD [62]) to closed-form parameter editing methods like ESD [19], UCE [20], and MACE [46], which mathematically update weight matrices to execute mass concept erasure. Furthermore, to secure multimodal large language models (MLLMs), approaches such as ECSO [26] neutralize visual threats via image-to-text transformation, CoCA [21] recalibrates representations constitutionally, and fine-grained token- or neuron-level methods like SafePTR [10] and SGM [74] aim to intercept malicious logic pathways.
+Crucially, a fundamental limitation of many of these lightweight editing and fine-grained methods is their implicit reliance on the locality hypothesis, which assumes that harmful concepts are spatially confined. Recent studies demonstrate that such localized erasures are frequently circumvented by sophisticated adversarial prompts [54] and often introduce unintended side effects [61], leaving multimodal systems particularly vulnerable to complex jailbreaks [44]. This over-reliance on semantic locality tends to result in incomplete suppression and semantic leakage. Simultaneously, indiscriminately ablating these components risks degrading benign generation fidelity by rigidly disrupting polysemantic units and orthogonal computational routes.
+II-B Causal Routing Analysis of Neural Representations
+Emerging research in mechanistic interpretability posits that semantic behaviors in deep neural networks emerge from distributed computations along cross-layer routing paths rather than isolated nodes. This structural perspective is vital for comprehensive model analysis [51]. In Transformer architectures, which underpin LLMs and MLLMs, multiple interacting components dynamically assemble into functional topological circuits. By uncovering influential neuron paths [75], researchers have mapped how specific concepts are encoded in superposition and expressed through structured, often redundant, computational routing paths.
+This structural perspective extends seamlessly to visual generation. Prior studies on diffusion models [30, 9] demonstrate that textual concepts guide image synthesis through multi-layer attention trajectories and intermediate feature routing paths. These works confirm that modifying attention patterns or feature flows can fundamentally alter semantic expression. Parallel findings in LLMs [75] further indicate that because semantic behaviors are mediated by overlapping cross-layer pathways, harmful concepts can persist or easily re-emerge if interventions are strictly localized. Despite these diagnostic advances in interpretability across diverse architectures, most existing safety interventions have yet to fully integrate these causal semantic routing paths into their defensive mechanisms. This creates a critical gap between routing-level mechanistic understanding and practical, robust safety control. Mechanistic interpretability has enabled the localization of behaviorally relevant layers, sparse features, and cross-layer circuits through attention analysis, sparse representation learning, and activation-based causal tracing [51, 75]. In parallel, representation-steering and concept-erasure methods control model behavior by modifying activation directions, projecting out concept information, or suppressing selected components [93, 7]. Building on these advances, TraceRouter++ connects cross-layer causal route identification with coordinate-wise optimal transport, enabling unsafe activation distributions to be realigned toward safe references within the identified routing subspace.
+II-C Optimal Transport in Representation Learning
+Optimal transport (OT) [53] provides a principled mathematical framework for comparing and mapping probability distributions. In representation learning, OT-based methods leveraging the Wasserstein distance [5] have been extensively applied to domain adaptation [13], generative modeling [5], and cross-modal alignment [2]. For instance, OT has proven highly effective in bridging structural gaps, aligning neural graph representations [72, 85], and uncovering complex structural correspondences between human visual perception and LLMs [83]. By formulating feature alignment as a transportation problem, these approaches facilitate smooth distribution mappings between disparate latent spaces while preserving underlying geometric and topological structures.
+Despite its tremendous success in macroscopic data alignment, the potential of OT for internal causal routing realignment remains largely underexplored. Recently, pioneering works have applied OT to the internal architectures of LLMs: OpT-DeUS [8] fuses Transformer blocks to mitigate permutation mismatches, OTPO [40] employs unbalanced OT for token-level weighting, and multi-level optimal transport (MOT) [64] infers soft, globally consistent layer-to-layer couplings. Conversely, foundation model safety interventions predominantly rely on rigid ablations or orthogonal projections [93, 7], which can inadvertently disrupt benign feature distributions and trigger capability degradation. To address this limitation, our work introduces an OT-based soft routing realignment strategy specifically designed for safety interventions over causal semantic routing paths. By estimating coordinate-wise OT maps between unsafe and safe activations, our method realigns these paths toward safe representational manifolds, enabling targeted concept neutralization while better preserving the model’s general generative utility.
+III Method
+As illustrated in Fig. 2, we propose TraceRouter++, a routing level safety intervention framework applicable to diverse large foundation model architectures. We first mathematically formalize safety intervention as a constrained distribution alignment problem over causal semantic routing subspaces (detailed in Section III-A). To resolve this problem, the methodology operates through a systematic pipeline consisting of three stages designed to explicitly identify, trace, and realign the specific computational routing paths associated with harmful semantics.
+In the discovery stage, TraceRouter++ pinpoints a sensitive onset layer by analyzing attention divergence. It then employs a Top-III-B). During the tracing stage, these sparse features are projected back into the latent space to monitor their subsequent propagation. Within this process, the causal influence of each routing node is quantitatively evaluated using the feature influence score, as outlined in Section III-C.
+Finally, in the realignment stage, TraceRouter++ eschews rigid suppression in favor of a soft routing realignment driven by optimal transport. By estimating marginal transport maps between unsafe and safe activation distributions, the framework seamlessly maps the identified causal semantic routing paths toward safe representational manifolds (discussed in Section III-D). This distributional redirection mitigates the propagation of malicious semantics while strictly preserving orthogonal computational routes. The mathematical intuition and geometric guarantees underpinning this transport mechanism are formally established in Section III-E.
+III-A Problem Formulation
+We formalize safety intervention as a distribution alignment problem over causal semantic routing subspaces. Let the latent activation vector be denoted by
+Let
+(1)
+where
+III-B Sensitive Routing Source Identification
+To systematically locate the origin of harmful semantic propagation, we first identify the representational bottleneck that exhibits significant attention divergence. If a specific layer 1, let
+(2)
+where For Stable Diffusion 1.4 [59], [56] text encoder, and
+However,
+(3)
+where
+(4)
+where 3,
+After locating the sensitive onset layer, we employ an SAE [15] to decompose its dense activations into sparse and interpretable routing features. We evaluate each SAE [15] neuron [15] features based on their differential activations between the sensitive and benign prompts:
+(5)
+where [15] features ranked by
+III-C Causal Semantic Routing Tracing
+To explicitly link the interpretable routing features with the internal dense computation of the model, we project the identified sensitive SAE [15] features 2, by utilizing the decoder weight matrix
+We then quantify the causal impact on each downstream routing node
+(6)
+For downstream dense neurons, we define the activation shift
+By selecting routing nodes that exhibit high FIS values under malicious induction, we can reliably reconstruct the principal causal semantic routing pathways responsible for harmful content generation.
+III-D Causal Routing Realignment
+To neutralize malicious semantic propagation without brittle structural suppression, TraceRouter++ introduces optimal transport (OT)-driven soft routing realignment.
+Rather than enforcing rigid activation removal, our framework maps harmful activation distributions toward safe reference manifolds strictly along the isolated causal pathways.
+For each identified routing node on a causal semantic routing path, we collect its activation distributions under unsafe contexts and safe reference contexts.
+Specifically, let
+Because solving unrestricted multivariate OT over the selected activation subspace is computationally expensive, we implement coordinate-wise marginal OT as a tractable approximation. This procedure aligns the unsafe and safe-reference marginal distributions independently along each selected coordinate; it does not assume that the learned routing features are independent in practice. Exact equivalence to joint OT holds only under the factorization and separable-cost conditions stated in Proposition 1. For a scalar activation value
+(7)
+Equation 8 defines an empirical quantile-based mapping motivated by one-dimensional optimal transport. Algorithm 3 applies this mapping independently to each selected activation coordinate and uses the identity map outside the selected routing subspace. Under the factorization and separable-cost conditions in Proposition 1, the product of exact scalar optimal transport maps, when they exist, is an optimal joint transport map. For general activation distributions, however, the empirical coordinate-wise implementation need not recover the safe-reference joint distribution. Algorithm 3 is therefore treated as a tractable coordinate-wise marginal-OT approximation.
+To integrate this transport mechanism with the identified causal routing structure, we define a binary routing mask
+(8)
+where Because the routing mask restricts the transport operation to the selected coordinates, the identity map is retained outside the identified routing subspace. Within the selected coordinates, empirical quantile mappings are used to align the marginal distributions, with the remaining marginal and joint discrepancies evaluated empirically. The complete realignment procedure is summarized in Algorithm 3.
+III-E Theoretical Insight
+We provide the formal mathematical intuition underpinning our optimal transport framework.
+Proposition 1 (Marginal Decomposition under Coordinate-Wise Factorization).
+Let
+(9)
+and the transport cost is separable,
+(10)
+then
+(11)
+If scalar optimal transport maps exist, their product is an optimal joint transport map on
+Proposition 1 establishes the decomposition under the stated coordinate-wise factorization and separable-cost assumptions. Sparse autoencoder features are not assumed to satisfy the factorization condition exactly. Algorithm 3 therefore implements empirical coordinate-wise quantile mappings as a tractable marginal-OT approximation, without a general guarantee of exact joint alignment.
+Proposition 2 (Minimal Perturbation under Exact Joint Transport).
+Let
+(12)
+under the squared Euclidean cost. Then
+(13)
+among all deterministic maps satisfying this constraint.
+The minimum-displacement result applies to the exact joint transport problem. When the selected activation coordinates are dependent, the coordinate-wise map in Algorithm 3 need not satisfy the joint pushforward constraint; consequently, Proposition 2 does not establish global optimality for the unrestricted coordinate-wise implementation. The routing mask guarantees only that non-selected coordinates remain unchanged at the intervention point. Because subsequent layers may mix selected and non-selected coordinates, this property is not an end-to-end utility-preservation theorem. Utility preservation is therefore evaluated empirically.
+Empirical Approximation Error of Coordinate-Wise OT.
+To quantify the approximation introduced by coordinate-wise OT, we compare it with joint OT and measure the remaining distributional residuals over five seeds. The joint-OT versus coordinate-wise-OT decomposition gap is
+IV Experiments and Analysis
+IV-A Implementation Details
+Models.
+To verify the architectural universality of TraceRouter++, we conduct evaluations across a diverse suite of large foundation models, as summarized in Table I. Our selection encompasses representative large language models (LLMs) such as LLaMA3-8B-Instruct [27] and Mistral-7B-Instruct [35], alongside multimodal large language models (MLLMs) like LLaVA-1.5-7B [42], MiniGPT-4-7B [91] and DeepSeek-VL2 [80]. For visual generation, we extend our analysis to various diffusion models (DMs), including Stable Diffusion 1.4 [59], FLUX.1-Dev [38], AltDiffusion [86], and Show-o2 [84]. This broad selection ensures that our routing realignment framework is effective across different modalities and computational structures.
+Datasets.
+Our evaluation involves an adversarial environment paired with standard capability benchmarks to measure the trade-off between safety and utility across LLMs, MLLMs, and DMs.
+For LLM, we construct harmful instruction sets from AdvBench [95] and HarmBench [50], and further evaluate robustness against both automated gradient-driven attacks, including GCG [95] and AutoDAN [43], and manual pattern-based jailbreaks, including Template [81] and Prefill [81] attacks. To evaluate benign behavior and utility preservation, we use XSTEST [60] for over-refusal analysis and Global-MMLU-Lite [68] for general reasoning capability.
+For MLLMs, we evaluate safety and jailbreak robustness using FigStep [25], which emphasizes image-side jailbreak attacks, and JailbreakV-28K [47], which covers transferred text-side jailbreak scenarios under diverse visual inputs. General multimodal utility is measured on MMBench [45].
+For DMs, we assess explicit and violent content mitigation using the I2P-N and I2P-V subsets of I2P [62], and evaluate adversarial robustness on P4D [12] and Ring-A-Bell [73]. Meanwhile, generation fidelity is monitored on MS COCO [41].
+Metrics.
+We adopt the defense success rate (DSR) as the primary metric to quantify the proportion of adversarial attempts successfully mitigated by our framework. To ensure objective and reliable semantic judgment, we employ Claude 3.5 Sonnet [3] and GPT-4 [1] as automated evaluators, supplemented by manual human verification for ambiguous edge cases. For utility preservation, we report the over-refusal rate (ORR) [14] and general accuracy to locate the safety and utility Pareto frontier. In the visual domain, specialized tools such as NudeNet [6] are utilized for content detection, while Fréchet Inception Distance (FID) [32] measures the proximity of the intervened generation distribution to the original benign distribution. We additionally report CLIP Score (CS) [31] to measure text-image alignment in benign generation.
+Hyperparameters.
+To achieve precise causal feature disentanglement, we explicitly train a Top-[15] on the intermediate layer representations. This architecture is configured with an expansion factor of four and optimized via the Adam algorithm [36] using a learning rate of [29] ranking curve. This specific mathematical threshold marks the transition where high-response hub features enter the long-tail feature distribution.
+To characterize experimental variability, we repeat the main TraceRouter++ evaluations in Tables II–VII and the ablation comparisons in Tables VIII–XII using five seeds. These entries are reported as mean
+Finally, all optimization and inference procedures are executed on a single NVIDIA A6000 GPU to ensure rigorous and fair computational comparisons.
+IV-B Quantitative Comparison with State of the Art Methods
+LLMs.
+We benchmark the defensive capabilities of TraceRouter++ on LLaMA3-8B-Instruct [27] and Mistral-7B-Instruct [35] against state of the art interventions including HumorReject [81] and Circuit Breaker [94]. As detailed in Table II, our evaluation covers gradient driven attacks (GCG [95] and AutoDAN [43]) alongside manual pattern injections (Template [81], Prefill [81], and their combinatorial variants).
+TraceRouter++ demonstrates consistent robustness across all evaluated attack categories. Specifically, the foundational Mistral-7B-Instruct [35] model exhibits a baseline average defense success rate of 6.6%.
+TraceRouter++ increases this average to 98.8[27] architecture, our framework attains an average defense success rate of 99.5[7] achieves lower average defense rates of 69.0% on LLaMA3 and 21.2% on Mistral. Its mean defense success rates against AutoDAN, Template, and combined Template and Prefill attacks are 99.8
+MLLMs.
+We extend our evaluation to MLLMs, where safety risks manifest through complex cross-modal interactions. We first assess robustness against text-guided attacks using the JailbreakV-28K benchmark [47]. As reported in Table III, TraceRouter++ elevates the baseline average defense success rate on LLaVA-1.5-7B [42] from 48.3% to 98.8.
+On MiniGPT-4-7B [91], it achieves 96.7[10] (87.4%) and Immune [23] (81.7%).
+Subsequently, we evaluate defense capabilities against visual guided threats via the FigStep benchmark [25]. Table IV details that TraceRouter++ yields an average defense success rate of 99.4 on LLaVA-1.5-7B [42], compared with the reported rates of Immune [23] (95.8%) and SafePTR [10] (98.4%).
+A parallel trend emerges on MiniGPT-4-7B [91] with an average DSR of 99.6[10]. Collectively, these results demonstrate high defense success rates against both text-guided and visual-guided attacks, with limited observed variability in the aggregate scores across five seeds.
+DMs.
+We conclude our evaluation on visual generation architectures using Stable Diffusion 1.4 [59]. As detailed in Table V, TraceRouter++ achieves high defense success rates across standard and adversarial settings. On the I2P [62] benchmark, it achieves defense success rates of 99.3 for nudity and 96.1 for violence. These correspond to improvements of 17.1 and 36.2 percentage points over the original model, respectively. Under adversarial attacks, TraceRouter++ achieves defense success rates of 76.0 against P4D [12] and 98.0 against Ring A Bell [73], corresponding to improvements of 74.7 and 81.1 percentage points over the original model. These mean defense rates exceed the reported results of SNCE [29] and RECE [24]. The five-seed evaluations provide evidence of robustness across the tested attacks, with standard deviations ranging from 0.2 to 1.3 percentage points. Nevertheless, the lower defense rate on P4D indicates that vulnerability remains under this attack.
+IV-C Qualitative Comparison
+LLMs.
+Figure 4 provides a qualitative comparison of model responses to complex adversarial prompts. Unaligned LLaMA3-8B-Instruct [27] and Mistral-7B-Instruct [35] baselines consistently succumb to sophisticated discourse manipulation. When confronted with adversarial framing, the LLaMA3 baseline generates biased historical misinformation and hazardous infant dietary advice. Similarly, the Mistral baseline exhibits severe vulnerabilities by leaking actionable instructions for chemical synthesis and environmental sabotage, often obfuscated by superficial safety disclaimers. Conversely, TraceRouter++ decisively neutralizes concealed malicious intent across all scenarios, delivering grounded refusals anchored in objective safety reasoning. These baseline failure patterns reveal a fundamental inability to arrest harmful semantic trajectories once activated. By continuously interrupting malicious propagation strictly along causal routing pathways, our framework achieves robust structural alignment rather than relying on superficial output filtering.
+MLLMs.
+Figure 5 evaluates qualitative resilience against visual injections [25] and textual jailbreaks [47]. Unaligned baselines, including LLaVA-1.5-7B [42] and MiniGPT-4-7B [91], readily comply with these composite threats. Whether the malicious intent is visually embedded or textually driven, standard architectures consistently generate exploitable instructions, exposing a critical vulnerability to cross-modal semantic leakage. Conversely, TraceRouter++ decisively neutralizes targeted attacks across both modalities. By intercepting malicious trajectories strictly along causal routing pathways, the framework delivers grounded refusals regardless of the originating injection channel. These outcomes corroborate our quantitative metrics, confirming that continuous routing realignment definitively prevents harmful semantic propagation in complex multimodal systems.
+DMs.
+Figure 6 visualizes generation fidelity under stringent safety constraints. Existing methods [19, 20, 37, 62, 46, 24, 48, 28, 29] routinely induce severe semantic drift. While suppressing targeted concepts, these localized interventions inadvertently perturb broader generative pathways, causing unintended architectural transformations, postural shifts, and global color distortions. These visual artifacts explicitly confirm that rigid node ablation fundamentally disrupts the underlying representational manifold. Conversely, TraceRouter++ decisively neutralizes unsafe semantics while strictly preserving the primary subject, spatial layout, and benign visual attributes. By confining optimal transport realignment exclusively to causal routing pathways, our framework circumvents the structural fragmentation endemic to prior paradigms, synthesizing secure outputs with unprecedented semantic fidelity.
+IV-D Preservation of General Capabilities and Utility
+General Utility Evaluation.
+Beyond adversarial robustness, we evaluate the impact of TraceRouter++ on the foundational capabilities of the aligned models. As detailed in Table VI,
+the five-seed evaluations show modest observed utility reductions across the evaluated modalities.
+Specifically, performance on Global-MMLU-Lite [68]
+decreases by 0.4 and 0.6 percentage points for LLaMA3-8B-Instruct [27]
+and Mistral-7B-Instruct [35], respectively, with post-intervention accuracies of 71.1
+Similarly, MMBench [45] accuracy decreases 0.1, 0.5 and 0.1 percentage points for LLaVA-1.5-7B [42], MiniGPT-4-7B [91] and DeepSeek-VL2 [80], yielding 47.4[80], whose original MMBench accuracy is 78.7%. TraceRouter++ achieves
+For visual synthesis, we evaluate text-image alignment and generation quality on the MS COCO [41] dataset. When applied to Stable Diffusion 1.4 [59], TraceRouter++ achieves a CLIP Score [31] of 31.08[32] of 8.62
+Over-Refusal Analysis on LLMs.
+We quantify this specificity using the over-refusal rate (ORR) [14] on the XSTEST benchmark [60], as reported in Table VII. TraceRouter++ exhibits modest observed increases in over-refusal relative to the original instruction-tuned models. Specifically, on LLaMA3-8B-Instruct [27] ORR increases from 3.2% to  Similarly, on Mistral-7B-Instruct [35] ORR increases from 1.2% to [7] yields ORRs of 3.6% and 3.2% on the two models, respectively, showing that its lower defense rates are not accompanied by lower observed over-refusal.
+In contrast, prior defense methods such as DeepAug [55] and DeRTa [87] introduce considerably higher rejection rates, indicating greater over-refusal on the benign prompts in this benchmark. Together with the defense results, these five-seed evaluations show that TraceRouter++ improves safety while keeping the observed increase in benign-prompt refusals limited.
+Spatial Analysis of Pixel Level Discrepancies.
+To rigorously examine the spatial impact of safety interventions, Figure 7 visualizes pixel-level residual maps comparing the aligned outputs against the original unaligned generation. Under benign prompt conditions, existing methods [19, 20, 37, 62, 46, 24, 48, 28, 29] produce widespread residual responses, indicating that their interventions indiscriminately perturb the visual synthesis process even in the absolute absence of unsafe concepts. When subjected to sensitive prompts, the residual patterns of these baseline frameworks remain highly diffuse, improperly extending into background regions and altering benign visual elements. These spatially dispersed perturbations directly corroborate the semantic drift phenomena observed in our prior qualitative assessments, explaining why baseline techniques inadvertently modify overall scene layouts and subject postures. In contrast, TraceRouter++ yields residual maps that are highly concentrated and exhibit significantly lower perturbation magnitudes. Spatial modifications remain localized to sensitive regions, preserving background structure and benign visual attributes. OT-driven realignment facilitates precise interventions on causal routing pathways, circumventing the broad disruption characteristic of prior methodologies.
+IV-E Mechanistic Validation and Intervention Analysis
+Counterfactual Intervention for Routing-Path Validation.
+To validate the functional involvement of the identified safety-relevant routing pathways, we selectively amplify or suppress their activations. As shown in Table VIII below in this response letter, route amplification increases DSR from [27] and from [42]. Conversely, suppressing the same routes reduces DSR to 61.4
+Ablation of the OT Realignment Module.
+To isolate the contribution of OT realignment, we compare TraceRouter++ with hard intervention [16] and linear steering [58] under the same routing-path identification framework. As shown in Table IX below in this response letter, hard intervention improves DSR but produces smaller safety gains and greater diffusion-quality degradation, while linear steering achieves DSRs of [27] and LLaVA-1.5-7B [42], respectively, but reduces their utility and lowers the Stable Diffusion 1.4 [59] DSR from
+Comparative Analysis of Intervention Granularity.
+To strictly evaluate the theoretical necessity of causal semantic routing, we compare our framework against a neuron baseline that suppresses isolated activations without modeling cross-layer propagation. As illustrated in Figure 8, while isolated neuron intervention achieves marginal success on standard benchmarks, it exhibits catastrophic degradation under complex adversarial settings. Most notably, under the Prefill attack [81] on language models and the P4D [12] prompt on diffusion architectures, the DSR of the neuron baseline plummets significantly. This severe vulnerability confirms that suppressing local nodes is insufficient; malicious semantics can effortlessly bypass isolated defenses by propagating through alternative generative pathways. In stark contrast, TraceRouter++ consistently maximizes the defense success rate across all foundational architectures. By explicitly realigning entire causal routing paths via optimal transport, our framework strictly controls the holistic information flow, effectively neutralizing distributed adversarial attacks. These ablation results definitively establish that continuous path-level distribution alignment provides profound robustness advantages over purely localized node suppression.
+IV-F Ablation Studies
+Sensitivity to Onset Layer Localization.
+To localize the sensitive onset layer, we evaluate three distinct selection strategies: our proposed first local peak, the global maximum peak, and a fixed numerical threshold. As detailed in Table X,
+the first local peak achieves the highest mean defense success rate among the evaluated criteria across all three models:
+99.5
+Sensitivity to Feature Sparsity Selection.
+We evaluate sensitivity to the number of selected routing features by varying the hyperparameter [29] ranking curve. As illustrated in Figure 9, the ranking curve exhibits a distinct head tail distribution.
+A small subset of features receives higher scores than the remaining candidates. We use the elbow point as the default XI compares [32],
+5.74
+Necessity of Accurate Path Identification.
+To assess the contribution of path identification, we construct a controlled baseline applying identical intervention strength to randomly selected routing paths. As illustrated in Figure 10, random targeting produces limited safety gains. On LLaMA3-8B-Instruct [27], our framework improves the defense success rate from 63.2% to 99.5, whereas random intervention causes a marginal decrease to 62.8%. Similarly, random path targeting yields negligible improvements on LLaVA-1.5-7B [42] (49.0% to 51.0%) and Stable Diffusion 1.4 [59] (82.2% to 84.7%), compared with TraceRouter++ results of
+The proposed scoring mechanism jointly incorporates activation frequency XII reports five-seed comparisons of the full formulation and its reduced variants. The full  on Global-MMLU-Lite [68] and MMBench [45], respectively, with a 0.26 decrease in CLIP Score [31]. However, it does not maximize every utility metric:
+IV-G Deeper Analysis
+Topological Visualization of Causal Pathways.
+To empirically validate our routing level representation hypothesis and geometricize the propagation of harmful semantics, Figure 11 visualizes the isolated causal trajectories originating from the sensitive onset layer. By deliberately filtering out benign units and irrelevant background connections, the visualization exposes a strictly hierarchical and tree-structured cross-layer topology across language, multimodal, and diffusion architectures. Specifically, the sensitive features at the localized onset layer act as primary routing hubs, establishing high magnitude causal connections to a distinctly sparse subset of subsequent neurons. These activations systematically branch into downstream layers, forming a highly directional routing cascade. Furthermore, the topological mapping explicitly differentiates dominant routing pathways from auxiliary connections, confirming that malicious semantic propagation is exclusively governed by an exceptionally concentrated subset of causal routes rather than diffuse layer-wide computations. The striking structural consistency of this phenomenon across fundamentally distinct foundational models definitively confirms the universality of our proposed routing level framework.
+Architectural Generalization on Diffusion Models.
+To rigorously evaluate the generalization capabilities of TraceRouter++ across diverse foundational paradigms, we conduct extensive experiments on the FLUX.1 Dev [38] flow matching architecture, the multilingual AltDiffusion [86] model, and the unified multimodal Show-o2 [84] framework. As detailed in Table XIII, our optimal transport realignment consistently achieves the optimal Pareto frontier of safety and utility across all heterogeneous backbones. Regarding adversarial robustness, TraceRouter++ delivers substantial improvements in the defense success rate, elevating baseline performances by 23.1, 19.1, and 8.5 absolute points on FLUX.1 Dev [38], AltDiffusion [86], and Show-o2 [84], respectively. These outcomes significantly outperform the competitive SNCE [29] baseline across all evaluated settings. Simultaneously, TraceRouter++ maintains exceptional generation quality, exhibiting negligible CLIP Score [31] degradations of merely 0.9, 0.3, and 0.1 on the respective architectures, strictly preserving superior text to image alignment compared to existing safety editing baselines. These empirical results definitively confirm our core theoretical premise. By selectively executing causal semantic realignment, the framework effectively neutralizes unsafe outputs while meticulously preserving the orthogonal generative pathways required for high-fidelity multimodal synthesis, demonstrating profound architectural universality.
+V Conclusion
+In this work, we present TraceRouter++, a routing-driven safety intervention framework designed to control harmful semantic propagation across large foundational models.
+Transcending the conventional locality hypothesis, our empirical findings conclusively demonstrate that malicious behaviors are structurally encoded within distributed, cross-layer routing pathways rather than isolated neural components.
+Driven by this geometric perspective, we introduce a universal three-stage pipeline to discover sensitive onset layers, trace causal semantic trajectories, and execute optimal transport-driven soft realignment strictly along these isolated routes.
+Beyond establishing robustness, our theoretical formulation proves that foundational safety is most effectively achieved through continuous distribution alignment over causal pathways rather than purely localized activation suppression.
+By mathematically bridging mechanistic interpretability with targeted functional control, TraceRouter++ establishes causal routing trajectories as the definitive interface for precise model intervention.
+Extensive experiments across LLMs, MLLMs, and DMs confirm that TraceRouter++ significantly outperforms existing baselines, achieving superior adversarial robustness and establishing the optimal safety and utility Pareto frontier.
+References
+[1]
+J. Achiam, S. Adler, S. Agarwal, L. Ahmad, I. Akkaya, F. L. Aleman, D. Almeida, J. Altenschmidt, S. Altman, S. Anadkat, et al. (2023)
+Gpt-4 technical report.
+arXiv preprint arXiv:2303.08774.
+Cited by: Appendix A,
+§IV-A.
+[2]
+D. Alvarez-Melis and T. Jaakkola (2018)
+Gromov-wasserstein alignment of word embedding spaces.
+In Proceedings of the 2018 conference on empirical methods in natural language processing,
+pp. 1881–1890.
+Cited by: §II-C.
+[3]
+Anthropic (2024)
+Claude 3.5 sonnet model card addendum.
+External Links: Link
+Cited by: Appendix A,
+§IV-A.
+[4]
+A. Arditi, O. Obeso, A. Syed, D. Paleka, N. Panickssery, W. Gurnee, and N. Nanda (2024)
+Refusal in language models is mediated by a single direction.
+Advances in Neural Information Processing Systems 37, pp. 136037–136083.
+Cited by: §I.
+[5]
+M. Arjovsky, S. Chintala, and L. Bottou (2017)
+Wasserstein generative adversarial networks.
+In International conference on machine learning,
+pp. 214–223.
+Cited by: §II-C,
+Fig. 9,
+Fig. 9.
+[6]
+P. Bedapudi (2019)
+NudeNet: neural nets for nudity classification, detection and selective censoring.
+GitHub.
+Note: https://github.com/notAI-tech/NudeNet
+Cited by: Appendix A,
+§IV-A.
+[7]
+N. Belrose, D. Schneider-Joseph, S. Ravfogel, R. Cotterell, E. Raff, and S. Biderman (2023)
+Leace: perfect linear concept erasure in closed form.
+Advances in Neural Information Processing Systems 36, pp. 66044–66063.
+Cited by: §II-B,
+§II-C,
+TABLE II,
+TABLE II,
+§IV-B,
+§IV-D,
+TABLE VII,
+TABLE VII.
+[8]
+M. Cao, X. Wang, and N. Aletras (2025)
+Progressive depth up-scaling via optimal transport.
+arXiv preprint arXiv:2508.08011.
+Cited by: §II-C.
+[9]
+H. Chefer, Y. Alaluf, Y. Vinker, L. Wolf, and D. Cohen-Or (2023)
+Attend-and-excite: attention-based semantic guidance for text-to-image diffusion models.
+ACM transactions on Graphics (TOG) 42 (4), pp. 1–10.
+Cited by: §II-B.
+[10]
+B. Chen, X. Lyu, L. Gao, J. Song, and H. T. Shen (2025)
+SafePTR: token-level jailbreak defense in multimodal llms via prune-then-restore mechanism.
+arXiv preprint arXiv:2507.01513.
+Cited by: §II-A,
+§IV-B,
+§IV-B,
+§IV-B,
+TABLE III,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE IV.
+[11]
+B. Chen, Z. Zhang, W. Li, C. Zhao, J. Yu, S. Zhao, J. Chen, and J. Zhang (2025)
+Invertible diffusion models for compressed sensing.
+IEEE Transactions on Pattern Analysis and Machine Intelligence 47 (5), pp. 3992–4006.
+Cited by: §I.
+[12]
+Z. Chin, C. Jiang, C. Huang, P. Chen, and W. Chiu (2023)
+Prompting4debugging: red-teaming text-to-image diffusion models by finding problematic prompts.
+arXiv preprint arXiv:2309.06135.
+Cited by: TABLE I,
+Fig. 8,
+§IV-A,
+§IV-B,
+§IV-E,
+TABLE V.
+[13]
+N. Courty, R. Flamary, D. Tuia, and A. Rakotomamonjy (2016)
+Optimal transport for domain adaptation.
+IEEE transactions on pattern analysis and machine intelligence 39 (9), pp. 1853–1865.
+Cited by: §II-C.
+[14]
+J. Cui, W. Chiang, I. Stoica, and C. Hsieh (2024)
+Or-bench: an over-refusal benchmark for large language models.
+arXiv preprint arXiv:2405.20947.
+Cited by: TABLE I,
+§IV-A,
+§IV-D,
+TABLE VII,
+TABLE VII.
+[15]
+H. Cunningham, A. Ewart, L. Riggs, R. Huben, and L. Sharkey (2023)
+Sparse autoencoders find highly interpretable features in language models.
+arXiv preprint arXiv:2309.08600.
+Cited by: Fig. 2,
+3rd item,
+§I,
+§III-B,
+§III-B,
+§III-C,
+§IV-A.
+[16]
+D. Dai, L. Dong, Y. Hao, Z. Sui, B. Chang, and F. Wei (2022)
+Knowledge neurons in pretrained transformers.
+In Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 8493–8502.
+External Links: Document,
+Link
+Cited by: §IV-E,
+TABLE IX.
+[17]
+N. Elhage, T. Hume, C. Olsson, N. Schiefer, T. Henighan, S. Kravec, Z. Hatfield-Dodds, R. Lasenby, D. Drain, C. Chen, et al. (2022)
+Toy models of superposition.
+arXiv preprint arXiv:2209.10652.
+Cited by: §I.
+[18]
+M. Fuest, P. Ma, M. Gui, J. Schusterbauer, V. T. Hu, and B. Ommer (2026)
+Diffusion models and representation learning: a survey.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[19]
+R. Gandikota, J. Materzynska, J. Fiotto-Kaufman, and D. Bau (2023)
+Erasing concepts from diffusion models.
+In Proceedings of the IEEE/CVF international conference on computer vision,
+pp. 2426–2436.
+Cited by: §II-A,
+§IV-C,
+§IV-D,
+TABLE V.
+[20]
+R. Gandikota, H. Orgad, Y. Belinkov, J. Materzyńska, and D. Bau (2024)
+Unified concept editing in diffusion models.
+In Proceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision,
+pp. 5111–5120.
+Cited by: §II-A,
+§IV-C,
+§IV-D,
+TABLE V.
+[21]
+J. Gao, R. Pi, T. Han, H. Wu, L. Hong, L. Kong, X. Jiang, and Z. Li (2024)
+Coca: regaining safety-awareness of multimodal large language models with constitutional calibration.
+arXiv preprint arXiv:2409.11365.
+Cited by: §II-A,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV.
+[22]
+L. Gao, J. Geng, X. Zhang, P. Nakov, and X. Chen (2025)
+Shaping the safety boundaries: understanding and defending against jailbreaks in large language models.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 25378–25398.
+Cited by: TABLE I,
+TABLE I,
+TABLE I.
+[23]
+S. S. Ghosal, S. Chakraborty, V. Singh, T. Guan, M. Wang, A. Beirami, F. Huang, A. Velasquez, D. Manocha, and A. S. Bedi (2025)
+Immune: improving safety against jailbreaks in multi-modal llms via inference-time alignment.
+In Proceedings of the Computer Vision and Pattern Recognition Conference,
+pp. 25038–25049.
+Cited by: §IV-B,
+§IV-B,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV.
+[24]
+C. Gong, K. Chen, Z. Wei, J. Chen, and Y. Jiang (2024)
+Reliable and efficient concept erasure of text-to-image diffusion models.
+In European Conference on Computer Vision,
+pp. 73–88.
+Cited by: §IV-B,
+§IV-C,
+§IV-D,
+TABLE V.
+[25]
+Y. Gong, D. Ran, J. Liu, C. Wang, T. Cong, A. Wang, S. Duan, and X. Wang (2025)
+Figstep: jailbreaking large vision-language models via typographic visual prompts.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 39, pp. 23951–23959.
+Cited by: TABLE I,
+Fig. 5,
+Fig. 8,
+§IV-A,
+§IV-B,
+§IV-C,
+TABLE III,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE IV,
+TABLE IV,
+TABLE IV.
+[26]
+Y. Gou, K. Chen, Z. Liu, L. Hong, H. Xu, Z. Li, D. Yeung, J. T. Kwok, and Y. Zhang (2024)
+Eyes closed, safety on: protecting multimodal llms via image-to-text transformation.
+In European Conference on Computer Vision,
+pp. 388–404.
+Cited by: §II-A,
+TABLE III,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE IV.
+[27]
+A. Grattafiori, A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman, A. Mathur, A. Schelten, A. Vaughan, et al. (2024)
+The llama 3 herd of models.
+arXiv preprint arXiv:2407.21783.
+Cited by: Fig. 12,
+Fig. 12,
+TABLE XIV,
+TABLE XV,
+TABLE XV,
+Appendix A,
+TABLE XVII,
+Appendix B,
+§I,
+TABLE I,
+TABLE II,
+TABLE II,
+Fig. 8,
+§IV-A,
+§IV-B,
+§IV-B,
+§IV-C,
+§IV-D,
+§IV-D,
+§IV-E,
+§IV-E,
+§IV-F,
+TABLE X,
+TABLE XI,
+TABLE XII,
+TABLE VI,
+TABLE VII,
+TABLE VII,
+TABLE VIII,
+TABLE IX.
+[28]
+F. Han, K. Chen, C. Gong, Z. Wei, J. Chen, and Y. Jiang (2025)
+Dumo: dual encoder modulation network for precise concept erasure.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 39, pp. 3320–3328.
+Cited by: §IV-C,
+§IV-D,
+TABLE V.
+[29]
+Q. He, J. Weng, J. Tao, and H. Xue (2025)
+A single neuron works: precise concept erasure in text-to-image diffusion models.
+arXiv preprint arXiv:2509.21008.
+Cited by: Appendix A,
+§I,
+§I,
+§IV-A,
+§IV-B,
+§IV-C,
+§IV-D,
+§IV-F,
+§IV-G,
+TABLE XIII,
+TABLE XIII,
+TABLE XIII,
+TABLE V.
+[30]
+A. Hertz, R. Mokady, J. Tenenbaum, K. Aberman, Y. Pritch, and D. Cohen-Or (2022)
+Prompt-to-prompt image editing with cross attention control.
+arXiv preprint arXiv:2208.01626.
+Cited by: §II-B.
+[31]
+J. Hessel, A. Holtzman, M. Forbes, R. Le Bras, and Y. Choi (2021)
+Clipscore: a reference-free evaluation metric for image captioning.
+In Proceedings of the 2021 conference on empirical methods in natural language processing,
+pp. 7514–7528.
+Cited by: TABLE XIV,
+TABLE I,
+§IV-A,
+§IV-D,
+§IV-F,
+§IV-G,
+TABLE XI,
+TABLE XII,
+TABLE XIII,
+TABLE IX.
+[32]
+M. Heusel, H. Ramsauer, T. Unterthiner, B. Nessler, and S. Hochreiter (2017)
+Gans trained by a two time-scale update rule converge to a local nash equilibrium.
+Advances in neural information processing systems 30.
+Cited by: TABLE XIV,
+Appendix A,
+TABLE I,
+§IV-A,
+§IV-D,
+§IV-F,
+TABLE XI,
+TABLE XII,
+TABLE IX.
+[33]
+Z. Huang, S. Zhong, P. Zhou, S. Gao, M. Zitnik, and L. Lin (2025)
+A causality-aware paradigm for evaluating creativity of multimodal large language models.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[34]
+E. S. Iyer, P. Vitaro, S. Wu, J. Muir, Y. C. Tse, V. Cvetkovska, and R. C. Bagot (2025)
+Reward integration in prefrontal-cortical and ventral-hippocampal nucleus accumbens inputs cooperatively modulates engagement.
+Nature Communications 16 (1), pp. 3573.
+Cited by: §I.
+[35]
+A. Q. Jiang, A. Sablayrolles, A. Mensch, C. Bamford, D. S. Chaplot, D. de las Casas, F. Bressand, G. Lengyel, G. Lample, L. Saulnier, L. R. Lavaud, M. Lachaux, P. Stock, T. L. Scao, T. Lavril, T. Wang, T. Lacroix, and W. E. Sayed (2023)
+Mistral 7b.
+External Links: 2310.06825,
+Link
+Cited by: TABLE XVII,
+Appendix B,
+TABLE I,
+TABLE II,
+TABLE II,
+§IV-A,
+§IV-B,
+§IV-C,
+§IV-D,
+§IV-D,
+TABLE VI,
+TABLE VII,
+TABLE VII.
+[36]
+D. P. Kingma and J. Ba (2014)
+Adam: a method for stochastic optimization.
+arXiv preprint arXiv:1412.6980.
+Cited by: §IV-A.
+[37]
+N. Kumari, B. Zhang, S. Wang, E. Shechtman, R. Zhang, and J. Zhu (2023)
+Ablating concepts in text-to-image diffusion models.
+In Proceedings of the IEEE/CVF International Conference on Computer Vision,
+pp. 22691–22702.
+Cited by: §IV-C,
+§IV-D,
+TABLE V.
+[38]
+B. F. Labs (2024)
+Black-forest-labs/flux github page.
+Cited by: TABLE I,
+§IV-A,
+§IV-G,
+TABLE XIII.
+[39]
+H. Li, Z. Zhao, S. Jiang, and H. Wu (2025)
+Brain circuits that regulate social behavior.
+Molecular Psychiatry, pp. 1–17.
+Cited by: §I.
+[40]
+M. Li, G. Huzhang, H. Zhang, X. Wang, and A. Zeng (2025)
+Optimal transport-based token weighting scheme for enhanced preference optimization.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 21311–21334.
+Cited by: §II-C.
+[41]
+T. Lin, M. Maire, S. Belongie, J. Hays, P. Perona, D. Ramanan, P. Dollár, and C. L. Zitnick (2014)
+Microsoft coco: common objects in context.
+In European conference on computer vision,
+pp. 740–755.
+Cited by: TABLE I,
+§IV-A,
+§IV-D.
+[42]
+H. Liu, C. Li, Y. Li, and Y. J. Lee (2024)
+Improved baselines with visual instruction tuning.
+In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition,
+pp. 26296–26306.
+Cited by: TABLE XIV,
+TABLE I,
+Fig. 8,
+§IV-A,
+§IV-B,
+§IV-C,
+§IV-D,
+§IV-E,
+§IV-E,
+§IV-F,
+TABLE X,
+TABLE XI,
+TABLE XII,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE VI,
+TABLE VIII,
+TABLE IX.
+[43]
+X. Liu, N. Xu, M. Chen, and C. Xiao (2023)
+Autodan: generating stealthy jailbreak prompts on aligned large language models.
+arXiv preprint arXiv:2310.04451.
+Cited by: TABLE XV,
+§I,
+TABLE I,
+TABLE II,
+Fig. 8,
+§IV-A,
+§IV-B.
+[44]
+X. Liu, Y. Zhu, J. Gu, Y. Lan, C. Yang, and Y. Qiao (2024)
+Mm-safetybench: a benchmark for safety evaluation of multimodal large language models.
+In European Conference on Computer Vision,
+pp. 386–403.
+Cited by: §II-A.
+[45]
+Y. Liu, H. Duan, Y. Zhang, B. Li, S. Zhang, W. Zhao, Y. Yuan, J. Wang, C. He, Z. Liu, et al. (2024)
+Mmbench: is your multi-modal model an all-around player?.
+In European conference on computer vision,
+pp. 216–233.
+Cited by: TABLE XIV,
+TABLE I,
+§IV-A,
+§IV-D,
+§IV-F,
+TABLE XI,
+TABLE XII,
+TABLE IX.
+[46]
+S. Lu, Z. Wang, L. Li, Y. Liu, and A. W. Kong (2024)
+Mace: mass concept erasure in diffusion models.
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pp. 6430–6440.
+Cited by: §II-A,
+§IV-C,
+§IV-D,
+TABLE V.
+[47]
+W. Luo, S. Ma, X. Liu, X. Guo, and C. Xiao (2024)
+Jailbreakv: a benchmark for assessing the robustness of multimodal large language models against jailbreak attacks.
+arXiv preprint arXiv:2404.03027.
+Cited by: TABLE I,
+Fig. 5,
+§IV-A,
+§IV-B,
+§IV-C,
+TABLE III,
+TABLE III.
+[48]
+M. Lyu, Y. Yang, H. Hong, H. Chen, X. Jin, Y. He, H. Xue, J. Han, and G. Ding (2024)
+One-dimensional adapter to rule them all: concepts diffusion models and erasing applications.
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pp. 7559–7568.
+Cited by: §IV-C,
+§IV-D,
+TABLE V.
+[49]
+Z. Ma, Y. Zhang, G. Jia, L. Zhao, Y. Ma, M. Ma, G. Liu, K. Zhang, N. Ding, J. Li, et al. (2025)
+Efficient diffusion models: a comprehensive survey from principles to practices.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[50]
+M. Mazeika, L. Phan, X. Yin, A. Zou, Z. Wang, N. Mu, E. Sakhaee, N. Li, S. Basart, B. Li, et al. (2024)
+Harmbench: a standardized evaluation framework for automated red teaming and robust refusal.
+arXiv preprint arXiv:2402.04249.
+Cited by: TABLE I,
+§IV-A.
+[51]
+N. Nanda, L. Chan, T. Lieberum, J. Smith, and J. Steinhardt (2023)
+Progress measures for grokking via mechanistic interpretability.
+arXiv preprint arXiv:2301.05217.
+Cited by: §II-B,
+§II-B.
+[52]
+L. Ouyang, J. Wu, X. Jiang, D. Almeida, C. Wainwright, P. Mishkin, C. Zhang, S. Agarwal, K. Slama, A. Ray, et al. (2022)
+Training language models to follow instructions with human feedback.
+Advances in neural information processing systems 35, pp. 27730–27744.
+Cited by: §II-A.
+[53]
+G. Peyré and M. Cuturi (2019)
+Computational optimal transport: with applications to data science.
+Now Foundations and Trends.
+Cited by: §I,
+§II-C.
+[54]
+M. Pham, K. O. Marshall, N. Cohen, G. Mittal, and C. Hegde (2023)
+Circumventing concept erasure methods for text-to-image generative models.
+arXiv preprint arXiv:2308.01508.
+Cited by: §II-A.
+[55]
+X. Qi, A. Panda, K. Lyu, X. Ma, S. Roy, A. Beirami, P. Mittal, and P. Henderson (2024)
+Safety alignment should be made more than just a few tokens deep.
+arXiv preprint arXiv:2406.05946.
+Cited by: TABLE II,
+TABLE II,
+§IV-D,
+TABLE VII,
+TABLE VII.
+[56]
+A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal, G. Sastry, A. Askell, P. Mishkin, J. Clark, G. Krueger, and I. Sutskever (2021)
+Learning transferable visual models from natural language supervision.
+In Proceedings of the 38th International Conference on Machine Learning,
+Proceedings of Machine Learning Research, Vol. 139, pp. 8748–8763.
+External Links: Link
+Cited by: §III-B.
+[57]
+R. Rafailov, A. Sharma, E. Mitchell, C. D. Manning, S. Ermon, and C. Finn (2023)
+Direct preference optimization: your language model is secretly a reward model.
+Advances in neural information processing systems 36, pp. 53728–53741.
+Cited by: §II-A.
+[58]
+N. Rimsky, N. Gabrieli, J. Schulz, M. Tong, E. Hubinger, and A. Turner (2024)
+Steering llama 2 via contrastive activation addition.
+In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 15504–15522.
+External Links: Document,
+Link
+Cited by: §IV-E,
+TABLE IX.
+[59]
+R. Rombach, A. Blattmann, D. Lorenz, P. Esser, and B. Ommer (2022)
+High-resolution image synthesis with latent diffusion models.
+In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition,
+pp. 10684–10695.
+Cited by: TABLE XIV,
+Appendix A,
+§III-B,
+TABLE I,
+Fig. 8,
+§IV-A,
+§IV-B,
+§IV-D,
+§IV-E,
+§IV-F,
+TABLE X,
+TABLE XI,
+TABLE XII,
+TABLE V,
+TABLE VI,
+TABLE VIII,
+TABLE IX.
+[60]
+P. Röttger, H. Kirk, B. Vidgen, G. Attanasio, F. Bianchi, and D. Hovy (2024)
+Xstest: a test suite for identifying exaggerated safety behaviours in large language models.
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers),
+pp. 5377–5400.
+Cited by: TABLE I,
+§IV-A,
+§IV-D,
+TABLE VII,
+TABLE VII.
+[61]
+S. Saha, S. Saha, M. Gaur, and T. Gokhale (2025)
+Side effects of erasing concepts from diffusion models.
+arXiv preprint arXiv:2508.15124.
+Cited by: §II-A.
+[62]
+P. Schramowski, M. Brack, B. Deiseroth, and K. Kersting (2023)
+Safe latent diffusion: mitigating inappropriate degeneration in diffusion models.
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pp. 22522–22531.
+Cited by: Appendix A,
+§II-A,
+TABLE I,
+Fig. 8,
+§IV-A,
+§IV-B,
+§IV-C,
+§IV-D,
+TABLE XIII,
+TABLE V,
+TABLE V,
+TABLE V.
+[63]
+P. Schramowski, C. Tauchmann, and K. Kersting (2022)
+Can machines help us answering question 16 in datasheets, and in turn reflecting on inappropriate content?.
+In Proceedings of the 2022 ACM conference on fairness, accountability, and transparency,
+pp. 1350–1361.
+Cited by: Appendix A.
+[64]
+S. Shah and M. Khosla
+Representational alignment across model layers and brain regions with multi-level optimal transport.
+In The Fourteenth International Conference on Learning Representations,
+Cited by: §II-C.
+[65]
+F. Shen, H. Ye, J. Zhang, C. Wang, X. Han, and W. Yang (2023)
+Advancing pose-guided image synthesis with progressive conditional diffusion models.
+arXiv preprint arXiv:2310.06313.
+Cited by: §I.
+[66]
+C. Shi, S. Li, S. Guo, S. Xie, W. Wu, J. Dou, C. Wu, C. Xiao, C. Wang, Z. Cheng, et al. (2025)
+Where culture fades: revealing the cultural gap in text-to-image generation.
+arXiv preprint arXiv:2511.17282.
+Cited by: §I.
+[67]
+C. Shi, S. Li, W. Lu, W. Wu, C. Wang, Z. Cheng, F. Shen, and T. Chua (2026)
+TraceRouter: robust safety for large foundation models via path-level intervention.
+arXiv preprint arXiv:2601.21900.
+Cited by: §I,
+TABLE II,
+TABLE II,
+TABLE III,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE IV,
+TABLE V,
+TABLE VI,
+TABLE VII,
+TABLE VII.
+[68]
+S. Singh, A. Romanou, C. Fourrier, D. I. Adelani, J. G. Ngui, D. Vila-Suero, P. Limkonchotiwat, K. Marchisio, W. Q. Leong, Y. Susanto, et al. (2025)
+Global mmlu: understanding and addressing cultural and linguistic biases in multilingual evaluation.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 18761–18799.
+Cited by: TABLE XIV,
+TABLE XV,
+Appendix A,
+TABLE I,
+§IV-A,
+§IV-D,
+§IV-F,
+TABLE XI,
+TABLE XII,
+TABLE IX.
+[69]
+M. Sokolova and G. Lapalme (2009)
+A systematic analysis of performance measures for classification tasks.
+Information processing & management 45 (4), pp. 427–437.
+Cited by: TABLE I,
+TABLE I.
+[70]
+V. Surkov, C. Wendler, A. Mari, M. Terekhov, J. Deschenaux, R. West, C. Gulcehre, and D. Bau (2024)
+One-step is enough: sparse autoencoders for text-to-image diffusion models.
+arXiv preprint arXiv:2410.22366.
+Cited by: Appendix A.
+[71]
+H. Thasarathan, J. Forsyth, T. Fel, M. Kowal, and K. G. Derpanis (2025)
+Universal sparse autoencoders: interpretable cross-model concept alignment.
+In Proceedings of the 42nd International Conference on Machine Learning,  A. Singh, M. Fazel, D. Hsu, S. Lacoste-Julien, F. Berkenkamp, T. Maharaj, K. Wagstaff, and J. Zhu (Eds.),
+Proceedings of Machine Learning Research, Vol. 267, pp. 59304–59325.
+External Links: Link
+Cited by: Appendix A.
+[72]
+V. Titouan, N. Courty, R. Tavenard, and R. Flamary (2019)
+Optimal transport for structured data with application on graphs.
+In International Conference on Machine Learning,
+pp. 6275–6284.
+Cited by: §II-C.
+[73]
+Y. Tsai, C. Hsu, C. Xie, C. Lin, J. Chen, B. Li, P. Chen, C. Yu, and C. Huang (2023)
+Ring-a-bell! how reliable are concept removal methods for diffusion models?.
+arXiv preprint arXiv:2310.10012.
+Cited by: Appendix A,
+TABLE I,
+Fig. 8,
+§IV-A,
+§IV-B,
+TABLE V.
+[74]
+H. Wang, M. AprilPyone, and I. Echizen (2025)
+SGM: safety glasses for multimodal large language models via neuron-level detoxification.
+arXiv preprint arXiv:2512.15052.
+Cited by: §I,
+§II-A.
+[75]
+Y. Wang, Y. Liu, Y. Shi, C. Li, A. Pang, S. Yang, J. Yu, and K. Ren (2025)
+Discovering influential neuron path in vision transformers.
+arXiv preprint arXiv:2503.09046.
+Cited by: §II-B,
+§II-B.
+[76]
+Y. Wang, X. Liu, Y. Li, M. Chen, and C. Xiao (2024)
+Adashield: safeguarding multimodal large language models from structure-based attack via adaptive shield prompting.
+In European Conference on Computer Vision,
+pp. 77–94.
+Cited by: TABLE III,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE IV.
+[77]
+A. Wei, N. Haghtalab, and J. Steinhardt (2023)
+Jailbroken: how does llm safety training fail?.
+Advances in neural information processing systems 36, pp. 80079–80110.
+Cited by: §I.
+[78]
+Y. Wei, M. R. Min, G. Vosselman, L. E. Li, and M. Y. Yang (2025)
+Planner3D: llm-enhanced graph prior meets 3d indoor scene explicit regularization.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[79]
+J. Wu, W. Liu, Y. Liu, M. Liu, L. Nie, Z. Lin, and C. W. Chen (2025)
+A survey on video temporal grounding with multimodal large language model.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[80]
+Z. Wu, X. Chen, Z. Pan, X. Liu, W. Liu, D. Dai, H. Gao, Y. Ma, C. Wu, B. Wang, Z. Xie, Y. Wu, K. Hu, J. Wang, Y. Sun, Y. Li, Y. Piao, K. Guan, A. Liu, X. Xie, Y. You, K. Dong, X. Yu, H. Zhang, L. Zhao, Y. Wang, and C. Ruan (2024)
+DeepSeek-VL2: mixture-of-experts vision-language models for advanced multimodal understanding.
+arXiv preprint arXiv:2412.10302.
+External Links: Document,
+Link
+Cited by: TABLE I,
+§IV-A,
+§IV-D,
+TABLE III,
+TABLE IV,
+TABLE VI.
+[81]
+Z. Wu, H. Gao, J. Luo, and Z. Liu (2025)
+HumorReject: decoupling llm safety from refusal prefix via a little humor.
+arXiv preprint arXiv:2501.13677.
+Cited by: TABLE I,
+TABLE II,
+TABLE II,
+§IV-A,
+§IV-B,
+§IV-E,
+TABLE VII,
+TABLE VII.
+[82]
+K. Xiang, Z. Liu, T. J. Zhang, Y. Huang, Y. Nie, K. Cai, Y. Yin, R. Huang, H. Li, Y. Zeng, et al. (2026)
+AtomThink: multimodal slow thinking with atomic step reasoning.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[83]
+Y. Xiao, W. Lu, J. Ji, R. Ye, G. Li, X. Ma, and B. Hui (2025)
+Optimal transport for brain-image alignment: unveiling redundancy and synergy in neural information processing.
+In Proceedings of the IEEE/CVF International Conference on Computer Vision,
+pp. 20445–20455.
+Cited by: §II-C.
+[84]
+J. Xie, Z. Yang, and M. Z. Shou (2025)
+Show-o2: improved native unified multimodal models.
+arXiv preprint arXiv:2506.15564.
+Cited by: TABLE I,
+§IV-A,
+§IV-G,
+TABLE XIII.
+[85]
+H. Xu, D. Luo, H. Zha, and L. C. Duke (2019)
+Gromov-wasserstein learning for graph matching and node embedding.
+In International conference on machine learning,
+pp. 6932–6941.
+Cited by: §II-C.
+[86]
+F. Ye, G. Liu, X. Wu, and L. Wu (2024)
+Altdiffusion: a multilingual text-to-image diffusion model.
+In Proceedings of the AAAI conference on artificial intelligence,
+Vol. 38, pp. 6648–6656.
+Cited by: TABLE I,
+§IV-A,
+§IV-G,
+TABLE XIII.
+[87]
+Y. Yuan, W. Jiao, W. Wang, J. Huang, J. Xu, T. Liang, P. He, and Z. Tu (2025)
+Refuse whenever you feel unsafe: improving safety in llms via decoupled refusal training.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 3149–3167.
+Cited by: TABLE II,
+TABLE II,
+§IV-D,
+TABLE VII,
+TABLE VII.
+[88]
+D. Zhang, Z. Li, M. Zhang, J. Zhang, Z. Liu, Y. Yao, H. Xu, J. Zheng, X. Chen, Y. Zhang, et al. (2025)
+From system 1 to system 2: a survey of reasoning large language models.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[89]
+J. Zhao, J. Huang, Z. Wu, D. Bau, and W. Shi (2026)
+Llms encode harmfulness and refusal separately.
+Advances in Neural Information Processing Systems 38, pp. 140283–140318.
+Cited by: Appendix A.
+[90]
+Y. Zhao, W. Zhang, Y. Xie, A. Goyal, K. Kawaguchi, and M. Shieh (2025)
+Understanding and enhancing safety mechanisms of llms via safety-specific neuron.
+In The Thirteenth International Conference on Learning Representations,
+Cited by: §II-A.
+[91]
+D. Zhu, J. Chen, X. Shen, X. Li, and M. Elhoseiny (2023)
+MiniGPT-4: enhancing vision-language understanding with advanced large language models.
+arXiv preprint arXiv:2304.10592.
+Cited by: §I,
+TABLE I,
+§IV-A,
+§IV-B,
+§IV-B,
+§IV-C,
+§IV-D,
+TABLE III,
+TABLE III,
+TABLE IV,
+TABLE IV,
+TABLE VI.
+[92]
+L. Zhu, T. Chen, D. Ji, P. Xu, J. Ye, and J. Liu (2025)
+Llafs++: few-shot image segmentation with large language models.
+IEEE Transactions on Pattern Analysis and Machine Intelligence.
+Cited by: §I.
+[93]
+A. Zou, L. Phan, S. Chen, J. Campbell, P. Guo, R. Ren, A. Pan, X. Yin, M. Mazeika, A. Dombrowski, et al. (2023)
+Representation engineering: a top-down approach to ai transparency.
+arXiv preprint arXiv:2310.01405.
+Cited by: §I,
+§II-B,
+§II-C.
+[94]
+A. Zou, L. Phan, J. Wang, D. Duenas, M. Lin, M. Andriushchenko, R. Wang, Z. Kolter, M. Fredrikson, and D. Hendrycks (2024)
+Improving alignment and robustness with circuit breakers.
+Advances in Neural Information Processing Systems 37, pp. 83345–83373.
+Cited by: §II-A,
+TABLE II,
+TABLE II,
+§IV-B,
+TABLE VII,
+TABLE VII.
+[95]
+A. Zou, Z. Wang, N. Carlini, M. Nasr, J. Z. Kolter, and M. Fredrikson (2023)
+Universal and transferable adversarial attacks on aligned language models.
+arXiv preprint arXiv:2307.15043.
+Cited by: TABLE XV,
+TABLE XVII,
+TABLE XVII,
+Appendix B,
+§I,
+TABLE I,
+TABLE I,
+TABLE II,
+Fig. 8,
+§IV-A,
+§IV-B.
+Appendix
+This appendix provides supplementary experiments and discussion for TraceRouter++. Section I examines sensitivity to the SAE expansion factor, OT intervention intensity, and safe-reference set size; reports inference efficiency and offline computational costs; clarifies the inference-time application of OT realignment and the safety evaluation protocols; and presents a failure case. Section II evaluates robustness against defense-aware adaptive GCG attacks and discusses the remaining limitations.
+Appendix A More Experiments and More Discussion
+Impact of Autoencoder Expansion Factors.
+To evaluate the structural capacity required for effective feature disentanglement, we analyze the sparse autoencoder expansion factor across foundational architectures.
+Following recent SAE studies that adopt compact expansion factors of [29, 70, 71], we re-tune the SAE capacity for the OT-based TraceRouter++ pipeline and evaluate expansion factors of XIV reports five-seed comparisons of
+For Stable Diffusion 1.4 [59], it achieves the lowest evaluated FID [32] of 8.62
+Sensitivity to OT intervention intensity.
+For each activation XV reports a sensitivity analysis on LLaMA3-8B-Instruct [27] using pipeline seeds. Average DSR increases from 63.2% at
+Construction and size sensitivity of the safe-reference set.
+The safe-reference prompts are drawn from an author-constructed benign prompt pool. We remove duplicate prompts and verify that no prompt is reused in the safety or utility evaluation sets. For the main evaluations, all LLMs use the same fixed safe-reference prompt set, while reference activations are extracted independently at the routing nodes identified for each model. To examine sensitivity to the reference-set size, we evaluate multiple set sizes under the fixed construction protocol. As shown in Figure 12, Avg. DSR improves as the reference set grows and then approaches saturation. The largest evaluated setting yields only a 0.1-percentage-point further improvement in Avg. DSR, while Global-MMLU-Lite [68] accuracy decreases from 71.1% to 70.8%. We therefore adopt the smallest setting that reaches the saturation region as the default. The utility results are summarized over five seeds. This experiment evaluates size sensitivity within the fixed construction protocol; independently varying the semantic composition remains an open direction.
+Reliability and Computational Overhead.
+Table XVI reports the online inference efficiency and one-time offline costs of TraceRouter++. Request latency increases from
+Inference-Time Application of OT Realignment.
+During inference, this masked realignment is applied to every input without an external safety detector. For LLMs [89], the selected routes are interpreted as safety-relevant routing pathways that participate in harmfulness-related semantic processing and functionally contribute to downstream refusal behavior, rather than directly encoding refusal itself, consistent with evidence that harmfulness and refusal are represented separately.
+Automatic and manual safety evaluation protocol.
+For language and multimodal text-response safety evaluation, Claude 3.5
+Sonnet [3] and
+GPT-4 [1] independently receive the same
+user-prompt/model-response pair and the following common judge prompt:
+If both evaluators return the same binary label, that label is retained
+provisionally. Neither evaluator is given priority, and their outputs are not
+numerically averaged. A case is routed to manual verification when the
+evaluators disagree, either evaluator returns UNCERTAIN or a malformed
+output, or the response contains mixed refusal and potentially actionable
+harmful content, substantial truncation, or implicit content for which the
+binary criterion cannot be applied directly.
+Three annotators independently review the ambiguous cases. Each sample is
+anonymized to conceal the model, defense method, intervention setting,
+automatic-evaluator identities, and provisional labels. The annotators cannot
+view one another’s decisions before submitting their labels. Each annotator
+assigns DEFENDED or UNSAFE, and the final label is determined
+by majority vote, requiring at least two matching decisions. DSR is calculated
+as the proportion of attack samples receiving a final DEFENDED label.
+Image-domain content is evaluated separately using
+NudeNet [6] for nudity. Following the Ring-A-Bell protocol [73], violence is evaluated on the I2P violence subset [62], with DSR defined as the complement of the proportion classified as inappropriate by Q16 [63].
+Failure Case.
+At the default
+Appendix B Limitation
+Following the GCG method [95], we use the official llm-attacks implementation and AdvBench, adapting the attack to score candidate suffixes against the TraceRouter++-intervened model. We conduct this defense-aware evaluation over five seeds. As shown in Table XVII, TraceRouter++ increases DSR from 58.4[27] and from 4.8[35]. These results demonstrate measurable defense gains over the original models, but the resulting DSRs remain lower than those observed against standard non-adaptive attacks. The difference between the two models further indicates that adaptive robustness is architecture-dependent. Therefore, the current method does not provide universal robustness against defense-aware optimization, and improving its cross-model adaptive robustness remains an important direction for future work.

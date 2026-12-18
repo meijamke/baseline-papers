@@ -1,0 +1,872 @@
+Evaluating Escalation Signals for LLM Routing:
+Targets, Controls, and Five Ways to Fool Yourself
+Ramin Pishehvar
+Affiliation: Cisco Systems, Inc., San Jose, CA, USA
+{rpishehv, amoranid, mahviswa}@cisco.com
+Andrea Morandi
+Affiliation: Cisco Systems, Inc., San Jose, CA, USA
+{rpishehv, amoranid, mahviswa}@cisco.com
+Affiliation: Cisco Systems, Inc., San Jose, CA, USA
+{rpishehv, amoranid, mahviswa}@cisco.com
+Mahesh Viswanathan
+Affiliation: Cisco Systems, Inc., San Jose, CA, USA
+{rpishehv, amoranid, mahviswa}@cisco.com
+Abstract
+Deciding when to escalate a query from a small language model to a larger one requires a cheap signal that can predict, before the large model is ever called, whether escalating would actually help. Semantic entropy, originally developed to detect hallucinations, is a natural candidate: it measures how much a model’s own sampled answers disagree in meaning, and high disagreement often signals an unreliable answer. We test it as an escalation signal across three benchmarks and two model families. On GSM8K, with a small/large model pair about twelve times apart in size, semantic entropy reliably distinguishes the small model’s mistakes (AUROC 0.871) and improves routed accuracy over random escalation by up to nine points at matched cost. An earlier, similarly strong-looking result on a synthetic arithmetic benchmark turned out to be misleading: a simple rule based only on how hard a question looks on the page, with no model involved at all, matched semantic entropy’s performance almost exactly.
+This paper’s main contribution is a set of checks that catch this kind of misleading result before it is reported as real. We show that scoring a cheap, question-only difficulty estimate alongside any signal reveals whether that signal is adding real information or just tracking how hard a question looks; that two reasonable-seeming definitions of "the escalation worked" can produce very different results on the same data; that a benchmark can leave almost no room for any signal to beat simply always using the large model, however good that signal is; and that the true cost of gathering a live signal, querying the small model many times per question, can make routing more expensive than just calling the large model directly. For a cheaper alternative that reuses cached past outcomes instead of live sampling, we show how to predict, before running an experiment, whether that shortcut will work on a new dataset, confirmed by correctly forecasting a collapse from a strong-looking result (AUROC 0.908) to a chance-level one (0.518) ahead of time. We offer these as a general checklist for evaluating escalation signals, not as a case for this one.
+1 Introduction
+Serving every query with the largest available language model is wasteful: many queries
+are easy enough for a small model (SLM) to answer correctly, and only a minority need the
+extra capacity of a large model (LLM). A router that can cheaply predict, before
+querying the large model, whether a given query needs it would let a system pay the large
+model’s cost only when it is worth paying.
+Semantic entropy [1] is a natural candidate signal. Originally
+proposed for hallucination detection, it estimates a model’s uncertainty about the
+meaning of its own answer: draw extracted answer rather than the raw
+generation (Section 5) and takes plain cluster frequency rather than weighting
+by the model’s own sequence probabilities as in [1]; this is
+closer to the discrete, frequency-weighted self-consistency of [2]
+than to full semantic entropy, and we use the term throughout to mean this specific, cheaper
+variant.
+This paper asks: can semantic entropy, computed from the small model’s own samples,
+predict whether escalating a query to a large model would improve the answer? We
+build a full pipeline to test this, run it across three benchmarks and two model families,
+and report both positive and negative results, several real implementation bugs
+encountered along the way, and a conceptual clarification of what semantic entropy can and
+cannot be expected to predict.
+2 Related Work
+Cascades and routing.
+Cascading – serving most queries with a cheap model and
+escalating hard ones – was popularized by FrugalGPT [8], which learns
+confidence thresholds over a portfolio of commercial APIs and reports large cost reductions
+at matched quality. AutoMix [10] wraps few-shot self-verification in a
+POMDP-based router requiring only API access. A parallel line performs pre-generation
+routing, selecting one model before any inference: RouteLLM [9] and
+Hybrid LLM [13] learn such a router from preference data, the latter
+adding an explicit quality-cost objective. The distinction matters for our cost analysis: a
+pre-generation router never pays the small model, whereas a cascade pays it on every query
+– and, in our setting, pays it 3.5).
+Uncertainty signals for deferral.
+Token-level confidence is the established
+deferral signal for generative cascades, tracing back to the classical error-reject tradeoff
+[19]; Gupta et al. [7] formalize the
+Chow-style variants (summed and length-normalized log-probability, and quantiles thereof)
+that our avg_neg_logprob instantiates. Semantic uncertainty
+[4] and its refinement into semantic entropy
+[1] were introduced for hallucination detection rather than
+routing.
+Agreement-based deferral.
+The closest prior work to ours is Soiffer et al. [5], who use semantic agreement among an ensemble of distinct
+small models as a training-free deferral signal, reporting quality matching a 70B target at
+40% of its compute budget. Related, Kolawole et al. [6] use
+ensemble agreement for cascade deferral and Yue et al. [12] use
+answer consistency for numerical reasoning. Our setting differs in construction – single model, clustered by bidirectional NLI entailment
+with entropy over the cluster distribution, following [1] – but
+the underlying intuition, that meaning-level disagreement indicates unreliability, is
+shared. We regard the effectiveness of this family as established by that work rather than
+as our contribution.
+What this paper adds.
+Several of our findings corroborate results reached
+independently, which we take as evidence that they are properties of the problem rather
+than of our implementation. Soiffer et al. report that agreement-based deferral degrades
+on short-answer closed-book QA, where answers are brief and baseline accuracy is low, and
+that token-level confidence overtakes it there. We observe a related difficulty on PopQA,
+for a different reason: escalation itself is the wrong intervention there, since both models
+lack the needed parametric knowledge rather than disagreeing on it (Section 6.4)
+– we did not reach an entropy-vs-confidence comparison on PopQA, having abandoned signal
+evaluation there once the headroom failure was established. On synthetic arithmetic we find
+the mirror image of Soiffer et al.’s result instead: token confidence is the signal that
+inverts, falling below chance across four independent measurements (Section 6.5).
+The concern motivating
+our per-generation cost accounting – that
+Our contribution is therefore not the signal but the evaluation methodology. To our
+knowledge, no prior cascade study reports a difficulty baseline: the deferral
+literature compares against token-level confidence, random deferral, and learned routers,
+but not against what the question text alone already reveals. On our synthetic benchmark
+that baseline is free and matches semantic entropy exactly, nullifying a result we had
+initially accepted (Section 6.5); on GSM8K entropy beats it by a wide margin
+(Section 6.1), and the two cases are indistinguishable without the control.
+Nor, to our knowledge, does prior work report an oracle-headroom precondition, the
+difficulty-calibrated variant needed to evaluate retrieval-based routers fairly, or
+the observation that on lexically regular benchmarks an embedding space can encode
+difficulty so completely (7). Selective prediction [11] supplies
+the abstention framework these controls operate within.
+3 Method
+3.1 Semantic entropy
+Given a query [4] and its refinement into
+semantic entropy by [1], using an NLI model
+(microsoft/deberta-large-mnli [17]):
+(1)
+and the normalized form used throughout this work is
+3.2 Token-level confidence
+Following the Chow-style formalization of [7], we also record,
+as a complementary signal, each sample’s average per-token
+log-probability under the generating model (via compute_transition_scores),
+negated so that higher values indicate lower confidence: consistently wrong (zero semantic entropy) but still assigns low
+probability to its own output.
+3.3 Escalation labels and the three evaluation targets
+For each query we compute correct_small and correct_large (exact-match or
+fuzzy alias match against ground truth, depending on task). Three binary targets can be
+constructed from these, which we refer to throughout as Targets 1–3:
+Target 1: needs_escalation
+(2)
+Target 2: untrustworthy
+(3)
+Target 3: large_success
+(4)
+We initially evaluated signals only against Target 1, since it is the operationally
+relevant question (does escalating actually fix the answer?). However, Target 1 depends on
+the large model’s behavior, which a signal computed purely from the small model’s
+own samples never observes. We are careful to state this limitation precisely: such a
+signal carries no direct information about the large model, but it may still carry
+correlational information, mediated by a shared latent – query difficulty – that
+influences both models’ success. Fixed, parameter-free statistics such as entropy exploit
+this correlational pathway weakly, whereas a learned probe on internal representations can
+exploit it substantially better (Section 6.7). Target 2 is the target a
+per-model uncertainty signal can fairly be judged against, since it only requires
+information the small model’s own behavior could in principle encode.
+Target 3 (defined above) applies to any signal, live or retrieval-based, but the two differ
+in what they can be expected to achieve against it: a live small-model signal has only
+indirect, difficulty-mediated access to the large model’s behavior
+(Section 6.5 shows this is nonzero but modest), whereas a knowledge base built by
+profiling queries against the large model (Section 7) has direct access to real
+correct_large outcomes. We report Targets 1 and 2 throughout and add Target 3
+wherever a signal has something to say about it, and argue in Section 6.6
+that this distinction resolves an apparent contradiction in our results.
+A note on Target 3’s polarity, since it differs by signal family and is easy to misread.
+Entropy-family signals (semantic entropy, token confidence) are uncertainty scores: a
+higher value is designed to indicate trouble, uniformly across Targets 1 and 2. To preserve
+that reading for Target 3 as well, Tables 2 and 7 score these
+signals against correct_large as
+defined above – without this inversion, a higher-is-better entropy score would correspond to
+an AUROC read as 7) are
+different in kind: they vote directly on the outcome rather than report uncertainty, so a
+higher score naturally means predicted success, and Table 9 scores
+them against correct_large directly, matching the definition above without
+inversion. The two conventions are each the correct one for their own signal family; neither
+table is in error, but a reader comparing Target 3 AUROC values across both kinds of signal
+should note that they are scored against opposite classes.
+3.4 Cost model
+Every query incurs the cost of the cost_ratio units for one large-model call. For escalation rate
+(5)
+We compare routed accuracy at a given cost against three baselines: always-small
+(cost random-at-matched-cost (escalate a
+random subset of the same size [11]: a hypothetical router that always makes the correct escalate-or-not decision. Its accuracy is capped by how many queries the small model already answers correctly that the large model would get wrong, since those are the only queries where escalating can actively hurt. This gives a cheap pre-flight check: an oracle’s margin over always-large bounds what any router, however good its signal, could possibly gain, so a small margin means a benchmark is not worth a full evaluation.
+3.5 The sampling overhead this cost model hides
+Normalizing the before it can decide anything, and it pays that cost on every query, including the
+ones it does not escalate. Charging per generation instead, with a large-model generation
+costing
+(6)
+so routing is cheaper than simply always calling the large model only when
+(7)
+At 6.4
+(7, we propose an offline method based on retrieval to make the complexity
+argument above more appealing for real-world applications.
+3.6 The difficulty baseline: a necessary control
+An escalation signal is only interesting if it beats what is already known about the query
+for free. We therefore score, alongside every signal, a baseline that uses the benchmark’s
+own ground-truth difficulty as the routing score.
+This baseline is a control, not a candidate router. Its role is the same as the
+oracle row in a Pareto table: an oracle is not deployable either, but it bounds what any
+router could achieve, and a signal approaching it means something. The question the
+difficulty baseline answers is diagnostic – does this signal carry information
+beyond how hard the question is? – and that question needs an answer whether or not
+difficulty happens to be available at inference. If the answer is no, one should build a
+cheap difficulty estimator rather than pay for
+Whether the baseline is additionally a deployable alternative depends on where its
+difficulty annotation comes from, and this varies sharply across our benchmarks
+(Table 1). Two regimes must be distinguished:
+•
+When difficulty is a surface feature of the question – as on our synthetic
+arithmetic ladder, where it is operand digit count times operation count and a regex
+recovers it exactly – the baseline is a genuine zero-cost competitor. A signal that does
+not beat it provides no value, because the same routing decisions are available without any
+model call at all.
+•
+When difficulty is latent – derived from the reference answer (GSM8K’s
+reasoning-step count) or requiring an external lookup (PopQA’s entity popularity) – the
+baseline is instead a skyline: it uses information unavailable at inference, since
+knowing how many reasoning steps a problem takes presupposes the solution one is trying to
+obtain. Beating it is then a strong result rather than a null one.
+This control is cheap and, in our experience, decisive: it converted our strongest
+synthetic result from a positive finding into a null one (Section 6.5),
+and it is what distinguishes that null from the genuine GSM8K result
+(Section 6.1). We recommend it be reported by default. Its absence is, we
+suspect, why difficulty-correlated signals are easy to over-credit: any signal that tracks
+difficulty will separate a difficulty-driven target, whether or not it contains
+query-specific information.
+We report two variants of this baseline, and recommend taking the larger of the two as the
+bar a signal must clear. The distinction turns on an assumption that scoring difficulty
+directly makes silently.
+The raw baseline assumes the target is monotone in difficulty.
+AUROC measures
+ranking quality, so using difficulty itself as the routing score asserts that higher
+difficulty implies a higher probability of the positive label. Where that assumption fails,
+the baseline scores poorly even when difficulty is highly informative, and a signal
+compared only against it can appear to add information it does not have.
+Target 1 is the clearest case, because its positives are concentrated in the middle of the
+difficulty range rather than at the top. Writing the three regimes out:
+Difficulty
+correct_small
+correct_large
+Target 1
+low
+yes
+yes
+negative
+medium
+no
+yes
+positive
+high
+no
+no
+negative
+Escalation helps only where the small model has failed and the large model succeeds.
+At low difficulty the small model is already correct; at high difficulty both fail. So
+2), indistinguishable from chance, despite difficulty plainly bearing
+on whether escalation helps.
+The calibrated baseline estimates the shape instead of assuming it.
+Rather than
+scoring difficulty, we score the empirical rate of the target among items of similar
+difficulty, computed leave-one-out: for each item, we take its nearest neighbors in
+difficulty among the remaining items and use the fraction of them that are positive. This
+estimates be the label.
+Concretely, the neighbor count is fixed at exact same difficulty value, and fall
+back to the
+The size of this effect is not merely theoretical, but we are careful here to cite only
+what we can verify. Target 1 is single-peaked by the argument above on every benchmark we
+test, and raw difficulty scores accordingly poorly against it throughout: 2), 5), and 7) – all indistinguishable from chance. We do
+not, however, have a verified instance in our own data of the calibrated variant turning
+this into a large gain on Target 1 specifically – GSM8K’s calibrated score (2) is if anything slightly worse than raw there, consistent with our
+later point that calibration helps only when the benchmark’s difficulty annotation itself
+correlates with outcomes, which GSM8K’s reasoning-step count does weakly at best. The
+clearest demonstrated instance of calibration recovering non-monotone structure in this
+paper is therefore the raw-difficulty failure itself, not a specific calibrated figure we
+can point to: a baseline that scores nothing against Target 1’s non-monotone shape would
+need calibration to express it at all, even where we cannot yet show by how much.
+Neither variant dominates.
+Calibration is not free: it estimates a rate from a
+handful of neighbors, and that estimate is noisy. Where the relationship genuinely is
+monotone, raw difficulty already expresses it exactly and calibration can only perturb the
+ordering. GSM8K Target 2 illustrates this – correct_small rises
+monotonically with difficulty, and raw difficulty (
+An asymmetry worth stating.
+The calibrated baseline consumes other items’
+labels, whereas semantic entropy observes none. It is therefore a fair comparator for
+retrieval-based routers – a nearest-neighbor vote over cached outcomes is itself a
+calibrated conditional estimate, so scoring such a router against raw difficulty alone
+systematically overstates it (Section 7) – and a deliberately harsh one
+for live signals. Semantic entropy exceeding it by
+3.7 Harmful and wasted escalation
+Beyond aggregate accuracy, we track two per-escalation diagnostics. Both are
+post-hoc evaluation quantities: they require ground-truth grading of both models and
+are therefore not computable at deployment time, but they characterize the failure modes a
+routing policy incurs in a way aggregate accuracy obscures:
+harmful
+(8)
+wasted
+(9)
+harmful captures the worst outcome – escalation actively breaking a correct
+answer; wasted captures the broader cost of escalating when the small model was
+already adequate, regardless of what the large model does.
+4 Implementation
+The pipeline consists of an inference module (InferenceEngine, wrapping any
+HuggingFace causal LM, generating NLIEntailmentChecker and
+SemanticEntropyEstimator, implementing the clustering and entropy computation
+above), an answer-extraction module (AnswerExtractor, reducing a raw generation to
+a terse final answer via numeric extraction or last-sentence extraction before
+clustering), a router (Router, implementing the threshold escalation policy end to
+end), and an evaluation harness (evaluate.py) tying all of the above together
+across five benchmark loaders (synthetic arithmetic, GSM8K [14],
+PopQA [3], TriviaQA [15], TruthfulQA
+[16])
+with a pre-flight sanity check and full AUROC/AUPRC/Pareto reporting. This paper reports
+results on three of the five (synthetic arithmetic, GSM8K, PopQA); TriviaQA and TruthfulQA
+loaders exist in the harness but were not run for this study.
+4.1 Experimental settings
+Unless stated otherwise, all runs use 5), and nucleus
+sampling [18] at temperature bfloat16; the NLI model
+(microsoft/deberta-large-mnli [17], float32
+(Section 5). We later ablate the sample budget 6.2); we did not perform a sensitivity analysis over
+Costs are reported as escalation rate rather than in absolute units. This is
+without loss of generality: under the model of Section 3.4, a budget equal to
+fraction any
+Reproducibility.
+All runs were executed on a single NVIDIA L4 GPU. The
+6.2 used a fixed seed (6.5. From the timestamps recorded in our run logs, consecutive
+6.1 and 6.5) were not separately recorded
+beyond noting that they used a different or disjoint seed from the primary run; we report
+this limitation rather than reconstruct specific values we do not have.
+5 Debugging Log: Real Failure Modes Encountered
+Several non-obvious implementation issues surfaced during development, each of which
+would silently distort results if left unfixed. We record them here since they recurred
+across the project and are not specific to any one experiment.
+Stylistic-elaboration confound.
+Early raw-generation clustering conflated
+genuine disagreement with stylistic embellishment: for the query “What is the capital
+of Australia?”, several samples correctly named Canberra but appended fabricated
+tangential details (wrong region, invented history, fictitious statistics). Bidirectional
+entailment correctly failed on these pairs – the longer answer’s extra claims are not
+entailed by the short answer – inflating entropy to near-maximum (AnswerExtractor, which clusters a terse extracted answer instead of the raw
+generation.
+NLI question-context suppression.
+Wrapping each answer in a "Question:
+… Answer: …" template before the NLI check – intended to disambiguate
+short answers – turned out to be out-of-distribution for a general-purpose MNLI
+checkpoint, systematically suppressing entailment probabilities and inflating entropy
+even for textually near-identical answers. Disabling this wrapper by default resolved
+the issue; it is now opt-in.
+dtype mismatch on the NLI model.
+Loading the NLI model in bfloat16 (to save
+memory) produced a RuntimeError inside DeBERTa’s disentangled-attention matmul,
+since some internal buffers do not consistently cast across backends. The fix is to keep
+the (small, float32 while using
+bfloat16 only for the (much larger) generation models, where the memory savings
+matter.
+OOM during model loading.
+Instantiating models with the library default
+(float32, without low_cpu_mem_usage) caused a transient peak roughly
+double the model’s steady-state memory footprint during the loading step itself,
+triggering an OOM kill even on hardware that could otherwise hold the model comfortably.
+Setting low_cpu_mem_usage=True and defaulting to bfloat16 resolved
+this.
+Prompt-induced capability-gap suppression.
+An early arithmetic prompt
+(“Answer with just the final number”) forced single-shot mental arithmetic with no
+scratchpad, for both models. At higher difficulty (multi-digit, multi-step
+expressions), this erased most of a larger model’s real advantage, which stems
+substantially from chain-of-thought reasoning (carrying digits, tracking intermediate
+sums). The small and large models then performed similarly poorly, which superficially
+resembled “the large model is too weak” but was actually an artifact of a prompt that
+suppressed the mechanism by which model scale helps on this task. Allowing reasoning
+(“Show your work step by step, then state the final answer”) and extracting only the
+last number for grading resolved this.
+Lone-surrogate Unicode crash.
+Generation occasionally produced invalid UTF-8 (a
+lone surrogate character), typically when max_new_tokens truncated output
+mid-multi-byte-character. This crashed CSV serialization at the very end of a full run.
+Sanitizing decoded text immediately after generation (encode(...,
+errors="replace").decode(...)) fixes this at the source.
+Small-sample AUROC instability.
+A promising result at needs_escalation of 6.5.
+6 Results
+We open with the two benchmarks side by side, because the contrast between them is the
+result. Semantic entropy posts a strong-looking score on both; on one it survives the
+controls of Section 3.6 and on the other it does not, and no number
+visible without those controls distinguishes the two cases. Sections 6.4
+and 6.5 then give the failing benchmarks in full, which is where most of the
+methodological content lies.
+6.1 Two benchmarks, one signal, opposite verdicts
+The synthetic benchmark first, because it is the cautionary case.
+Our initial
+experiments used a synthetic chained-arithmetic ladder with difficulty controlled by operand
+digit count and operation count. On it, semantic entropy separates the fair target
+(correct_small) at AUROC 3.6 withdraws it. Scoring the benchmark’s own difficulty
+directly, which on this ladder a regular expression recovers from the question text at no
+cost, gives 6.5 gives the full
+analysis; what matters here is that neither failure is visible in the
+GSM8K, where the same signal survives the same controls.
+We evaluated a Gemma-3
+1B (small) / 12B (large) pair [20] on [14] items with
+Three things stand out. First, semantic entropy separates Target 2 at
+Second, and decisively, the comparison that withdrew the synthetic result confirms this one.
+Entropy beats raw difficulty by
+It is worth being precise about what the baseline had access to on this benchmark, because
+it strengthens the claim. GSM8K ships no difficulty label, so we approximate difficulty by
+the number of calculation lines in the reference solution
+(Section 3.6). That quantity is derived from the answer: knowing how many
+reasoning steps a problem requires presupposes having solved it. The difficulty baseline on
+GSM8K is therefore a skyline rather than a deployable competitor, and semantic entropy –
+which observes only the small model’s own samples, and no labels at all – outperforms a
+predictor that was permitted to inspect the ground-truth solution. The calibrated variant is
+stronger still in this respect, since it additionally consumes other items’ outcome labels.
+A signal beating both is doing something neither difficulty nor difficulty-conditioned
+outcome frequency can do: distinguishing between two problems that require the same number
+of steps.
+Note that on GSM8K the calibrated baseline is weaker than raw difficulty (maximum as the bar a signal must clear.
+Third, Target 3 is the exception: entropy (3.3 – whatever a
+small-model-only signal knows about the large model’s success appears to be mediated
+by shared query difficulty, with little additional query-specific contribution.
+Routing performance.
+The signal converts into real routing gains
+(Table 3). Accuracy exceeds the random-at-matched-cost baseline at
+every operating point above a
+Replication on an independent sample.
+The knowledge-base experiment of
+Section 7 incidentally profiles a second, disjoint GSM8K sample with the same
+model pair (4). On Target 2 the
+two runs agree to within 6.5, and notably tighter than that floor despite being a harder test,
+since the floor is measured across re-samplings of a fixed item set whereas these two runs
+draw different items. Entropy’s margin over the stronger difficulty baseline is
+Token confidence is not universally anti-informative.
+On GSM8K, neg-logprob
+reaches improves Target 1 (6.5). We take this as evidence that the earlier
+inversion was a property of that benchmark rather than of token confidence in general, and
+as a caution against generalizing fusion results across datasets.
+The cost case does not close, and the reason is structural.
+The accuracy result
+above does not by itself make this configuration deployable. Under the per-generation
+accounting of Section 3.5, routing at the best operating point (3.4 conceals, and it is worth reporting
+separately from signal quality.
+The binding term is 7 examines one such
+remedy, and quantifies what it costs in signal quality.
+6.2 The sample budget: ablating
+7 (costs At : cost The barrier we reported as a property of the method was a hyperparameter
+we had never varied. At
+Table 5 gives all three targets across 6 gives the
+cost-accuracy frontier in full: at
+This ablation’s own 2’s headline 2, and oracle headroom 6.5 rather than a
+discrepancy between the two tables – the ablation was a fresh 2.
+6.3 Synthetic arithmetic: capability gap and prompt sensitivity
+On a synthetic chained-arithmetic ladder (difficulty controlled via operand digit-count
+and operation count), a Qwen2.5-0.5B/Qwen2.5-7B pair [21] showed a real but narrow accuracy
+gap before the prompt fix described in Section 5, and a much larger gap
+afterward. Pre-flight checks (small sample of 10 items, 1 generation each) proved useful
+for catching two degenerate regimes before committing to a full
+6.4 PopQA: escalation is the wrong intervention
+PopQA proved unusable for this study, for a reason worth separating from ordinary
+experimental difficulty. Two effects had to be disentangled.
+First, an extraction/grading mismatch was suppressing measured accuracy by roughly half.
+Our QA pipeline reduced each generation with a last_sentence extractor before
+grading it with a substring alias matcher. But the matcher is designed to find a short
+answer embedded in prose, so extracting the final clause first discards the text it
+was built to search: a response such as “George Rankin was a politician. He served in the
+Australian House of Representatives until 1949.” is graded incorrect, because the
+extracted final sentence omits the answer. Grading the raw generation instead raised
+Gemma-3 12B from
+Second, and decisively, the corrected numbers still leave both models, with zero pre-flight items on which the small model succeeded where
+the large one failed. The dominant failure mode on long-tail PopQA is not small-model
+uncertainty but absent parametric knowledge in both models, exactly as the dataset’s
+design rationale anticipates [3]. Escalation cannot repair an answer
+neither model knows; this is a retrieval problem wearing a routing problem’s clothing. We
+therefore regard PopQA as mis-specified for escalation research rather than as a negative
+result about semantic entropy, and note the general principle: a large small/large
+capability gap is not sufficient: what matters is whether the large model succeeds where
+the small one fails, which is a different quantity.
+6.5 Synthetic arithmetic: three runs, and a null result once controlled
+Section 6.1 gave the headline: on this benchmark a regular expression matches
+semantic entropy, and oracle headroom is needs_escalation
+(needs_escalation for every signal (
+Both are superseded by a properly powered re-analysis. The knowledge-base experiments of
+Section 7 profiled a 7), and the raw difficulty baseline of Section 3.6 is
+reported. We omit the calibrated variant here, unlike on GSM8K: this benchmark’s difficulty
+is lexically recoverable by regex, so raw difficulty is already the genuine zero-cost
+deployable competitor the calibrated baseline exists to approximate elsewhere, and adding
+it would re-estimate a shape that is not in question on this benchmark rather than add a
+harsher bar.
+Five findings follow, four of which revise claims made earlier in this paper.
+The central claim strengthens.
+Semantic entropy separates the fair target at
+AUROC
+Token confidence is anti-informative, and the pilot figure does not replicate.
+Token neg-logprob falls below chance in all four measurements, against both targets and in
+both datasets. The
+The fusion question resolves.
+Section 6.7 reported that fusing
+neg-logprob into the combined score hurt performance, and noted that we lacked a principled
+account of when fusion helps versus hurts. Table 7 supplies one for this
+setting: the fused component is itself anti-correlated with the target, so an equal-weight
+combination necessarily degrades entropy alone – as observed (avg_neg_logprob averages
+surprise over tokens, and harder items elicit longer chain-of-thought containing more
+highly-predictable connective tokens, which lowers mean per-token surprise precisely where
+the answer is least reliable. We flag this as a hypothesis with a direct test (correlating
+the signal against ground-truth difficulty) rather than an established result.
+Live entropy does predict large-model failure, contradicting our earlier
+claim.
+On Target 3, live semantic entropy reaches AUROC no information about large-model behavior; that is too strong. The
+correlational pathway anticipated in Section 3.3 – shared query difficulty
+influencing both models – is not marginal but substantial, recovering most of the
+discrimination that cached large-model outcomes achieve (Section 7). The
+defensible claim is that retrieval predicts large-model success better, not that live
+sampling cannot do it at all.
+The difficulty baseline eliminates the synthetic result entirely.
+Applying the
+control of Section 3.6 to these datasets is decisive. Scoring the
+benchmark’s ground-truth difficulty directly as a routing signal gives Target 2 AUROC
+better (
+The difficulty of an item on this benchmark is its operand digit count times its operation
+count, both readable from the question string by a regular expression. Ten stochastic
+generations and
+We report this as a null result for the synthetic benchmark specifically, not for semantic
+entropy: on GSM8K the same signal beats the same baseline by 6.1). The lesson is about benchmark construction. A synthetic task with
+a parameterized difficulty ladder makes difficulty a surface feature of the input by
+design, which hands any difficulty-correlated signal an unearned result and makes the
+benchmark unable to distinguish a good uncertainty estimator from a difficulty regex. This
+failure is invisible without the control, and it coexisted in our data with the headroom
+failure described below – two independent reasons the same experiments could not have
+supported the conclusion we initially drew from them.
+A precondition we should have checked first.
+On these datasets the oracle
+router reaches perfect router gains
+7 shows requires
+6.6 Why the two targets diverge
+The central conceptual finding of this work is that needs_escalation is an unfair
+evaluation target for any signal computed solely from the small model’s own behavior.
+Consider the negative class (needs_escalation = false) in the its own difficulty with
+the query, not whether a specific other model would resolve that difficulty. When the
+“both wrong” subpopulation is large (as it was at
+This reframing is consistent with the AUROC results throughout the paper: strong
+performance against Target 2 and weak performance against Target 1 throughout the synthetic
+runs of Section 6.5. The harm/waste
+diagnostics do not follow the same clean pattern across scales: they were near-zero at
+6.7 A learned alternative: the confidence-gated router
+A companion codebase developed by the present authors, using an independent
+implementation, applied a proper train/calibration/test methodology (rather than a single
+full-dataset pass) and added a learned hidden-state probe on top of semantic entropy,
+trained directly on needs_escalation using the small model’s
+mid-layer hidden states (layers 8–16, ensembled, strongly [20], this raised AUROC
+against needs_escalation from a semantic-entropy baseline of 8), and routed accuracy from
+This result is compatible with, rather than contradictory to, the negative finding of
+Section 6.5: it demonstrates that a fixed, parameter-free signal cannot
+reliably predict needs_escalation at scale, but a signal with a learned component,
+explicitly trained against that exact label on internal model representations, can
+recover meaningful separation that entropy and log-probability alone cannot reach.
+The final iteration’s conformal calibration gate [23] adds a
+distribution-free coverage guarantee on the escalation decision rather than changing its
+ranking, which is why it leaves AUROC and ACC@30 unchanged from iteration 5
+(Table 8).
+Notably, this independently-implemented pipeline reported the same pattern under its
+original (pre-calibration-split) methodology: fusing neg-logprob into the combined score
+hurt performance relative to entropy alone, without the specific figures preserved for
+this run. This qualitatively corroborates our Section 6.5,
+), showed
+the opposite. We do not yet have a principled account of when fusion helps versus hurts;
+the balance of evidence suggests it should be validated per dataset/model pair rather than
+assumed either way.
+As explained in Section 3.5, the
+7 Knowledge-Base Retrieval: A Complementary, Cheaper Signal
+The signals evaluated so far all require live profile a held-out set of queries once with the full expensive
+pipeline (samples, clustering, entropy, and a live call to the large model to obtain
+ground truth), cache the results in a knowledge base, and at inference time retrieve the
+7.1 Mechanism and an early methodological hazard
+Each cached entry stores its embedding, entropy statistics, and outcome labels
+(correct_small, correct_large, needs_escalation). At query time, a
+new item is embedded once, its below chance – an
+inversion, not merely noise. Both incidents were caught only because neighbor similarity
+collapsed to noise-level values; a runtime warning was subsequently added to flag this
+condition automatically.
+7.2 A structural asymmetry between the two signals
+Live semantic entropy is computed purely from the small model’s own samples and therefore
+carries no direct information about how the large model would behave on a new query.
+Knowledge-base retrieval is different: its cached neighbors carry real, ground-truth
+correct_large outcomes from build time, obtained precisely because the large model
+was called during profiling. Target 1 is therefore not equally hard for the two
+signals – retrieval has a direct channel to the quantity the label depends on, and live
+sampling has only an indirect one.
+We initially stated this asymmetry more strongly, as live entropy being
+structurally unable to say anything about large-model behavior. The 6.5 show that this was wrong: live entropy predicts
+large-model failure at AUROC 3.3. Retrieval’s advantage is
+therefore quantitative rather than categorical, and the comparison below should be read in
+that light.
+To isolate this capability directly, we evaluate against Target 3
+(Section 3.3): correct_large alone, i.e. will the large model
+succeed on this query? We predict it via a similarity-weighted vote over neighbors’ cached
+correct_large labels. Live entropy has no analogous prediction for this target –
+it never touches the large model for a new query – so Target 3 is knowledge-base-only by
+definition.
+7.3 Results: a weaker signal at a price the strong one cannot meet
+We evaluated the same retrieval pipeline on two benchmarks. On synthetic arithmetic
+(9).
+Target 3 collapses from
+On synthetic arithmetic, retrieval
+predicted large-model success almost as well as any signal in this paper; on GSM8K it is
+indistinguishable from chance. Target 1 reverses as well – live entropy now outperforms
+retrieval (
+The collapse was predicted in advance, and identifies the mechanism.
+Before
+running GSM8K we probed the synthetic knowledge base by predicting each cached item’s
+difficulty leave-one-out from its neighbors’ difficulty, using the same similarity-weighted
+vote the KB uses for outcomes. It recovered difficulty at Spearman 3.6 – an estimate available, we showed, without any embedding
+at all.
+GSM8K removes the mechanism. Its difficulty is the number of calculation lines in the
+reference solution (Section 3.6), a property of the answer rather
+than a lexical feature of the question, so no embedding of the question text can recover it
+the way digit-and-operator counts are recoverable on the synthetic ladder. Running the same
+probe on the GSM8K knowledge base confirms this directly:
+Signal quality is not the only axis, and on this model pair it is not the binding
+one.
+Read as a contest, Table 9 says live sampling wins on GSM8K. Read
+against the cost constraint left open in Section 6.1, it says something else.
+Live entropy must pay more expensive than calling the large model every time,
+however good its signal. Retrieval replaces those 10).
+Retrieval’s
+The last two rows are the comparison that matters for retrieval’s defense: at essentially
+identical cost (
+The difficulty baselines are not policies, and on GSM8K they are not buildable.
+Retrieval’s Target 2 score (
+On the synthetic ladder, difficulty is operand digit count times operation count. A regular
+expression over the question string recovers it exactly, at no cost, before any model is
+called. There the baseline is a competitor: a router built on it could be deployed
+tomorrow, and a signal that merely matches it is redundant.
+On GSM8K, difficulty is the number of calculation lines in the reference solution
+(Section 3.6). Obtaining it requires the solution – and a system that
+already possessed the solution would have no reason to route the query at all. The baseline
+is therefore circular as a policy: it consumes the very output the router exists to produce.
+The calibrated variant is more privileged still, since it additionally requires the graded
+outcomes of neighboring items, which is to say knowledge of whether the small model
+answered them correctly. Neither quantity is available at inference under any budget, which
+is why neither appears as a row in Table 10: they are not slower or more
+expensive alternatives, they are not alternatives.
+What they remain is an upper bound – the accuracy a router could reach if difficulty
+were handed to it for free – and that is the role in which we use them throughout. A signal
+falling well short of the bound has room to improve; a signal matching it has extracted what
+difficulty affords. On this benchmark retrieval reaches that bound using only an embedding of
+the question, which is information a deployed system actually has. The correct reading of
+A frontier rather than a winner.
+The honest summary is that the two methods
+occupy different points on a cost–quality frontier, and that neither dominates. Live
+sampling buys the strongest signal in this paper (
+The gap between 6.7 is the natural candidate for closing it, since a forward pass over
+hidden states also avoids that term while retaining access to the model’s own computation on
+the specific query; Section 8 develops this and related directions.
+One limitation is resolved, in retrieval’s favour.
+We had noted that scoring the
+knowledge base on Target 2 using its escalation score – a vote over neighbors’
+needs_escalation labels – might understate it, since live entropy is scored on its
+native quantity. Implementing a dedicated vote over neighbors’ correct_small
+labels shows the concern is unfounded:
+A caveat on thresholds.
+On GSM8K the knowledge base’s binary escalation
+decisions, taken at the default score threshold of below the 6.1, not inherited from a default, and threshold-free and
+thresholded metrics should both be reported.
+7.4 Limitations of the retrieval result
+The GSM8K result above supersedes the synthetic one, and resolves two of the three caveats
+we had attached to the latter. The Target 2 scoring concern is closed: a dedicated
+small-failure vote differs from the escalation score by
+Three limitations remain. First, both retrieval evaluations are single runs (6.5). The synthetic-to-GSM8K collapse on Target 3 (0.908 -> 0.518) is
+far too large to be noise, but the smaller GSM8K differences – Target 1’s
+Second, while the difficulty probe now confirms the mechanism on both benchmarks
+(
+Third, the retrieval approach assumes queries arrive from a distribution the knowledge base
+covers, and neither benchmark tests the regime where that fails. On synthetic, mean
+neighbor similarity sat near
+8 Future Work
+8.1 Retrieval keys that encode failure, not surface form
+The clearest direction this work points to is that the retrieval key is the wrong
+object. Our knowledge base embeds the question text with a general-purpose language model
+and retrieves by cosine similarity, which asks: what other questions look like this
+one? What a router actually needs is: what other questions does this model fail on in
+the same way? These coincide only when surface form happens to track failure – which is
+exactly the condition our difficulty probe measures, and exactly the condition that held on
+synthetic arithmetic (objective: a good retrieval key is one whose neighborhoods are predictive of
+outcomes, and the probe measures precisely that property, at no model cost, before any
+routing experiment is run. It can therefore be used to select or train keys prospectively.
+We see four candidate directions.
+Learned keys trained on outcomes.
+Rather than adopting an off-the-shelf
+embedding, one can train an encoder so that items with the same outcome are close and items
+with different outcomes are far apart – standard metric learning, with
+correct_small (or needs_escalation) as the supervision signal, over the same
+profiled corpus the knowledge base already requires. The profiling pass that builds the
+knowledge base yields exactly the labeled data this needs, so the training set is free once
+the knowledge base exists. The risk is overfitting a small corpus, and the appropriate check
+is the probe itself applied to a held-out split.
+Keys drawn from the small model’s own state.
+A question embedding describes the
+question; it does not describe what this model does when confronted with it. Two
+arithmetic problems of identical surface form can sit on opposite sides of a model’s
+competence boundary, and no encoder of the question text can separate them. The small
+model’s hidden states at the point of answering do carry that information – this is
+precisely why the learned probe of Section 6.7 outperforms fixed statistics –
+and they are obtainable from a single forward pass, preserving the cost advantage that makes
+retrieval viable (Section 7). Using hidden states as retrieval keys rather than
+as probe inputs would combine the two lines of work in this paper: the probe’s access to
+model-internal signal with retrieval’s access to cached large-model outcomes.
+Explicit task-type and difficulty features.
+Retrieval need not operate in a
+single undifferentiated space. Partitioning by task type first – arithmetic versus
+multi-hop factual versus commonsense – and retrieving within a partition would prevent the
+coverage failure we could not test (Section 7.4), where a novel task type
+matches nothing meaningful yet still returns confident neighbors. Cheap explicit features
+are also available and unexploited: quantity count, operation types, entity rarity, syntactic
+depth. On GSM8K these would not recover the answer-derived reasoning-step count, but they
+need not: they need only correlate with it well enough to make neighborhoods informative,
+and the probe provides a direct, zero-cost measure of whether a given feature set achieves
+that.
+Hybrid keys using partial generation.
+The 3.5) is driven by generating 7 gives an explicit budget for how much such a prefix
+may cost before the advantage over live sampling is lost.
+8.2 Closing the signal gap
+The gap between live entropy and retrieval on GSM8K (
+8.3 Ablations and validation we did not run
+Two parameters were fixed throughout and never varied: sampling temperature (6.2); both remaining parameters
+admit cheap sensitivity analyses on the existing pipeline.
+Separately, and more concretely: the knowledge-base profiling runs behind
+Table 9 and Table 10 did not preserve per-item scores, so
+the AUROC figures there – including the synth72 search log of
+Section 6.7 are reported as point estimates for unrelated reasons and were never
+bootstrapped either). Re-running that profiling pass with per-item
+scores retained, so a 9).
+Our positive result also rests on one dataset and one model pair. It replicates across two
+disjoint GSM8K samples, but whether it transfers to another reasoning family, or to a model
+pair with a different competence relationship, is untested – and the reversals documented
+in Section 9 give ample reason not to assume it does.
+Finally, the mechanism relating embedding–difficulty correlation to retrieval performance
+rests on two points (
+8.4 Beyond a fixed
+Several of this paper’s design choices were fixed for tractability rather than because they
+are the right choice in general, and each suggests a direction we did not pursue.
+Adaptive sample budgets. We use a fixed 6.2, but still fixed within any one configuration). Most of the
+3.5 without the fixed-
+A three-way decision. Our router chooses between answer-with-small and
+escalate-to-large. A middle option – decline to answer at all – is standard in selective
+prediction [11] and would let the router abstain on queries where
+neither model is likely to be right (the both-wrong population that collapses several of
+this paper’s targets toward chance, Section 6.6), rather than being forced
+to pick one of two models that both fail.
+Multi-tier cascades. We test a single small/large pair throughout. A cascade with more
+than two tiers would let a query escalate incrementally, and the oracle-headroom and
+cost-overhead arguments of this paper apply at each tier boundary, not just once.
+Router portability. We do not test whether a router (fixed-threshold or learned)
+trained for one small/large pair transfers when either model is swapped for a different one
+of similar capability. If it does not, a router’s practical cost includes retraining for
+every model-pair change, which the cost accounting in this paper does not charge for.
+A self-updating knowledge base. Section 7’s knowledge base is a fixed,
+one-time profiling pass over
+9 Discussion
+Semantic entropy is a usable escalation signal, but establishing that took three benchmarks
+and the repeated discovery that our own positive results were artifacts. A fourth check
+corroborates the same conclusion under a different method: an independently implemented
+confidence-gated probe, trained on a separate 72-item synthetic benchmark
+(Section 6.7), recovered most of the achievable gain over always-small using
+semantic entropy as its base signal. The generalisable content of this paper is the set of
+controls that separated the two.
+Report the target explicitly.
+Target 1 (does escalation help) and Target
+2 (is the small model wrong) differ by more than
+Report a difficulty baseline.
+This is the control we most regret omitting. On
+synthetic arithmetic a regex over the question matched semantic entropy exactly, converting
+our strongest result into a null one; on GSM8K entropy beats the same baseline by
+Check headroom before spending compute.
+A benchmark can exhibit a wide
+capability gap and still leave a perfect router
+Cost the sampling overhead honestly.
+Normalizing the
+On generalizing across datasets.
+Three of our findings reversed between
+benchmarks, which is the most uncomfortable result in this paper. Token confidence was below
+chance on synthetic arithmetic and above it on GSM8K; fusing it degraded entropy in the first
+case and improved Target 1 in the second; and retrieval-based prediction of large-model
+success went from
+The retrieval case is the one where we can say what the benchmark contributed. Its
+difficulty was lexically recoverable, embedding similarity therefore encoded difficulty, and
+neighbor voting reduced to difficulty-conditioned outcome frequency – an estimator our own
+difficulty-calibrated baseline computes without any embedding. That the probe forecast the
+collapse before we ran GSM8K is, to us, the clearest argument for reporting these controls
+by default.
+Limitations.
+Our positive result rests on one dataset and one model pair. It
+does replicate across two disjoint samples of that dataset (6.2) but not the
+NLI entailment threshold 7 additionally depends on the profiling and evaluation sets being
+disjoint, which we verify by question-string comparison but which is weaker than sampling
+them independently. The knowledge-base AUROC figures in Table 9 and
+Table 10, including the 8. Finally, the failure
+modes cataloged here are the ones we happened to detect; the reason we present them as a
+methodological contribution is precisely that each was, for some period, invisible in
+results that looked reasonable.
+Acknowledgments
+This report synthesizes an iterative empirical investigation conducted across two
+model pairs (Qwen2.5, Gemma-3), three reported benchmarks (synthetic arithmetic, GSM8K,
+PopQA) plus TriviaQA and TruthfulQA loaders implemented but not run for this study, and two
+independent codebases (a single-pass evaluation harness and a train/cal/test iterative
+research loop).
+References
+[1]
+Farquhar, S., Kossen, J., Kuhn, L., & Gal, Y. (2024).
+Detecting hallucinations in large language models using semantic entropy.
+Nature.
+[2]
+Wang, X., Wei, J., Schuurmans, D., Le, Q., Chi, E., Narang, S., Chowdhery, A., & Zhou, D. (2023).
+Self-consistency improves chain of thought reasoning in language models.
+International Conference on Learning Representations (ICLR).
+[3]
+Mallen, A., Asai, A., Zhong, V., Das, R., Khashabi, D., & Hajishirzi, H. (2023).
+When not to trust language models: Investigating effectiveness of parametric and
+non-parametric memories.
+Proceedings of the 61st Annual Meeting of the Association for Computational
+Linguistics (ACL).
+[4]
+Kuhn, L., Gal, Y., & Farquhar, S. (2023).
+Semantic uncertainty: Linguistic invariances for uncertainty estimation in natural
+language generation.
+International Conference on Learning Representations (ICLR).
+[5]
+Soiffer, D., Kolawole, S., & Smith, V. (2025).
+Semantic agreement enables efficient open-ended LLM cascades.
+Proceedings of the 2025 Conference on Empirical Methods in Natural Language
+Processing: Industry Track (EMNLP), pp. 2499–2537.
+[6]
+Kolawole, S., Dennis, D., Talwalkar, A., & Smith, V. (2025).
+Agreement-based cascading for efficient inference.
+Transactions on Machine Learning Research.
+[7]
+Gupta, N., Narasimhan, H., Jitkrittum, W., Rawat, A. S., Menon, A. K., & Kumar, S. (2024).
+Language model cascades: Token-level uncertainty and beyond.
+International Conference on Learning Representations (ICLR).
+[8]
+Chen, L., Zaharia, M., & Zou, J. (2024).
+FrugalGPT: How to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research.
+[9]
+Ong, I., Almahairi, A., Wu, V., Chiang, W.-L., Wu, T., Gonzalez, J. E., Kadous, M. W.,
+& Stoica, I. (2025).
+RouteLLM: Learning to route LLMs from preference data.
+International Conference on Learning Representations (ICLR).
+[10]
+Aggarwal, P., Madaan, A., Anand, A., et al. (2024).
+AutoMix: Automatically mixing language models.
+Advances in Neural Information Processing Systems (NeurIPS).
+[11]
+Geifman, Y., & El-Yaniv, R. (2017).
+Selective classification for deep neural networks.
+Advances in Neural Information Processing Systems (NeurIPS).
+[12]
+Yue, M., Zhao, J., Zhang, M., Du, L., & Yao, Z. (2024).
+Large language model cascades with mixture of thought representations for
+cost-efficient reasoning.
+International Conference on Learning Representations (ICLR).
+[13]
+Ding, D., Mallick, A., Wang, C., Sim, R., Mukherjee, S., Ruhle, V., Lakshmanan, L. V. S., & Awadallah, A. H. (2024).
+Hybrid LLM: Cost-efficient and quality-aware query routing.
+International Conference on Learning Representations (ICLR).
+[14]
+Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C., & Schulman, J. (2021).
+Training verifiers to solve math word problems.
+arXiv:2110.14168.
+[15]
+Joshi, M., Choi, E., Weld, D. S., & Zettlemoyer, L. (2017).
+TriviaQA: A large scale distantly supervised challenge dataset for reading comprehension.
+Proceedings of the 55th Annual Meeting of the Association for Computational Linguistics (ACL).
+[16]
+Lin, S., Hilton, J., & Evans, O. (2022).
+TruthfulQA: Measuring how models mimic human falsehoods.
+Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (ACL).
+[17]
+He, P., Liu, X., Gao, J., & Chen, W. (2021).
+DeBERTa: Decoding-enhanced BERT with disentangled attention.
+International Conference on Learning Representations (ICLR).
+[18]
+Holtzman, A., Buys, J., Du, L., Forbes, M., & Choi, Y. (2020).
+The curious case of neural text degeneration.
+International Conference on Learning Representations (ICLR).
+[19]
+Chow, C. K. (1970).
+On optimum recognition error and reject tradeoff.
+IEEE Transactions on Information Theory, 16(1), 41–46.
+[20]
+Gemma Team, Google DeepMind. (2025).
+Gemma 3 technical report.
+arXiv:2503.19786.
+[21]
+Qwen Team. (2024).
+Qwen2.5 technical report.
+arXiv:2412.15115.
+[22]
+Efron, B., & Tibshirani, R. J. (1993).
+An Introduction to the Bootstrap. Chapman & Hall.
+[23]
+Angelopoulos, A. N., & Bates, S. (2021).
+A gentle introduction to conformal prediction and distribution-free uncertainty quantification.
+arXiv:2107.07511.

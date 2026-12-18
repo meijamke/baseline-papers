@@ -1,0 +1,1241 @@
+AIM: Adaptive Interaction in Multi-Agent Debate
+for Multimodal LLM Inference
+Wei Fan
+Affiliation: Virginia Tech
+Email: fanwei@vt.edu
+JinYi Yoon
+††thanks: Corresponding authors
+Affiliation: Inha University
+Email: jinyiyoon@inha.ac.kr
+Bo Ji11footnotemark:
+1
+Affiliation: Virginia Tech
+Email: boji@vt.edu
+Abstract
+Multi-Agent Debate (MAD) improves reasoning on multimodal tasks, but its accuracy and token efficiency depend on how agents interact during debate. A largely overlooked design choice is which interaction modalities agents use to exchange evidence. Existing methods rely on fixed text- or graph-based interaction, which fails to convey fine-grained multimodal evidence and thus degrades accuracy while inflating token cost due to verbose descriptions. To address this, we propose Adaptive Interaction in Multi-Agent Debate (AIM), an adaptive routing framework that dynamically selects the optimal modality combination for inter-agent interaction in multimodal MAD. Beyond text and graph, AIM introduces task-dependent modality interaction, where agents exchange targeted regions of interest from the task-specific multimodal input, such as image regions, audio segments, or spatio-temporal video clips. To determine the best combination for each instance, AIM first generates a structured baseline response and extracts interpretable routing features that capture which evidence the instance requires, how confident the baseline agent is, and how much new evidence each modality would add beyond the baseline response. A lightweight router then uses these routing features to select a modality combination that avoids both under-fusion (i.e., agents miss decisive evidence) and over-fusion (i.e., redundant modalities inflate token cost) risks. Through extensive experiments across all eight multimodal question-answering (QA) benchmarks, spanning Visual-QA (VQA), Audio-QA, and Video-QA, AIM achieves the highest accuracy. This gain is twofold: combining interaction modalities improves accuracy over the best single-modality baseline by up to 6.4%; while the most accurate fixed combination differs across benchmarks, AIM still performs the best on all benchmarks, achieving additional accuracy improvement of up to 4.2% and reducing token cost by up to 53.4%. Our code is available at https://github.com/Fanwei100/AIM.
+1 Introduction
+Multi-Agent Systems (MAS) enhance the reasoning capabilities of Large Language Model (LLM)-based agents through collaboration, critique, and iterative refinement [1, 2, 3, 4, 5]. Recent work extends MAS to multimodal question-answering (QA) tasks, such as Visual-QA (VQA) [6, 7], Audio-QA [8], and Video-QA [9, 10], where agents jointly reason over language and non-textual inputs (e.g., image, audio, or video). These tasks enable a wide range of real-world applications, such as medical image interpretation [11], speech emotion recognition in mental health monitoring [12], and autonomous driving [13]. Among various MAS paradigms, we focus on Multi-Agent Debate (MAD), a popular approach in which agents iteratively critique and refine each other’s responses [14, 15, 16].
+Despite its effectiveness, multimodal MAD incurs high token cost, as each agent must process multimodal inputs and propagate a growing history over multiple rounds [14, 15]. Therefore, a key challenge is how to improve the accuracy of multimodal MAD while keeping token costs low.
+A critical but largely overlooked factor driving both accuracy and token cost is the interaction modality, the form in which agents exchange evidence during debate. Existing multimodal MAD systems rely primarily on text-based interaction, where agents exchange natural-language rationales and critiques [17]. One recent approach explores graph-based interaction, which encodes objects and their spatial or semantic relationships using graphs [18]. Despite structural differences, both modalities essentially reduce evidence to text, making them inherently lossy when representing multimodal information (e.g., an image, an audio segment, or a video clip). When a question hinges on a small region of an image, a subtle acoustic cue, or a brief temporal event in a video clip, text or graph descriptions can miss decisive details while adding verbose explanations that increase token cost. This raises a key question: how should agents select the most appropriate interaction modality for exchanging evidence? We explore this question motivated by the following three observations.
+First, task-dependent modality interaction is more effective than text or graph. Certain task-specific evidence, such as visual details or acoustic cues, is often more faithfully conveyed in its original modality than a textual or graph-based description. Motivated by the finding that providing targeted visual regions to single reasoning agents improves VQA accuracy [19, 20], we introduce task-dependent modality interaction, where agents directly exchange targeted Regions of Interest (RoIs) from the original multimodal input (e.g., image, audio, or video). Specifically, agents share image RoIs for VQA, audio segments for Audio-QA, and video spatio-temporal clips for Video-QA. Our preliminary experiments show that task-dependent interaction consistently outperforms both text-only and graph-only interaction across all three task families (see Insight 3).
+Second, multimodal interaction provides complementary evidence that improves reasoning. While task-dependent interaction is proven effective, it alone may not capture all the evidence needed for accurate reasoning, since each modality contributes distinct information. For example, text preserves reasoning context, graph highlights structured relations, and task-dependent interaction exposes the original multimodal evidence. We therefore consider multimodal interaction, which selects one or more modalities from the set of text, graph, and task-dependent modalities.
+We observe that combining multiple modalities further improves accuracy and can even reduce token cost by replacing long descriptions with more targeted evidence exchange and requiring fewer debate rounds to reach an answer. However, activating all modalities available is often inefficient, since it introduces redundant evidence and substantially increases token cost without consistent accuracy gain (see Insight 3).
+Third, the best modality combination varies across instances, motivating adaptive selection.
+A fixed modality combination is often insufficient as different questions demand different types of evidence. The best combination depends on the type of question, the demands of reasoning, and the available multimodal cues. These observations motivate adaptive modality selection for each instance (see Insight 3). Specifically, adaptive modality selection routes each instance to one modality combination before the debate begins. However, realizing such modality routing introduces two key challenges.
+(C1) How to efficiently extract informative routing signals from the initial response of a baseline agent?
+These signals must capture the question’s evidence requirements, the baseline answer’s uncertainty, and the value of each modality, without repeated sampling or extra LLM queries.
+(C2) How to design a routing mechanism that identifies the optimal modality combination for accurate and efficient inference? The mechanism must guard against two complementary risks: (i) under-fusion: the selected combination misses decisive evidence and induces hallucination; (ii) over-fusion: extra modalities add little gain but increase token cost without proportional accuracy improvement.
+To address these challenges, we propose Adaptive Interaction in Multi-Agent Debate (AIM), which, to the best of our knowledge, is the first adaptive routing framework that dynamically selects the interaction modality in multimodal MAD. We summarize our main contributions as follows:
+First, we present a systematic study of effective inter-agent interaction in multimodal MAD and identify interaction modality as a key design choice. We introduce task-dependent modality interaction as an effective modality beyond text and graphs and motivate adaptive modality selection by the instance-dependent nature of the optimal modality combination.
+Second, we propose AIM to address (C1) and (C1) (see Fig. 2). For (C1), we design a structured modality-routing prompt (Phase \small1⃝) that elicits routing signals from a single baseline agent, and extract interpretable routing features (Phase \small2⃝) that characterize under-fusion and over-fusion risks. For (C1), we design an adaptive modality router (Phase \small3⃝) that selects the modality combination with high accuracy at the lowest token cost per instance. For Audio-QA and Video-QA, we also introduce temporal compression to further reduce token cost and improve accuracy.
+Third, our evaluation results show that AIM achieves the highest accuracy on all eight benchmarks spanning VQA, Audio-QA, and Video-QA. This gain is twofold: combining interaction modalities improves accuracy over the best single-modality baseline by up to 6.4%; while the most accurate fixed combination differs across benchmarks (AIM still performs the best on all benchmarks, achieving additional accuracy improvement of up to 4.2% and reducing token cost by up to 53.4%.
+2 Related Work
+We categorize the most relevant literature into two groups and then position our work relative to both.
+Multimodal MAD.
+Multi-agent reasoning has been extended from text-only to multimodal tasks, including VQA [6, 7], Audio-QA [8], Video-QA [9, 10], document understanding [21, 22], medical multimodal VQA [23, 24], and multimodal misinformation detection [25, 26]. Within this broader paradigm, MAD has emerged as a structured reasoning scheme in which agents iteratively critique and refine each other’s responses, often improving multimodal reasoning quality [1, 27, 15]. Existing multimodal MAD studies fall into two directions. Accuracy-driven methods enrich the debate process to improve answer quality. For example, BDoG introduces graph-based interaction alongside text [18], DART recruits specialized visual tools based on agent disagreement [20], and WISE employs heterogeneous expert debaters [28]. Efficiency-driven methods aim to reduce token cost. For instance, Cross-Modal Memory Compression converts long debate histories into compact visual representations [29], iMAD selectively triggers debate only when it is beneficial [14], and ConSensus replaces iterative debate with single-round interaction [30].
+Modalities for Agent Interaction.
+The effectiveness of multi-agent collaboration depends heavily on the interaction modality through which agents exchange information. Most multimodal systems rely on natural-language transcripts. COMMA benchmarks this text-centric paradigm, showing that text-only interaction is prevalent but struggles to preserve fine-grained multimodal evidence in complex multimodal tasks [17]. To address this, recent work explores alternative interaction modalities.
+BDoG introduces blueprint graphs for structured spatial and relational grounding in VQA [18], and SpeechAgents shows that native speech and audio signals can function directly as inter-agent messages in audio-centric domains [31]. Beyond text, graph, and audio interaction, a separate line of work explores latent-space interaction. Methods such as Interlat [32] and LatentMAS [33] directly pass hidden representations between agents to reduce information loss. However, latent interaction requires access to the underlying model’s hidden states and weights, making it incompatible with black-box APIs (e.g., GPT, Gemini, and Claude). Although text, graph, and audio interactions have been considered, it remains largely unexplored how to effectively exchange original multimodal evidence between agents. Moreover, existing methods typically use a fixed interaction modality in advance rather than dynamically selecting the modality for each instance.
+Position of Our Work.
+Our work addresses a central design problem in multimodal MAD: How to design inter-agent interaction so that the system achieves high accuracy while remaining token-efficient? Our work is orthogonal to prior accuracy-driven and efficiency-driven multimodal MAD methods. One can retain these agent designs, debate schedules, and history-compression strategies while adopting our adaptive modality interaction. Unlike methods with fixed interaction designs or white-box latent interaction, our framework operates entirely in the prompt space and is compatible with both white-box and black-box LLM agents. We aim to dynamically select the interaction modality for each instance to improve accuracy while remaining token-efficient.
+3 Key Insights
+The interaction modality affects both accuracy and token cost in multimodal MAD. In this section, we present three key insights that motivate the design of AIM: (i) task-dependent modality interaction improves accuracy; (ii) combining modalities further improves both accuracy and token efficiency; (iii) the best
+modality combination varies across instances, motivating adaptive modality selection.
+Insight 1: Task-dependent modality interaction is more effective than text or graph for multimodal MAD.
+In many multimodal reasoning tasks, decisive evidence resides in a specific part of the original input, such as an image region in VQA, an audio segment in Audio-QA, or a spatio-temporal clip in Video-QA. We propose task-dependent modality interaction, where agents exchange targeted RoIs from the original multimodal input (e.g., image, audio, or video) during debate. As shown in Table 1, task-dependent interaction (the original multimodal evidence improves reasoning. As a VQA sanity check, sharing only raw bounding-box coordinates reduces tokens but causes a substantial accuracy drop, since coordinates do not reveal the visual content inside the region [19]. Thus, the accuracy gain comes from exposing the actual multimodal evidence, not merely pointing to its location. However, the task-dependent modality alone may still miss the evidence that text or graph carries, raising the question of whether combining modalities helps.
+Insight 2: Combining modalities provides complementary evidence, but using all modalities is often wasteful.
+Each modality contributes unique information: text preserves reasoning context, graph highlights structural relationships, and task-dependent modality exposes the original visual, acoustic, or spatio-temporal evidence. Multimodal interaction therefore provides more comprehensive evidence than any single modality. As shown in Table 1, combining modalities improves both accuracy and token efficiency beyond the task-dependent modality alone.
+While multimodal interaction is beneficial, using all modalities at all times may be inefficient. In Table 1, using all modalities may incur high costs without improving accuracy.
+This motivates the need for principled modality-combination selection.
+Insight 3: The best modality combination varies across instances, motivating adaptive selection.
+Although modality-combination selection is essential, no single fixed combination performs best across all instances.
+To illustrate this, we define the best combination for each instance as the correct one with the lowest token cost, or the lowest-cost one if none is correct.
+As shown in Fig. 1 for seven VQA question types,
+the best combination distribution is highly non-uniform: C).
+These observations suggest selecting the modality combination for each instance based on its evidence requirements.
+4 Our Design: AIM
+In this section, we present AIM, an adaptive routing framework that dynamically selects the best modality combination for inter-agent interaction at the instance level. AIM targets three design goals: accuracy improvement, token efficiency, and instance-level adaptivity. To achieve these goals, the modality selection must guard against two risks. The first is under-fusion, where the selected modality combination misses decisive evidence, forcing agents to bridge gaps with unsupported inference that increases hallucination and degrades accuracy. We verify this using FaithScore [34], a widely used hallucination metric (see Section 5.2). As shown in Table 3, single-modality settings yield much lower FaithScores (indicating more hallucination) than richer combinations, suggesting that insufficient modality evidence could be a major source of hallucination in multimodal MAD. The second risk is over-fusion, where additional modalities introduce little new evidence while lengthening prompts and debate histories. This would increase token costs without yielding commensurate improvements in accuracy.
+In Table 1, the full-modality combination often costs more tokens than other combinations without consistently improving accuracy. To avoid both risks, we need to address two challenges: (i) extracting informative routing signals from a single-agent response and (ii) selecting a modality combination that provides sufficient evidence while using necessary modalities only.
+As illustrated in Fig. 2, AIM addresses these challenges through three key designs:
+Phase \small1⃝: structured baseline agent,
+which produces an initial answer with compact uncertainty and per-modality evidence cues, informing downstream routing (Section 4.1);
+Phase \small2⃝: interpretable routing feature extraction, which extracts routing signals from the baseline response to characterize under-fusion and over-fusion risks (Section 4.2);
+Phase \small3⃝: adaptive modality router, which selects the best modality combination and executes the corresponding MAD process (Section 4.3). For Audio-QA and Video-QA, the task-dependent modality has an explicit temporal dimension. Hence, we introduce temporal compression to further reduce token cost and potentially improve accuracy by compressing routed audio segments and video region clips during debate (Section 4.4).
+4.1 Phase \small1⃝: Structured Baseline Agent
+Given an input question AIM prompts a single baseline agent to return a structured JSON response with three components. (i) An initial Chain-of-Thought (CoT) answer with a self-reported confidence score, where the CoT provides the answer with reasoning and the confidence score quantifies its uncertainty. (ii) A self-critique with a missing-evidence statement, stating the strongest reason why the answer could be wrong and what additional information would confirm or refute it. This captures residual uncertainty and the evidence gap that the baseline agent cannot resolve. (iii) Up to task-dependent modality summaries, each describing a candidate region with coordinates normalized to
+4.2 Phase \small2⃝: Interpretable Routing Feature Extraction
+From the structured baseline output, we extract interpretable features in four groups aligned with the two risks. The first three groups detect under-fusion risk: (i) evidence requirement cues include the question type, referenced entities, and missing-evidence statement, which indicate what kind of evidence the question needs, such as spatial/OCR cues for VQA, speech/event cues for Audio-QA, and action/motion cues for Video-QA; (ii) uncertainty cues estimate hallucination risk from the confidence score, self-critique, hedge terms, and whether the CoT grounds its answer in instance-specific evidence rather than generic priors; (iii) task-dependent modality evidence availability cues estimate whether the missing evidence is likely present in the task-dependent input, using region-level signals such as relevance, confidence, entity coverage, and spatial or temporal distribution. The fourth group reduces over-fusion risk: (iv) additional modality gain cues estimate how much useful new evidence each modality would add to the baseline, using signals such as coverage of key entities, relationships, events, or temporal context, overlap with the current baseline reasoning, and whether the evidence is question-relevant. We provide the detailed feature list in Appendix B.
+4.3 Phase \small3⃝: Adaptive Modality Router
+For each question \small2⃝, where
+where Text-based, Graph-based, and task-dependent modality-based interaction, respectively. Depending on the task,
+(i) Correctness and token-cost prediction. For each question
+(ii) Threshold-based correctness filtering. The router only retains candidates whose estimated correctness exceeds a tuned threshold
+This removes clearly implausible candidates so that subsequent pruning and cost-based comparison operate on a reduced and more competitive candidate set. If
+i.e., the modality combination with the highest predicted correctness and thus the most likely to answer correctly among the available options. In this fallback case, the router skips the subsequent steps and directly takes the fallback combination as the final modality routing decision, i.e.,
+(iii) Under-fusion pruning. Threshold-based filtering ensures that every candidate in
+where
+(iv) Over-fusion pruning via token-cost-based final selection. After under-fusion pruning, the remaining candidates in
+If multiple candidates share the same lowest predicted token cost, the router selects the one with the highest predicted correctness probability
+4.4 Temporal Compression for Task-Dependent Interaction Involving Audio or Video
+For Audio-QA and Video-QA, where AIM further decides how much to compress the routed evidence.
+Since LLM agents tokenize audio and video at fixed rates, compressing routed audio segments or video spatio-temporal clips by a factor A).
+Beyond token savings, an appropriate
+5 Evaluation
+We evaluate AIM on eight multimodal QA benchmarks across VQA, Audio-QA, and Video-QA. In the main paper, we compare AIM with all fixed-modality baselines (Section 5.1), analyze its hallucination severity via FaithScore (Section 5.2), and compare AIM with four single-group adaptive routers (Section 5.3). In the appendix, we further provide the feature importance analysis (Appendix B), best combination analysis (Appendix C), latency and cost analyses (Appendix D), ablation studies (Appendix E), cross-LLM-backbone results (Appendix F), and robustness analysis (Appendix G).
+Datasets.
+We train a separate modality router per task family on auxiliary datasets disjoint from all evaluation benchmarks: (i) Visual7W [35] and CLEVR [36] for VQA; (ii) AudioMCQ [37] for Audio-QA; (iii) Video-MME [38] for Video-QA. We use 500 auxiliary instances for VQA and 250 each for Audio-QA and Video-QA. We choose these datasets as they collectively cover diverse question types and modality requirements within each task family.
+We evaluate on eight benchmarks: GQA [39], OKVQA [40], VCR [41], and VQA-v2 [42] for VQA; Clotho [43] and DCASE [44] for Audio-QA; IntentQA [45] and NextQA [46] for Video-QA. We do not use these datasets for router training or threshold tuning (see Appendix A for dataset details).
+Baselines.
+We compare AIM against all seven fixed modality interaction configurations. For single-modality interaction, we include: (i) MAD ([1]: standard text-only MAD; (ii) Graph ([18]: blueprint graph-based interaction; (iii) Task-dependent ([18], (v)
+Metrics.
+We evaluate each method using three metrics:
+(i) answer accuracy (Acc), the correctness of the final answer after debate;
+(ii) average token cost (Tkn), the total input and output tokens per instance, including both the structured baseline response and the subsequent MAD process
+(Appendix D.2); (iii) FaithScore [34], assessing hallucination level, where a higher score indicates better-grounded answers. We also report the latency and training cost of AIM (see Appendix D).
+Implementation Details.
+For LLM-based prompting, we use Gemini 2.5 Flash for the primary results and use GPT-5.4-nano for cross-model evaluations (see Appendix F for details).
+We provide the full MAD protocol, LLM agent configuration, graph interaction details, dataset details, router configurations, feature extraction details, and temporal compression procedures in Appendix A.
+5.1 Main Results
+We compare the accuracy and token efficiency of AIM against all fixed single-modality, two-modality, and full-modality interaction baselines across eight benchmarks.
+Advantage over Fixed Modality Interactions.
+As shown in Table 2, AIM achieves the highest accuracy on all eight datasets with competitive or even lower token costs in most cases. This gain is twofold.
+First, single-modality baselines suffer from under-fusion, and the most accurate fixed multimodal combination improves accuracy over the strongest single-modality baseline (AIM outperforms the most accurate fixed combination on all benchmarks, improving accuracy by up to 4.2%. At the other extreme, the full combination AIM across all eight benchmarks. Specifically, AIM reduces token cost by 14.1%-54.3% alongside accuracy improvements.
+Critically, we find that no single fixed-modality combination is universally dominant. The combination AIM outperforms each of these dataset-specific best combinations, demonstrating its ability to adapt the modality combination to the evidence requirements of each instance rather than relying on a fixed choice. These gains follow from the accuracy-first objective of AIM, which prioritizes answer accuracy and then minimizes token cost among the combinations expected to answer correctly. For example, on OKVQA, the most accurate fixed combination is AIM reaches a higher accuracy of 93.8% while using only 6,775 tokens (30.7% fewer). These results remain consistent across three inference runs and five independent router retraining runs with different random seeds.
+Cross-Task Analysis.
+While under-fusion and over-fusion occur consistently across all three task families, the token cost of the task-dependent configuration AIM selects the modality combination. In VQA and Audio-QA, where AIM frequently includes AIM includes
+5.2 FaithScore Analysis
+To evaluate the severity of under-fusion across modality configurations, we measure FaithScore, which quantifies how well each claim in a generated answer is grounded in the input evidence. The higher scores indicate fewer hallucinated claims [34]. We use FaithScore to detect under-fusion, since insufficient modality evidence forces agents to fill evidence gaps with ungrounded reasoning, which lowers the score. As shown in Table 3, on GQA, the FaithScore of AIM. This indicates that the agents lack grounding and hallucinate, which degrades accuracy. However, FaithScore penalizes any claim not directly grounded in the input, including correct inferences from commonsense or causal reasoning. Sufficient grounding is necessary to avoid harmful hallucination, but maximizing FaithScore beyond that level is undesirable, as it discourages productive inference [47]. This explains why AIM achieves a FaithScore of 0.77 on VQA-v2, marginally below
+FaithScore distributions also vary across task families. VQA and Audio-QA vary widely across combinations (e.g., 0.50-0.72 on GQA and 0.69-0.87 on Clotho). In other words, on these tasks, which modality combination the agents use largely decides how well their answers are grounded in the evidence. Video-QA shows uniformly high scores (e.g., 0.82-0.88 on NextQA), since video combines visual, temporal, and audio information, leaving less room for hallucination. Overall, AIM achieves the highest or tied-highest FaithScore on six of the eight datasets, consistently avoiding under-fusion. On the other two datasets, AIM’s FaithScore is marginally below the per-dataset best but yields higher accuracy, reflecting productive inference rather than evidence insufficiency.
+We provide case studies where FaithScore penalizes correct inferences of AIM (see Appendix I).
+5.3 Comparison with Single-group Adaptive Routers
+To evaluate whether all four groups of routing features are necessary for routing, we compare AIM with four single-group adaptive routers, each of which selects the modality combination from only one type of routing feature.
+Question-type routing decides from what the question asks, confidence-only routing from how confident the baseline agent is in the initial answer, missing-evidence-only routing from what evidence the baseline agent reports missing and whether the task-dependent input contains this evidence, and the cost-aware heuristic from how much new evidence each modality would add. Therefore, each single-group adaptive router uses only part of the routing features, whereas AIM uses all four of them. We provide the exact routing features of each single-group adaptive router in Appendix H.1. For a fair comparison, all routers share the same auxiliary training datasets, LLM backbone, candidate modality combinations, and MAD protocol.
+Comparing Table 4 with Table 2, we find that all four single-group adaptive routers achieve higher average accuracy over the eight benchmarks than the best fixed combination AIM achieves higher or equal accuracy than every single-group adaptive router on all eight benchmarks. Even compared with question-type routing, the most accurate single-group adaptive router, AIM improves the average accuracy by 1.16% and reduces the average token cost by 8.6%. Moreover, the cost-aware heuristic uses fewer tokens than AIM on five benchmarks but results in 2.51% lower average accuracy, which indicates under-fusion. Therefore, the accuracy of AIM comes from using all four groups of routing features rather than from any single group.
+We further evaluate the robustness of AIM and the four single-group adaptive routers under three types of routing-feature perturbations: flipping, masking, and shifting (see Appendix H.2). Specifically, we compare the resulting accuracy degradation across the methods.
+6 Discussion
+Although AIM improves accuracy while remaining token-efficient across VQA, Audio-QA, and Video-QA, it requires a one-time offline training phase per task family. Specifically, training the modality router requires collecting outcomes from all seven modality combinations on auxiliary datasets, which runs the full MAD pipeline seven times per training instance. Despite this upfront cost, the resulting router is lightweight and generalizes to unseen evaluation datasets without additional data collection. This cost could be further reduced through online adaptation.
+AIM can also be extended in two directions. First, adaptive modality interaction may benefit broader multi-agent paradigms beyond MAD, such as collaborative software development [2, 48] and multi-agent document understanding [21], where fixed interaction modalities may also cause under-fusion or over-fusion.
+Second, since current LLM APIs count tokens based on both video duration and frame resolution, jointly optimizing temporal sampling and spatial compression alongside modality selection could further reduce token cost without sacrificing accuracy.
+7 Conclusion
+We presented AIM, an adaptive multimodal MAD framework that selects the best interaction modality combination per instance to improve reasoning accuracy while remaining token-efficient. By generating a structured baseline response, extracting interpretable routing features, and applying a lightweight router, AIM avoids both the risks of under-fusion and over-fusion, and thus provides agents with decisive evidence without redundant modalities. Across eight benchmarks spanning three multimodal task families, AIM achieves the highest accuracy. Combining modalities improves accuracy by up to 6.4% over the best single-modality baseline, and adapting the combination per instance adds up to 4.2% over the most accurate fixed combination of each benchmark with up to 53.4% fewer tokens. Future work will extend adaptive modality interaction to broader multi-agent paradigms and jointly optimize temporal and spatial compression for video.
+Acknowledgments
+We sincerely thank the anonymous reviewers of NeurIPS 2026 for their constructive comments and suggestions. This research was supported in part by the Commonwealth Cyber Initiative (CCI) and the National Research Foundation of Korea (NRF) grant funded by the Korea government (MSIT) (No. RS-2026-25602748).
+References
+[1]
+T. Liang, Z. He, W. Jiao, X. Wang, Y. Wang, R. Wang, Y. Yang, S. Shi, and Z. Tu (2024)
+Encouraging divergent thinking in large language models through multi-agent debate.
+In Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing,  Y. Al-Onaizan, M. Bansal, and Y. Chen (Eds.),
+Miami, Florida, USA, pp. 17889–17904.
+External Links: Link,
+Document
+Cited by: §1,
+§2,
+§5.
+[2]
+S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, J. Wang, C. Zhang, Z. Wang, S. K. S. Yau, Z. Lin, L. Zhou, C. Ran, L. Xiao, C. Wu, and J. Schmidhuber (2024)
+MetaGPT: meta programming for a multi-agent collaborative framework.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§6.
+[3]
+Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu, A. H. Awadallah, R. W. White, D. Burger, and C. Wang (2024)
+AutoGen: enabling next-gen LLM applications via multi-agent conversations.
+In First Conference on Language Modeling,
+External Links: Link
+Cited by: §1.
+[4]
+A. Tillmann (2025)
+Literature review of multi-agent debate for problem-solving.
+arXiv preprint arXiv:2506.00066.
+Cited by: §1.
+[5]
+C. Hsu, D. Buffelli, J. McGowan, F. Liao, Y. Chen, S. Vakili, and D. Shiu (2025)
+Group think: multiple concurrent reasoning agents collaborating at token level granularity.
+arXiv preprint arXiv:2505.11107.
+Cited by: §1.
+[6]
+B. Jiang, Z. Zhuang, S. S. Shivakumar, D. Roth, and C. J. Taylor (2024)
+Multi-Agent VQA: Exploring Multi-Agent Foundation Models in Zero-Shot Visual Question Answering.
+External Links: Link
+Cited by: §1,
+§2.
+[7]
+Z. Hu, P. Yang, B. Li, and Z. Wang (2024)
+Multi-agents based on large language models for knowledge-based visual question answering.
+ArXiv abs/2412.18351.
+External Links: Link
+Cited by: §1,
+§2.
+[8]
+X. Zhifei, M. Lin, Z. Liu, P. Wu, S. Yan, and C. Miao (2025)
+Audio-reasoner: improving reasoning capability in large audio language models.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing,  C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng (Eds.),
+Suzhou, China, pp. 23829–23851.
+External Links: Link,
+Document,
+ISBN 979-8-89176-332-6
+Cited by: §1,
+§2.
+[9]
+A. Kamboj, G. Kumar, K. Holden, M. Saravanan, and P. Narayana (2025)
+A multi-agent reasoning framework for video question answering.
+In Workshop on Scaling Environments for Agents,
+External Links: Link
+Cited by: §1,
+§2.
+[10]
+N. Kugo, X. Li, Z. Li, A. Gupta, A. Khatua, N. Jain, C. Patel, Y. Kyuragi, Y. Ishii, M. Tanabiki, K. Kozuka, and E. Adeli (2025)
+VideoMultiAgents: a multi-agent framework for video question answering.
+External Links: 2504.20091,
+Link
+Cited by: §1,
+§2.
+[11]
+Z. Lin, D. Zhang, Q. Tao, D. Shi, G. Haffari, Q. Wu, M. He, and Z. Ge (2023)
+Medical visual question answering: a survey.
+Artificial Intelligence in Medicine 143, pp. 102611.
+Cited by: §1.
+[12]
+S. Latif, R. Rana, S. Khalifa, R. Jurdak, J. Qadir, and B. Schuller (2023)
+Survey of deep representation learning for speech emotion recognition.
+IEEE Transactions on Affective Computing 14 (2), pp. 1634–1654.
+External Links: Document
+Cited by: §1.
+[13]
+A. Marcu, L. Chen, J. Hünermann, A. Karnsund, B. Hanotte, P. Chidananda, S. Nair, V. Badrinarayanan, A. Kendall, J. Shotton, et al. (2024)
+Lingoqa: visual question answering for autonomous driving.
+In European Conference on Computer Vision,
+pp. 252–269.
+Cited by: §1.
+[14]
+W. Fan, J. Yoon, and B. Ji (2026)
+IMAD: intelligent multi-agent debate for efficient and accurate llm inference.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 40, pp. 29403–29411.
+Cited by: §1,
+§2.
+[15]
+A. Li, J. Zhang, L. Li, Y. Duan, L. Gao, M. Chen, W. Qin, S. Li, F. Ji, N. Liu, et al. (2026)
+M3MAD-bench: are multi-agent debates really effective across domains and modalities?.
+arXiv preprint arXiv:2601.02854.
+Cited by: §1,
+§2.
+[16]
+A. Adhikari and M. Lapata (2025)
+Debating for better reasoning in vision-language models.
+In Findings of the Association for Computational Linguistics: EMNLP 2025,
+pp. 15766–15784.
+Cited by: §1.
+[17]
+T. Ossowski, D. Maqbool, J. Chen, Z. Cai, T. Bradshaw, and J. Hu (2024)
+Comma: a communicative multimodal multi-agent benchmark.
+arXiv preprint arXiv:2410.07553.
+Cited by: §1,
+§2.
+[18]
+C. Zheng, D. Liang, W. Zhang, X. Wei, T. Chua, and Q. Li (2024)
+A picture is worth a graph: a blueprint debate paradigm for multimodal reasoning.
+In Proceedings of the 32nd ACM International Conference on Multimedia,
+MM ’24, New York, NY, USA, pp. 419–428.
+External Links: ISBN 9798400706868,
+Link,
+Document
+Cited by: Appendix A,
+§1,
+§2,
+§2,
+§5.
+[19]
+X. He, L. Wei, L. Xie, and Q. Tian (2025)
+Incorporating visual experts to resolve the information loss in multimodal large language models.
+In Proceedings of the Thirty-Fourth International Joint Conference on Artificial Intelligence,
+IJCAI ’25.
+External Links: ISBN 978-1-956792-06-5,
+Link,
+Document
+Cited by: §1,
+§3.
+[20]
+N. Sivakumaran, J. Chen, D. Wan, Y. Zhang, J. Yoon, E. Stengel-Eskin, and M. Bansal (2026)
+DART: leveraging multi-agent disagreement for tool recruitment in multimodal reasoning.
+In Proceedings of the 19th Conference of the European Chapter of the Association for Computational Linguistics (Volume 1: Long Papers),  V. Demberg, K. Inui, and L. Marquez (Eds.),
+Rabat, Morocco, pp. 5445–5464.
+External Links: Link,
+ISBN 979-8-89176-380-7
+Cited by: §1,
+§2.
+[21]
+S. Han, P. Xia, R. Zhang, T. Sun, Y. Li, H. Zhu, and H. Yao (2025)
+Mdocagent: a multi-modal multi-agent framework for document understanding.
+arXiv preprint arXiv:2503.13964.
+Cited by: §2,
+§6.
+[22]
+A. Lassoued, M. A. Souibgui, and Y. Kessentini (2026)
+ORCA: orchestrated reasoning with collaborative agents for document visual question answering.
+arXiv preprint arXiv:2603.02438.
+Cited by: §2.
+[23]
+K. Thakrar, S. Basavatia, and A. Daftardar (2025)
+Architecting clinical collaboration: multi-agent reasoning systems for multimodal medical vqa.
+External Links: 2507.05520,
+Link
+Cited by: §2.
+[24]
+P. Xia, J. Wang, Y. Peng, K. Zeng, Z. Dong, X. Wu, X. Tang, H. Zhu, Y. Li, L. Zhang, S. LIU, Y. Lu, and H. Yao (2026)
+MMedagent-RL: optimizing multi-agent collaboration for multimodal medical reasoning.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+[25]
+K. Lakara, G. Channing, J. Sock, C. Rupprecht, P. Torr, J. Collomosse, and C. S. de Witt (2025)
+MAD-sherlock: multi-agent debate for visual misinformation detection.
+In ICML 2025 Workshop on Collaborative and Federated Agentic Workflows,
+External Links: Link
+Cited by: §2.
+[26]
+S. Yang, Z. Yu, Z. Ying, Y. Dai, G. Wang, J. Lan, J. Xu, J. Li, and E. C. Ngai (2026)
+Rama: retrieval-augmented multi-agent framework for misinformation detection in multimodal fact-checking.
+In Companion Proceedings of the ACM Web Conference 2026,
+pp. 416–424.
+Cited by: §2.
+[27]
+C. Chan, W. Chen, Y. Su, J. Yu, W. Xue, S. Zhang, J. Fu, and Z. Liu (2024)
+ChatEval: towards better LLM-based evaluators through multi-agent debate.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+[28]
+A. Cherian, S. Lohit, and K. Peng (2026)
+WISE: weighted iterative society-of-experts for multimodal multi-agent debate with probabilistic consensus.
+In ICML 2026 Workshop on Multimodal AI Agents,
+External Links: Link
+Cited by: §2.
+[29]
+J. Wu, Y. Sun, T. Xie, S. Chen, J. Bao, Y. Xu, G. Du, I. Heo, A. Gutfraind, and X. Wang (2026)
+Cross-modal memory compression for efficient multi-agent debate.
+arXiv preprint arXiv:2602.00454.
+Cited by: §2.
+[30]
+H. Yoon, M. Malekzadeh, S. Lee, F. Kawsar, and L. Qendro (2026)
+ConSensus: multi-agent collaboration for multimodal sensing.
+In Findings of the Association for Computational Linguistics: ACL 2026,
+pp. 32950–32969.
+Cited by: §2.
+[31]
+D. Zhang, Z. Li, P. Wang, X. Zhang, Y. Zhou, and X. Qiu (2024)
+Speechagents: human-communication simulation with multi-modal multi-agent systems.
+arXiv preprint arXiv:2401.03945.
+Cited by: §2.
+[32]
+Z. Du, R. Wang, H. Bai, Z. Cao, X. Zhu, Y. Cheng, B. Zheng, W. Chen, and H. Ying (2026)
+Enabling agents to communicate entirely in latent space.
+In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 27106–27129.
+Cited by: §2.
+[33]
+J. Zou, R. Qiu, G. Li, X. Yang, K. Tieu, P. Lu, K. Shen, H. Tong, Y. Choi, J. He, J. Zou, M. Wang, and L. Yang (2026)
+Latent collaboration in multi-agent systems.
+In Proceedings of the 43rd International Conference on Machine Learning,  T. Zhang, M. Dudik, M. Jaggi, A. Agarwal, S. Li, D. Schuurmans, J. Zhu, F. Berkenkamp, H. Dong, and A. Bietti (Eds.),
+Proceedings of Machine Learning Research, Vol. 306, pp. 168813–168847.
+External Links: Link
+Cited by: §2.
+[34]
+L. Jing, R. Li, Y. Chen, and X. Du (2024)
+FaithScore: fine-grained evaluations of hallucinations in large vision-language models.
+In Findings of the Association for Computational Linguistics: EMNLP 2024,  Y. Al-Onaizan, M. Bansal, and Y. Chen (Eds.),
+Miami, Florida, USA, pp. 5042–5063.
+External Links: Link,
+Document
+Cited by: §4,
+§5,
+§5.2.
+[35]
+Y. Zhu, O. Groth, M. Bernstein, and L. Fei-Fei (2016)
+Visual7W: grounded question answering in images.
+In 2016 IEEE Conference on Computer Vision and Pattern Recognition (CVPR),
+Vol. , pp. 4995–5004.
+External Links: Document
+Cited by: Appendix A,
+§5.
+[36]
+J. Johnson, B. Hariharan, L. van der Maaten, L. Fei-Fei, C. L. Zitnick, and R. Girshick (2017)
+CLEVR: a diagnostic dataset for compositional language and elementary visual reasoning.
+In 2017 IEEE Conference on Computer Vision and Pattern Recognition (CVPR),
+Vol. , pp. 1988–1997.
+External Links: Document
+Cited by: Appendix A,
+§5.
+[37]
+H. He, X. Du, R. Sun, Z. Dai, Y. Xiao, M. Yang, J. Zhou, X. Li, Z. Liu, Z. Liang, et al. (2026)
+Measuring audio’s impact on correctness: audio-contribution-aware post-training of large audio language models.
+In International Conference on Learning Representations,
+Vol. 2026, pp. 110411–110432.
+Cited by: Appendix A,
+§5.
+[38]
+C. Fu, Y. Dai, Y. Luo, L. Li, S. Ren, R. Zhang, Z. Wang, C. Zhou, Y. Shen, M. Zhang, et al. (2025)
+Video-mme: the first-ever comprehensive evaluation benchmark of multi-modal llms in video analysis.
+In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition,
+pp. 24108–24118.
+Cited by: Appendix A,
+§5.
+[39]
+D. A. Hudson and C. D. Manning (2019)
+GQA: a new dataset for real-world visual reasoning and compositional question answering.
+In 2019 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+Vol. , pp. 6693–6702.
+External Links: Document
+Cited by: Appendix A,
+§5.
+[40]
+K. Marino, M. Rastegari, A. Farhadi, and R. Mottaghi (2019)
+Ok-vqa: a visual question answering benchmark requiring external knowledge.
+In Proceedings of the IEEE/cvf conference on computer vision and pattern recognition,
+pp. 3195–3204.
+Cited by: Appendix A,
+§5.
+[41]
+R. Zellers, Y. Bisk, A. Farhadi, and Y. Choi (2019)
+From recognition to cognition: visual commonsense reasoning.
+In The IEEE Conference on Computer Vision and Pattern Recognition (CVPR),
+Cited by: Appendix A,
+§5.
+[42]
+Y. Goyal, T. Khot, D. Summers-Stay, D. Batra, and D. Parikh (2017)
+Making the V in VQA matter: elevating the role of image understanding in Visual Question Answering.
+In Conference on Computer Vision and Pattern Recognition (CVPR),
+Cited by: Appendix A,
+§5.
+[43]
+S. Lipping, P. Sudarsanam, K. Drossos, and T. Virtanen (2022)
+Clotho-aqa: a crowdsourced dataset for audio question answering.
+In 2022 30th European Signal Processing Conference (EUSIPCO),
+pp. 1140–1144.
+Cited by: Appendix A,
+§5.
+[44]
+H. He, M. Yang, R. Sun, J. Zhou, J. Liu, Q. He, and Q. Kong
+AUDIO question answering at the dcase 2025 challenge.
+Cited by: Appendix A,
+§5.
+[45]
+J. Li, P. Wei, W. Han, and L. Fan (2023)
+Intentqa: context-aware video intent reasoning.
+In Proceedings of the IEEE/CVF international conference on computer vision,
+pp. 11963–11974.
+Cited by: Appendix A,
+§5.
+[46]
+J. Xiao, X. Shang, A. Yao, and T. Chua (2021)
+Next-qa: next phase of question-answering to explaining temporal actions.
+In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition,
+pp. 9777–9786.
+Cited by: Appendix A,
+§5.
+[47]
+C. Yang, Q. Si, L. Wang, and Z. Lin (2026)
+Breaking the trade-off between faithfulness and expressiveness for large language models.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 40, pp. 34232–34240.
+Cited by: §5.2.
+[48]
+C. Qian, W. Liu, H. Liu, N. Chen, Y. Dang, J. Li, C. Yang, W. Chen, Y. Su, X. Cong, J. Xu, D. Li, Z. Liu, and M. Sun (2024)
+ChatDev: communicative agents for software development.
+In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),  L. Ku, A. Martins, and V. Srikumar (Eds.),
+Bangkok, Thailand, pp. 15174–15186.
+External Links: Link,
+Document
+Cited by: §6.
+[49]
+L. Prokhorenkova, G. Gusev, A. Vorobev, A. V. Dorogush, and A. Gulin (2018)
+CatBoost: unbiased boosting with categorical features.
+Advances in neural information processing systems 31.
+Cited by: Appendix A.
+[50]
+M. Yeung, E. Sala, C. Schönlieb, and L. Rundo (2022)
+Unified focal loss: generalising dice and cross entropy-based losses to handle class imbalanced medical image segmentation.
+Computerized Medical Imaging and Graphics 95, pp. 102026.
+External Links: ISSN 0895-6111,
+Document,
+Link
+Cited by: Appendix A.
+[51]
+G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye, and T. Liu (2017)
+LightGBM: a highly efficient gradient boosting decision tree.
+In Advances in Neural Information Processing Systems,  I. Guyon, U. V. Luxburg, S. Bengio, H. Wallach, R. Fergus, S. Vishwanathan, and R. Garnett (Eds.),
+Vol. 30, pp. .
+External Links: Link
+Cited by: Appendix A.
+[52]
+D. Gupta, U. Kose, A. Khanna, and V. E. Balas (2022)
+Deep learning for medical applications with unique data.
+Academic Press.
+Cited by: Appendix A.
+[53]
+T. Chen and C. Guestrin (2016)
+Xgboost: a scalable tree boosting system.
+In Proceedings of the 22nd acm sigkdd international conference on knowledge discovery and data mining,
+pp. 785–794.
+Cited by: Appendix A.
+[54]
+N. Reimers and I. Gurevych (2019)
+Sentence-bert: sentence embeddings using siamese bert-networks.
+In Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing,
+External Links: Link
+Cited by: Appendix A.
+[55]
+A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal, G. Sastry, A. Askell, P. Mishkin, J. Clark, et al. (2021)
+Learning transferable visual models from natural language supervision.
+In International conference on machine learning,
+pp. 8748–8763.
+Cited by: Appendix A.
+[56]
+N. Salem and S. Hussein (2019)
+Data dimensional reduction and principal components analysis.
+Procedia Computer Science 163, pp. 292–299.
+Note: 16th Learning and Technology Conference 2019Artificial Intelligence and Machine Learning: Embedding the Intelligence
+External Links: ISSN 1877-0509,
+Document,
+Link
+Cited by: Appendix A.
+[57]
+A. Baevski, Y. Zhou, A. Mohamed, and M. Auli (2020)
+Wav2vec 2.0: a framework for self-supervised learning of speech representations.
+Advances in neural information processing systems 33, pp. 12449–12460.
+Cited by: Appendix A.
+[58]
+C. Feichtenhofer (2020)
+X3d: expanding architectures for efficient video recognition.
+In Proceedings of the IEEE/CVF conference on computer vision and pattern recognition,
+pp. 203–213.
+Cited by: Appendix A,
+§B.1.3.
+[59]
+R. Gommers, P. Virtanen, M. Haberland, E. Burovski, T. Reddy, W. Weckesser, T. E. Oliphant, D. Cournapeau, A. Nelson, P. Roy, et al. (2024)
+Scipy/scipy: scipy 1.15. 0.
+Zenodo.
+Cited by: Appendix A.
+[60]
+J. Newmarch (2017)
+Ffmpeg/libav.
+In Linux sound programming,
+pp. 227–234.
+Cited by: Appendix A.
+[61]
+S. M. Lundberg and S. Lee (2017)
+A unified approach to interpreting model predictions.
+In Proceedings of the 31st International Conference on Neural Information Processing Systems,
+NIPS’17, Red Hook, NY, USA, pp. 4768–4777.
+External Links: ISBN 9781510860964
+Cited by: Appendix B.
+[62]
+{. M. Lundberg, G. Erion, H. Chen, A. DeGrave, {. M. Prutkin, B. Nair, R. Katz, J. Himmelfarb, N. Bansal, and {. I. Lee (2020)
+From local explanations to global understanding with explainable ai for trees.
+Nature Machine Intelligence 2 (1), pp. 56–67 (English).
+Note: Publisher Copyright: © 2020, The Author(s), under exclusive licence to Springer Nature Limited.
+External Links: Document,
+ISSN 2522-5839
+Cited by: §B.2.
+Appendix
+In the appendix, we include implementation details, additional analyses, and additional evaluation results. First, we provide the implementation details in Appendix A and describe the routing features with the SHAP-based feature importance analysis in Appendix B. Then, we extend the best combination analysis to Audio-QA and Video-QA in Appendix C and analyze the latency and cost of AIM in Appendix D. Next, we report the ablation studies in Appendix E, the cross-backbone results using GPT-5.4-nano in Appendix F, the robustness analysis in Appendix G, and the comparison with single-group adaptive routers in Appendix H. Lastly, we provide FaithScore case studies in Appendix I.
+Appendix A Implementation Details
+In this section, we provide the implementation details for our experiments, including LLM agent configuration, the MAD protocol, graph interaction details, dataset descriptions, router configurations, feature extraction settings, temporal compression procedures, and result stability analysis.
+LLM Agent Configuration.
+For LLM agents, we use a temperature of 0.0 to reduce randomness in the outputs and a maximum of 512 tokens. The structured baseline agent proposes up to
+MAD Protocol.
+All methods use the same MAD protocol with three agents in affirmative, negative, and judge roles for at most five rounds. The affirmative and negative agents present and critique candidate answers. The debate stops when the judge reaches a conclusion. Otherwise, the judge must produce a final answer at the fifth round. The judge’s answer is used for evaluation. This protocol is shared by AIM and all fixed-modality baselines.
+Graph Interaction.
+Graph interaction follows the blueprint graph design [18]. AIM and all fixed baselines use the same graph construction, pruning settings, and graph representation. The graph provides structured evidence. The original blueprint graph design supports only VQA, where the graph is built from entities and relations in the image. We extend the graph modality to Audio-QA and Video-QA by building the graph from sound events in the audio and from visible events or actions in the video, respectively.
+For Audio-QA and Video-QA, the prompts serialize each graph as a JSON object with an events list and a relationships list. Each event has an identifier, a description, and attributes, where an event describes a sound event for Audio-QA and a visible event or action for Video-QA. Each relationship links two event identifiers and specifies the relation between the events.
+Dataset Details.
+We evaluate on eight benchmarks across three task families. For VQA, GQA [39] evaluates compositional visual reasoning over real-world images using scene-graph annotations, OKVQA [40] requires external knowledge, VCR [41] evaluates visual commonsense reasoning over movie scenes, and VQA-v2 [42] contains natural image questions with balanced answer distributions. For Audio-QA, Clotho [43] contains open-ended questions over environmental sound recordings, and DCASE [44] focuses on acoustic event detection recordings. For Video-QA, IntentQA [45] evaluates intent and causal reasoning over daily-life videos, and NextQA [46] evaluates temporal and causal dynamics in short video clips. Each router is trained on auxiliary instances disjoint from these benchmarks, with 500 instances from Visual7W [35] and CLEVR [36] for VQA, 250 from AudioMCQ [37] for Audio-QA, and 250 from Video-MME [38] for Video-QA.
+Router Configurations.
+The adaptive modality router comprises a correctness classifier and a token-cost regressor, with task-specific configurations for each task family. For VQA, the correctness classifier is a CatBoost [49] model trained with binary cross-entropy [50] loss, using 380 estimators, a maximum tree depth of 4, and a learning rate of 0.03. The token-cost regressor is a LightGBM [51] model trained with root mean squared error [52] loss, using 330 estimators, a maximum tree depth of 4, and a learning rate of 0.03. The acceptance threshold is [53] models. The classifier uses 300 estimators, a maximum tree depth of 6, and a learning rate of 0.05; the regressor uses 300 estimators, a maximum tree depth of 5, and a learning rate of 0.05. Meanwhile, the acceptance threshold is
+Feature Extraction Details.
+We extract 109 routing features for VQA, 98 for Audio-QA, and 100 for Video-QA. For feature extraction, we use all-MiniLM-L6-v2 [54] for text embeddings and CLIP ViT-B/32 [55] for image embeddings, and each text or image representation is reduced to 32 dimensions by PCA [56]. For VQA, we embed the full image and each of the up to three proposed regions. We then aggregate the region embeddings into two representations, one by taking the mean over the regions and one by taking the maximum over the regions in each dimension, and compare each representation with the full image embedding to obtain the image vs. crop-mean and image vs. crop-max similarity features. For Audio-QA, we use wav2vec2-base [57] to encode the full recording and up to three proposed segments at 16 kHz, and a shared PCA projection reduces each representation to 16 dimensions. For Video-QA, we use X3D-M [58] to encode the video and reduce each representation to 32 dimensions by PCA. We cap concatenated text at 600 words and use batch sizes of 64, 32, and 4 for text, image, and audio encoding, respectively. These embeddings are combined with the numerical and categorical routing features, and therefore the number of routing features differs from the input dimension of the correctness classifier and the token-cost regressor. The router models are trained on one NVIDIA RTX 4090 GPU.
+Temporal Compression.
+For temporal compression, we apply the following procedure to compress routed evidence. For Audio-QA, AIM compresses the selected audio segment through SciPy-based audio resampling [59]. For Video-QA, AIM compresses the visual stream through FFmpeg-based frame subsampling [60], compresses the accompanying audio track through SciPy-based audio resampling, and then recombines the two streams into a synchronized clip. The compression ratio
+Result Stability.
+To evaluate the stability of the results of AIM, we consider two sources of variation on all eight benchmarks. First, we repeat the end-to-end evaluation three times with the same trained router and decoding settings, where each run includes the structured baseline LLM response, feature extraction, router selection, and final MAD execution. Since feature extraction and routing are deterministic given fixed LLM outputs, the variation across the three runs stems from minor nondeterminism in LLM API outputs even at temperature 0.0. The results of AIM in Table 2 are the mean over these three runs. Second, we retrain the router of each task family five times with different random seeds while keeping the auxiliary training data, routing features, hyperparameters, and LLM outputs fixed. From Table 5, we find that the results of AIM are stable under both sources of variation. Across the three inference runs, the standard deviation of accuracy is at most 0.16% and the relative standard deviation of token cost is at most 3.78%. Similarly, across the five retrainings, the standard deviation of accuracy is at most 0.35% and the relative standard deviation of token cost is at most 4.74%. Moreover, the mean accuracy over the five retrainings remains above the most accurate fixed combination on all eight benchmarks. Therefore, the conclusions in Section 5.1 do not depend on one particular inference run or one particular random seed.
+Appendix B Feature Details and SHAP-based Feature Importance Analysis
+This section provides a comprehensive inventory of the routing features used by the modality router across all three task families and validates their contributions through SHapley Additive exPlanations (SHAP) [61] analysis. The VQA router uses 109 features, the Audio-QA router uses 98 features, and the Video-QA router uses 100 features, reflecting differences in how each task-dependent modality 4. We then present per-feature SHAP importance results for both the correctness classifier and the token-cost regressor, confirming that all four feature groups contribute meaningfully and that no individual feature can be removed without losing useful routing signal.
+B.1 Router Feature Design
+Feature Derivation.
+The routing features are derived from the question and the fields of the structured baseline output in two steps, which are shared across the three task families and require no additional LLM query and no evaluation labels. First, each feature group is derived from specific fields. The evidence requirement cues are derived from the question and the missing-evidence statement, and the uncertainty cues are derived from the initial answer, the confidence score, and the self-critique. Similarly, the evidence availability cues are derived from the candidate regions, which are image RoIs for VQA, audio segments for Audio-QA, and video clips for Video-QA, and the additional modality gain cues are derived from the overlap between each candidate modality and the structured baseline output. Second, each field is expanded by a small set of fixed operators. Numeric fields such as confidence and relevance scores are used directly, list fields such as target nouns are expanded into the list length and the leading elements, and lexical cues such as hedge terms and generic priors are matched into binary flags and counts. Moreover, each of the up to three candidate regions keeps separate features, and the relevance scores of the candidate regions are aggregated into the mean, standard deviation, minimum, maximum, the fraction of low-relevance regions, and a bucketed distribution. Finally, semantic overlap is measured by the cosine similarity between embeddings, and free-text fields are embedded and reduced by PCA. All derived features are kept without feature selection, since every feature contributes to at least one of the two router models in the SHAP analysis in Appendix B.2.
+B.1.1 VQA Features (109 Features)
+Table B.2 lists all 109 VQA features organized into four groups. The first three groups primarily detect under-fusion, where the selected modality subset misses decisive evidence needed for a correct answer. The fourth group primarily reduces over-fusion, where additional modalities contribute little useful evidence while unnecessarily increasing token cost.
+Evidence requirement cues (20 features) characterize the question’s information needs by combining the question type and referenced entities with the baseline’s missing-evidence statement. These features encode the extracted target nouns and their count, the question demand flags (e.g., whether answering requires spatial reasoning, OCR, counting, or interaction understanding), and a text statement of what visual evidence would confirm the hypothesis. They reveal the likely modality demand for each instance.
+Uncertainty cues (16 features) capture how well the baseline answer is supported. The core signals are the confidence score and the router’s calibrated version of it, along with a calibration flag that labels each instance as overconfident, underconfident, or well-calibrated. Diagnostic signals detect hedge terms (e.g., maybe, possibly), generic priors (e.g., usually, typically), and whether the reasoning refers instance-specific visual evidence rather than relying on general knowledge. A self-critique field provides a counter-argument against the initial hypothesis. High uncertainty or reliance on generic priors can indicate hallucination risk, signaling that additional modalities may be needed.
+Visual evidence availability cues (52 features) estimate whether the missing evidence is likely present in the image. For each of up to three proposed image RoIs (crops), the features include the normalized bounding box coordinates, a confidence score that the crop contains decisive evidence, caption relevance to the question, and whether the caption mentions the target nouns. Aggregated statistics summarize the crop-level signals: mean, standard deviation, minimum, and maximum caption relevance; the fraction of low-relevance crops; the variance of crop confidence; and a relevance distribution. High-relevance crops that contain the key entities suggest that image-based reasoning can recover missing evidence, whereas low-relevance crops suggest that invoking the image modality is unlikely to help.
+Additional modality gain cues (21 features) estimate how much useful new evidence each candidate modality would contribute beyond the baseline. For the image-based modality, these include the estimated marginal gain in target-coverage, the overlap of text-image evidence, and the risk scores for irrelevant entities and distracting context. For the graph-based modality, the features capture the coverage of the target-node, the confidence of the subgraph, the quality of the relationship match and the risk scores for spurious relations, clutter and attribute loss. Seven cosine similarity features measure the semantic overlap between the question and various text artifacts (initial answer, self-critique, evidence statement, crop captions, and all artifacts combined) as well as between the full image and the crop embeddings. Low overlap between the question and existing artifacts suggests that adding a modality may introduce new information, while high overlap suggests less benefit from adding more modalities.
+Within the 109 features, 71 are numeric values fed directly to the router models. The remaining 38 are free-text fields, captions, reasoning chains, and nested structured records that are PCA-embedded into fixed-dimensional vectors before routing. The numeric features are amenable to per-feature SHAP analysis; the PCA-embedded features contribute collectively through their principal components but cannot be attributed individually.
+B.1.2 Audio-QA Features (98 Features)
+Table B.2 lists all 98 Audio-QA features. The following describes the differences between Audio-QA and VQA features.
+Evidence requirement cues (20 features) retain the same target-noun and demand-structure features as VQA but replace the six visual demand flags with audio demand flags. For example, whether the question requires understanding speech content, identifying specific sounds or instruments, temporal reasoning about the order of auditory events, recognizing emotion or tone, identifying speakers, or counting auditory entities.
+Uncertainty cues (16 features) are identical to VQA. Phase \small1⃝ always begins with a text-only response regardless of the task family, so the uncertainty signals are the same across all three settings.
+Audio evidence availability cues (43 features) estimate whether the missing evidence is likely present in the audio signal. Instead of image crops with spatial bounding boxes, the structured prompt proposes up to three audio clips, each defined by a start and end timestamp. For each clip, the features include the temporal boundaries, a confidence score, a short description of the clip content, description relevance to the question, and whether the description mentions the target nouns. Aggregated statistics (mean, standard deviation, minimum, and maximum description relevance; fraction of low-relevance clips; variance of clip confidence; relevance distribution) summarize the clip-level signals. The number of features is less than VQA since audio segments only need two-coordinate temporal boundaries instead of four-coordinate bounding boxes across three proposed regions.
+Additional modality gain cues (19 features) follow the same structure as VQA but replace image-specific gain and risk features with audio-specific ones: estimated marginal coverage gain from the audio modality, text-audio evidence overlap, and risk scores for irrelevant and distracting audio content. The graph features are identical to VQA. Five cosine similarity features measure semantic overlap between the question and the text artifacts (initial answer, self-critique, evidence statement, clip descriptions, and all artifacts combined).
+B.1.3 Video-QA Features (100 Features)
+Table B.2 lists all 100 Video-QA features. The following describes the differences between Video-QA and VQA features.
+Evidence requirement cues (20 features) use the same target-noun and demand-structure features as VQA but with six video-specific demand flags, which indicate whether the question requires action recognition, temporal reasoning about the sequence of events, spatial reasoning about entity relationships within frames, appearance recognition, OCR, or counting entities across frames.
+Uncertainty cues (16 features) are identical to VQA.
+Video evidence availability cues (43 features) estimate whether the missing evidence is likely present in the video signal. The structured prompt proposes up to three video region clips, each defined by a spatial bounding box and start and end timestamps. For each clip, the features include the temporal boundaries, a confidence score, a short description, description relevance, target-noun containment, and matched-noun lists.
+Additional modality gain cues (21 features) replace image-specific features used in VQA with video-specific ones: estimated marginal coverage gain from the video modality, text-video evidence overlap, and risk scores for irrelevant entities and distracting context in the proposed clips. The graph features are still identical across all three task families. Five cosine similarity features measure semantic overlap between the question and text artifacts. Video PCA embeddings are enabled in the Video-QA router using X3D-M [58] with 32 principal components, so two additional similarity features are available: video vs clip-mean embedding and video vs clip-max embedding.
+B.2 SHAP-based Feature Importance Analysis
+To evaluate whether the routing features contribute meaningfully to the router’s decisions across all three task families, we conduct a SHAP analysis on both the correctness classifier and the token-cost regressor for VQA, Audio-QA, and Video-QA. We compute SHAP values on the held-out test split using TreeExplainer [62], which provides exact Shapley values for tree-based models, and report the mean absolute SHAP value for each numeric feature as the measure of global feature importance. The results are presented in Fig. 3 and 4 for VQA (71 numeric features), Fig. 5 and 6 for Audio-QA (77 numeric features), and Fig. 7 and 8 for Video-QA (82 numeric features). Across all three task families, every numeric feature achieves a non-negligible mean absolute SHAP value in at least one of the two models, showing that each feature carries useful routing signal.
+Correctness Classifier.
+The most important correctness signals differ across the three task families.
+For VQA, uncertainty cues are the most important group, contributing 38.1% of the total SHAP importance. Text confidence (0.124) and hedge term indicator (0.100) showing that lexical markers of uncertainty (e.g., maybe, possibly) provide complementary evidence beyond the numeric confidence score. They help the router identify cases where the initial text answer may be unreliable. Visual evidence availability also contributes 25.3%, showing that crop relevance and caption relevance help estimate whether image evidence can improve the answer. Additional modality gain cues contribute 21.7%, while evidence requirement cues contribute 14.8%, mainly through entity count features.
+In Audio-QA, additional modality gain cues take over at 48.3%, driven by cosine similarity features that measure the semantic gap between the question and the baseline’s reasoning. The question vs. self-critique similarity (0.175) is the single most important feature, with three more similarity features in the top seven. This shift aligns with the under-fusion tendency observed in Appendix E.1, since similarity features are the primary cues that distinguish audio instances requiring additional evidence from those already served well by text alone. Audio evidence availability cues contribute 31.8% through segment temporal boundaries (0.058) and target noun matches (0.047), showing that the proposed audio segments carry discriminative routing signal. Uncertainty cues are less important than in VQA, contributing 9.8%, while evidence requirement cues contribute 10.1%.
+In Video-QA, additional modality gain cues and video evidence availability contribute most to the correctness classifier, contributing 48.9% and 39.8%, respectively. The router relies heavily on whether the proposed clips are temporally relevant (0.179) and semantically aligned with the question (0.176), indicating that clip temporal position and semantic coverage are both critical for predicting correctness. Multi-event grounding (0.053) is also important, reflecting the need to reason over event sequences in video tasks. In contrast, uncertainty cues contribute only 1.3%, showing that baseline text confidence is much less informative for Video-QA than for VQA.
+Across the three settings, uncertainty cues decline sharply from 38.1% in VQA to 9.8% in Audio-QA and 1.3% in Video-QA. As
+Token Cost Regressor.
+For token cost prediction, modality-specific evidence availability is the strongest signal across all three task families. It contributes 39.6% in VQA, 39.3% in Audio-QA, and 52.0% in Video-QA. This pattern shows that the cost model mainly depends on how much visual, audio, or video evidence needs to be processed.
+In VQA, visual crop features contribute most to token cost prediction, with the first crop’s bounding box coordinate (34.6), crop confidence (29.7), and caption relevance (25.5) ranking among the top features. Evidence requirement cues are also important, with entity count (122.7) serving as the strongest individual cost predictor. Questions involving more target entities tend to require more crop descriptions and more relational reasoning.
+In Audio-QA, the cost pattern is similar, but the SHAP magnitudes are lower. Entity count (68.4) remains the strongest cost predictor, while audio segment boundaries and relevance scores provide additional cost signals. The lower SHAP scale matches the lower token cost range of Audio-QA. The group distribution is very similar to VQA, with uncertainty cues at 22.3%, evidence requirement cues at 19.6%, and gain cues at 18.8%.
+In Video-QA, video evidence availability has the largest impact on token cost. Features related to the second proposed clip are especially important, suggesting that deciding whether to use an additional clip is a major source of cost variation. Modality gain cues and evidence requirement cues also contribute strongly. The cost SHAP magnitudes are much larger than those in VQA and Audio-QA, consistent with the substantially higher token costs of Video-QA.
+Cross-Task Comparison.
+The SHAP results show that different task families require different routing signals. For correctness prediction, the main signal shifts from uncertainty in VQA to modality gain and task-dependent evidence availability in Audio-QA and Video-QA. This indicates that routing becomes more dependent on localized task-dependent evidence as the modality changes from images to audio and video. For token cost prediction, the three task families share a common pattern. Evidence availability and evidence requirement cues are consistently strong predictors. Entity count is especially useful across tasks, while modality-specific evidence features capture the cost of processing crops, segments, and clips. These results validate the four feature groups in AIM: evidence requirements, baseline uncertainty, modality-specific evidence availability, and marginal modality gain. Each group provides complementary signals for accurate and token-efficient modality selection across tasks.
+List of 109 router features organized by routing-risk group.
+The first three groups primarily detect under-fusion (missing decisive evidence); the fourth group primarily reduces over-fusion (unnecessary token cost).
+Group
+Feature Name
+Description
+\endfirsthead
+Group
+Feature Name
+Description
+\endhead
+Continued on next page
+\endfoot
+\endlastfoot
+target_nouns
+Key nouns/entities from question and options
+target_nouns_len
+# of extracted target nouns
+target_nouns_{0,1,2,3}
+Target noun at index 0-3 (4 features)
+demand
+Structured question demand summary
+demand_question_category
+Assigned high-level question categories
+demand_question_category_len
+# of assigned categories
+demand_question_category_{0,1}
+Category at index 0, 1 (2 features)
+demand_target_noun_count
+# of target nouns referenced in question
+Evidence
+requirement
+cues
+demand_requires_localization
+Requires locating entities in image
+demand_requires_interaction
+Requires understanding an interaction
+demand_requires_spatial_reasoning
+Requires spatial reasoning
+demand_requires_color_or_texture
+Requires color or texture cues
+demand_requires_ocr
+Requires reading text (OCR)
+demand_requires_counting
+Requires counting entities
+demand_relation_cue_count
+# of relation/spatial cue terms in question
+text_evidence_to_confirm
+Visual evidence needed to confirm hypothesis
+text
+Structured text-only output
+text_initial_answer
+short initial answer justification from text output
+text_confidence
+Text output confidence score [0-1]
+text_reasoning
+Short reasoning supporting the initial answer
+text_signals
+Diagnostic signals from text artifact
+text_signals_has_hedges
+Whether hedge terms (e.g., maybe) appear
+text_signals_hedge_terms_found
+List of detected hedge terms
+text_signals_cites_visual_evidence
+Whether visual evidence is cited in reasoning
+Uncertainty
+cues
+text_signals_generic_priors
+Whether generic priors (e.g., usually) are used
+text_signals_prior_terms_found
+List of detected generic-prior terms
+text_signals_prior_terms_len
+# of generic-prior terms found
+text_signals_prior_terms_0
+First generic-prior term found
+text_self_critique
+Self-critique of the hypothesis answer
+text_self_critique_neg_reasoning
+Counter-argument against the hypothesis
+router_text_confidence
+Router’s text-artifact confidence score
+router_confidence_calibration_flag
+Calibration: overconfident / underconfident / ok
+image
+Structured image-grounded output
+image_crops
+List of proposed image crops
+image_crop_
+Record for crop ,  (3 features)
+image_crop_
+Normalized bounding box for crop  (3 features)
+image_crop_
+Box coords x1,y1,x2,y2 for crop  (12 features)
+image_crop_
+Confidence crop  has decisive evidence (3 features)
+image_crop_
+Short caption of crop  (3 features)
+image_crop_
+Caption relevance to question for crop  (3 features)
+image_crop_
+Whether crop  caption mentions targets (3 features)
+image_crop_
+Target nouns matched in crop  (3 features)
+image_crop_{0,1}_matched_nouns_len
+# of matched target nouns in crop 0, 1 (2 features)
+image_crop_{0,1}_matched_nouns_0
+First matched noun for crop 0, 1 (2 features)
+image_crop_0_matched_nouns_1
+Second matched noun for crop 0
+Visual
+evidence
+availability
+cues
+router_best_caption_relevance
+Max caption relevance across all crops
+router_crop_relevance_mean
+Mean caption relevance across crops
+router_crop_relevance_std
+Std. of caption relevance across crops
+router_crop_relevance_min
+Min caption relevance across crops
+router_crop_relevance_max
+Max caption relevance across crops
+router_low_relevance_crop_ratio
+Fraction of crops with low relevance
+router_crop_confidence_variance
+Variance of crop confidence scores
+router_crop_relevance_distribution
+Bucketed crop relevance distribution
+router_crop_rel_dist_very_low
+Share of crops in very-low relevance bucket
+router_crop_rel_dist_low
+Share of crops in low relevance bucket
+router_crop_rel_dist_medium
+Share of crops in medium relevance bucket
+router_crop_rel_dist_high
+Share of crops in high relevance bucket
+router
+Structured router feature bundle
+router_image_marginal_coverage_gain
+Estimated target-coverage gain from image
+router_text_image_overlap
+Text-image evidence overlap
+router_image_irrelevant_entity_risk
+Risk that crops emphasize irrelevant entities
+Additional
+modality
+gain cues
+router_image_distracting_context_risk
+Risk that crops include distracting context
+router_graph_target_node_coverage
+Target-entity coverage among graph nodes
+router_graph_subgraph_confidence
+Confidence of target-focused subgraph
+router_graph_relation_match
+Graph-question relation match
+router_graph_irrelevant_node_ratio
+Fraction of irrelevant graph nodes
+router_graph_spurious_relation_risk
+Risk of spurious graph relations
+Additional
+modality
+gain cues
+router_graph_clutter_risk
+Risk of graph clutter or noise
+router_graph_attribute_loss_risk
+Risk of attribute loss in graph abstraction
+router_graph_marginal_relation_gain
+Relation-coverage gain from graph
+router_image_graph_overlap
+Image-graph evidence overlap
+similarity_q_initial
+Cosine similarity: question vs. initial answer
+similarity_q_critique
+Cosine similarity: question vs. self-critique
+similarity_q_evidence
+Cosine similarity: question vs. evidence
+similarity_q_caption
+Cosine similarity: question vs. crop captions
+similarity_q_all
+Cosine similarity: question vs. all text artifacts
+similarity_image_cropmean
+Cosine similarity: image vs. mean crop
+similarity_image_cropmax
+Cosine similarity: image vs. max crop
+List of 98 Audio-QA router features organized by routing-risk group.
+The first three groups primarily detect under-fusion (missing decisive evidence); the fourth group primarily reduces over-fusion (unnecessary token cost).
+Group
+Feature Name
+Description
+\endfirsthead
+Group
+Feature Name
+Description
+\endhead
+Continued on next page
+\endfoot
+\endlastfoot
+target_nouns
+Key nouns/entities from question and options
+target_nouns_len
+# of extracted target nouns
+target_nouns_{0,1,2,3}
+Target noun at index 0–3 (4 features)
+demand
+Structured question demand summary
+demand_question_category
+Assigned high-level question categories
+demand_question_category_len
+# of assigned categories
+demand_question_category_{0,1}
+Category at index 0, 1 (2 features)
+demand_target_noun_count
+# of target nouns referenced in question
+Evidence
+requirement
+cues
+demand_requires_speech_content
+Requires understanding speech or dialogue
+demand_requires_sound_identification
+Requires identifying specific sounds or instruments
+demand_requires_temporal_reasoning
+Requires reasoning about temporal order of sounds
+demand_requires_emotion_or_tone
+Requires recognizing emotion, mood, or tone
+demand_requires_speaker_identification
+Requires identifying who is speaking
+demand_requires_counting
+Requires counting auditory entities or events
+demand_relation_cue_count
+# of relation/temporal cue terms in question
+text_evidence_to_confirm
+Audio evidence needed to confirm hypothesis
+text
+Structured text-only output
+text_initial_answer
+Short initial answer justification from text output
+text_confidence
+Text output confidence score [0–1]
+text_reasoning
+Short reasoning supporting the initial answer
+text_signals
+Diagnostic signals from text artifact
+text_signals_has_hedges
+Whether hedge terms (e.g., maybe) appear
+text_signals_hedge_terms_found
+List of detected hedge terms
+text_signals_cites_visual_evidence
+Whether modality-specific evidence is cited
+Uncertainty
+cues
+text_signals_generic_priors
+Whether generic priors (e.g., usually) are used
+text_signals_prior_terms_found
+List of detected generic-prior terms
+text_signals_prior_terms_len
+# of generic-prior terms found
+text_signals_prior_terms_0
+First generic-prior term found
+text_self_critique
+Self-critique of the hypothesis answer
+text_self_critique_neg_reasoning
+Counter-argument against the hypothesis
+router_text_confidence
+Router’s text-artifact confidence score
+router_confidence_calibration_flag
+Calibration: overconfident / underconfident / ok
+audio
+Structured audio-grounded output
+audio_clips
+List of proposed audio clips
+audio_clip_
+Record for clip ,  (3 features)
+audio_clip_
+Start timestamp (seconds) for clip  (3 features)
+audio_clip_
+End timestamp (seconds) for clip  (3 features)
+audio_clip_
+Confidence clip  has decisive evidence (3 features)
+audio_clip_
+Short description of clip  content (3 features)
+audio_clip_
+Description relevance to question for clip  (3 features)
+audio_clip_
+Whether clip  description mentions targets (3 features)
+audio_clip_
+Target nouns matched in clip  (3 features)
+audio_clip_{0,1}_matched_nouns_len
+# of matched target nouns in clip 0, 1 (2 features)
+audio_clip_{0,1}_matched_nouns_0
+First matched noun for clip 0, 1 (2 features)
+Audio
+evidence
+availability
+cues
+audio_clip_0_matched_nouns_1
+Second matched noun for clip 0
+router_best_description_relevance
+Max description relevance across all clips
+router_clip_relevance_mean
+Mean description relevance across clips
+router_clip_relevance_std
+Std. of description relevance across clips
+router_clip_relevance_min
+Min description relevance across clips
+router_clip_relevance_max
+Max description relevance across clips
+router_low_relevance_clip_ratio
+Fraction of clips with low relevance
+router_clip_confidence_variance
+Variance of clip confidence scores
+router_clip_relevance_distribution
+Bucketed clip relevance distribution
+router_clip_rel_dist_very_low
+Share of clips in very-low relevance bucket
+router_clip_rel_dist_low
+Share of clips in low relevance bucket
+router_clip_rel_dist_medium
+Share of clips in medium relevance bucket
+router_clip_rel_dist_high
+Share of clips in high relevance bucket
+router
+Structured router feature bundle
+router_audio_marginal_coverage_gain
+Estimated target-coverage gain from audio
+router_text_audio_overlap
+Text–audio evidence overlap
+router_audio_irrelevant_content_risk
+Risk that clips emphasize irrelevant content
+Additional
+modality
+gain cues
+router_audio_distracting_content_risk
+Risk that clips include distracting content
+router_graph_target_node_coverage
+Target-entity coverage among graph nodes
+router_graph_subgraph_confidence
+Confidence of target-focused subgraph
+router_graph_relation_match
+Graph–question relation match
+router_graph_irrelevant_node_ratio
+Fraction of irrelevant graph nodes
+router_graph_spurious_relation_risk
+Risk of spurious graph relations
+router_graph_clutter_risk
+Risk of graph clutter or noise
+router_graph_attribute_loss_risk
+Risk of attribute loss in graph abstraction
+router_graph_marginal_relation_gain
+Relation-coverage gain from graph
+router_audio_graph_overlap
+Audio–graph evidence overlap
+similarity_q_initial
+Cosine similarity: question vs. initial answer
+similarity_q_critique
+Cosine similarity: question vs. self-critique
+similarity_q_evidence
+Cosine similarity: question vs. evidence
+similarity_q_description
+Cosine similarity: question vs. clip descriptions
+similarity_q_all
+Cosine similarity: question vs. all text artifacts
+List of 100 Video-QA router features organized by routing-risk group.
+The first three groups primarily detect under-fusion (missing decisive evidence); the fourth group primarily reduces over-fusion (unnecessary token cost).
+Group
+Feature Name
+Description
+\endfirsthead
+Group
+Feature Name
+Description
+\endhead
+Continued on next page
+\endfoot
+\endlastfoot
+target_nouns
+Key nouns/entities from question and options
+target_nouns_len
+# of extracted target nouns
+target_nouns_{0,1,2,3}
+Target noun at index 0–3 (4 features)
+demand
+Structured question demand summary
+demand_question_category
+Assigned high-level question categories
+demand_question_category_len
+# of assigned categories
+demand_question_category_{0,1}
+Category at index 0, 1 (2 features)
+demand_target_noun_count
+# of target nouns referenced in question
+Evidence
+requirement
+cues
+demand_requires_action_recognition
+Requires understanding actions or activities
+demand_requires_temporal_reasoning
+Requires reasoning about event sequence
+demand_requires_spatial_reasoning
+Requires spatial reasoning within frames
+demand_requires_appearance_recognition
+Requires recognizing visual appearance details
+demand_requires_ocr
+Requires reading in-frame text (OCR)
+demand_requires_counting
+Requires counting entities across frames
+demand_relation_cue_count
+# of relation/temporal cue terms in question
+text_evidence_to_confirm
+Video evidence needed to confirm hypothesis
+text
+Structured text-only output
+text_initial_answer
+Short initial answer justification from text output
+text_confidence
+Text output confidence score [0–1]
+text_reasoning
+Short reasoning supporting the initial answer
+text_signals
+Diagnostic signals from text artifact
+text_signals_has_hedges
+Whether hedge terms (e.g., maybe) appear
+text_signals_hedge_terms_found
+List of detected hedge terms
+text_signals_cites_visual_evidence
+Whether modality-specific evidence is cited
+Uncertainty
+cues
+text_signals_generic_priors
+Whether generic priors (e.g., usually) are used
+text_signals_prior_terms_found
+List of detected generic-prior terms
+text_signals_prior_terms_len
+# of generic-prior terms found
+text_signals_prior_terms_0
+First generic-prior term found
+text_self_critique
+Self-critique of the hypothesis answer
+text_self_critique_neg_reasoning
+Counter-argument against the hypothesis
+router_text_confidence
+Router’s text-artifact confidence score
+router_confidence_calibration_flag
+Calibration: overconfident / underconfident / ok
+video
+Structured video-grounded output
+video_clips
+List of proposed video region clips
+video_clip_
+Record for clip ,  (3 features)
+video_clip_
+Start timestamp (seconds) for clip  (3 features)
+video_clip_
+End timestamp (seconds) for clip  (3 features)
+video_clip_
+Confidence clip  has decisive evidence (3 features)
+video_clip_
+Short description of clip  content (3 features)
+video_clip_
+Description relevance to question for clip  (3 features)
+video_clip_
+Whether clip  description mentions targets (3 features)
+video_clip_
+Target nouns matched in clip  (3 features)
+video_clip_{0,1}_matched_nouns_len
+# of matched target nouns in clip 0, 1 (2 features)
+video_clip_{0,1}_matched_nouns_0
+First matched noun for clip 0, 1 (2 features)
+Video
+evidence
+availability
+cues
+video_clip_0_matched_nouns_1
+Second matched noun for clip 0
+router_best_description_relevance
+Max description relevance across all clips
+router_clip_relevance_mean
+Mean description relevance across clips
+router_clip_relevance_std
+Std. of description relevance across clips
+router_clip_relevance_min
+Min description relevance across clips
+router_clip_relevance_max
+Max description relevance across clips
+router_low_relevance_clip_ratio
+Fraction of clips with low relevance
+router_clip_confidence_variance
+Variance of clip confidence scores
+router_clip_relevance_distribution
+Bucketed clip relevance distribution
+router_clip_rel_dist_very_low
+Share of clips in very-low relevance bucket
+router_clip_rel_dist_low
+Share of clips in low relevance bucket
+router_clip_rel_dist_medium
+Share of clips in medium relevance bucket
+router_clip_rel_dist_high
+Share of clips in high relevance bucket
+router
+Structured router feature bundle
+router_video_marginal_coverage_gain
+Estimated target-coverage gain from video
+router_text_video_overlap
+Text–video evidence overlap
+router_video_irrelevant_entity_risk
+Risk that clips emphasize irrelevant entities
+Additional
+modality
+gain cues
+router_video_distracting_context_risk
+Risk that clips include distracting context
+router_graph_target_node_coverage
+Target-entity coverage among graph nodes
+router_graph_subgraph_confidence
+Confidence of target-focused subgraph
+router_graph_relation_match
+Graph–question relation match
+router_graph_irrelevant_node_ratio
+Fraction of irrelevant graph nodes
+router_graph_spurious_relation_risk
+Risk of spurious graph relations
+router_graph_clutter_risk
+Risk of graph clutter or noise
+router_graph_attribute_loss_risk
+Risk of attribute loss in graph abstraction
+router_graph_marginal_relation_gain
+Relation-coverage gain from graph
+router_video_graph_overlap
+Video–graph evidence overlap
+similarity_q_initial
+Cosine similarity: question vs. initial answer
+similarity_q_critique
+Cosine similarity: question vs. self-critique
+similarity_q_evidence
+Cosine similarity: question vs. evidence
+similarity_q_description
+Cosine similarity: question vs. clip descriptions
+similarity_q_all
+Cosine similarity: question vs. all text artifacts
+similarity_video_clipmean
+Cosine similarity: video vs. mean clip embedding
+similarity_video_clipmax
+Cosine similarity: video vs. max clip embedding
+Appendix C Best Combination Distribution for Audio-QA and Video-QA
+We extend the best combination analysis from VQA (Section 3) to Audio-QA and Video-QA. For each instance, we define the best combination as the correct one with the lowest token cost, or the lowest-cost combination if none is correct. We group questions into task-specific question types.
+Best Combination Analysis for Audio-QA.
+We group Audio-QA instances into five question types: (i) counting, which asks how many auditory events or entities are present; (ii) attribute, which asks about acoustic properties, tone, emotion, or musical characteristics; (iii) temporal, which asks about temporal ordering or duration of sounds; (iv) environment, which asks about scene or setting identification; and (v) source, which asks what produces a sound. As shown in Fig. 9(a), the best combination distribution varies across question types.
+Counting is the only question type where the task-dependent modality  (32.4%) is higher than  (29.4%), indicating that the raw audio signal is essential for distinguishing auditory event counts. For attribute and environment questions, graph-based interaction  is more frequently the best combination (20.2% and 24.4%) than other non-text modalities, reflecting that structured relational cues help ground fine-grained properties and scene context. For temporal questions,  (20.6%) and  (11.8%) benefit more from direct access to the audio signal, since reasoning about the order of auditory events requires hearing the original sequence. Source identification is the question type that prefers  most (59.1%), yet over 40% of instances still benefit from non-text modalities.
+Best Combination Analysis for Video-QA.
+We group Video-QA instances into five question types: (i) action, which asks about behaviors or activities; (ii) scene, which asks about visual setting, appearance, or emotional state; (iii) temporal, which asks about temporal ordering of events; (iv) spatial, which asks about spatial relationships or counting entities across frames; and (v) causal, which asks about motivations or causes. As shown in Fig. 9(b), the best combination distribution again varies by question type but differs from VQA and Audio-QA. Action questions benefit from a wider range of combinations, with  at 45.7%,  at 13.9%, and  at 13.4%, showing that recognizing behaviors and activities can require both structured relations and multimodal evidence.  is consistently strong across temporal (16.2%) and causal (15.7%) questions, suggesting that graph-structured relations help ground event sequences and causal chains. For spatial questions,  benefits more (14.3%) than in other question types, since raw video frames provide direct spatial layout information. Scene questions show the strongest  contribution (23.3%), reflecting that structured scene graphs effectively capture visual context.
+Cross-Task Comparison.
+Across all three task families, no single modality combination is best for every question type, consistent with the findings for VQA in Section 3.
+The best combination varies by task. In VQA,  is most prominent (Fig. 1). In Audio-QA and Video-QA,  is more likely to be selected, but  and  benefit more in Audio-QA while  benefits more in Video-QA.
+These differences reflect the token cost of each task-dependent modality. In VQA and Audio-QA, the task-dependent modality uses fewer tokens, so combinations that include it can achieve higher accuracy while keeping token cost low. In Video-QA, the task-dependent modality uses substantially more tokens, so the best combination more often favors , which provides structured evidence beyond text alone. These results reinforce the motivation for adaptive modality selection, since the best combination depends not only on the question type but also on the token cost of the task-dependent modality in each task family.
+Appendix D Latency and Cost Analyses
+In this section, we analyze the latency and cost of AIM. We evaluate the latency overhead of the routing pipeline in Appendix D.1, report the token cost of AIM by phase in Appendix D.2, and quantify the one-time offline cost of training the routers in Appendix D.3.
+D.1 Latency Overhead Analysis
+To evaluate the latency overhead of AIM, we measure the end-to-end latency per instance of AIM and of the seven fixed combinations on all eight benchmarks. The latency overhead of AIM covers the structured baseline response, feature extraction, and adaptive modality routing, relative to directly executing MAD with all seven fixed-modality baselines. We report the average latency per instance in seconds in Table 6. AIM’s feature extraction and routing add negligible overhead to the total latency (less than 0.3s per instance in our measurements). The remaining latency stems from the structured baseline LLM response and MAD execution, both required by any MAD method. On average, the end-to-end latency of AIM is 16.5s for VQA, 11.7s for Audio-QA, and 15.4s for Video-QA. By adaptively selecting the best modality combination per instance, AIM balances accuracy and latency. The total latency depends on multiple factors, including the number of modalities processed, the input size of each modality (e.g., uploading and encoding video is much slower than text), the prompt length during debate, and the LLM generation time. Since AIM selects the modality combination that can answer correctly at low token cost, it avoids expensive modalities when they are unnecessary, which often reduces latency as well. Across the eight benchmarks, AIM is faster than the highest-accuracy fixed-modality combination on four datasets while achieving higher accuracy on all eight. On OKVQA, AIM is faster than  (14.0s vs. 21.3s) while improving accuracy by 0.3%. On NextQA, AIM is faster than  (14.6s vs. 28.2s) while improving accuracy by 1.6%. On IntentQA, AIM is faster than  (16.1s vs. 19.4s) while improving accuracy by 4.2%. On VCR, AIM is comparable to  (22.0s vs. 22.5s) while improving accuracy by 3.1%. On the remaining four datasets (GQA, VQA-v2, Clotho, and DCASE), AIM is 1.5-6.8s slower than the highest-accuracy fixed combination, but these latency increases are modest relative to the accuracy gains of 0.9%-3.7%.
+D.2 Token Cost Analysis
+The token cost of AIM in Table 2 covers both the Phase \small1⃝ structured baseline response and the final MAD execution with the selected modality combination, whereas feature extraction in Phase \small2⃝ and the routing decision in Phase \small3⃝ are local computations that do not consume LLM tokens and add less than 0.3s latency per instance (Appendix D.1). We report the two parts of the token cost of AIM in Table 7, averaged over the benchmarks of each task family, and make two observations. First, the MAD execution accounts for most of the token cost of AIM, with 68.4%, 66.2%, and 83.7% on VQA, Audio-QA, and Video-QA, respectively, and the share is largest on Video-QA since the video clips exchanged in the debate are expensive. Second, the structured baseline response is cheap relative to the debate it serves. For example, on Video-QA, the structured baseline response uses 7,683 tokens, whereas the MAD execution uses 39,511 tokens. Therefore, the token cost of AIM is determined by the modality combination selected for the debate rather than by the structured baseline response.
+D.3 Offline Training Cost and Amortization
+To quantify the one-time offline cost of AIM, we report the training cost of the adaptive modality router for each task family, amortize the training cost over inference queries.
+Training Cost.
+Training the adaptive modality router requires a one-time data collection. In the data collection, we run MAD under each of the seven modality combinations on every auxiliary instance and record the correctness and token cost of each modality combination. Each auxiliary instance therefore requires one debate per candidate modality combination, and the number of candidate modality combinations is  for  interaction modalities. AIM uses , and a new task family changes what the task-dependent modality  represents without increasing . Moreover, the data collection is not repeated at inference, since MAD executes only the selected modality combination. We report the data collection cost and the router training time for each task family in Table 8 and make two observations. First, the data collection uses 172.64M tokens in total at an estimated API cost of 195.25 USD, and Video-QA accounts for most of the cost with 137.35M tokens, since video inputs are expensive. Second, training the three routers takes only 47.9s in total on one NVIDIA RTX 4090 GPU. Therefore, the one-time cost of AIM stems almost entirely from running MAD on the auxiliary datasets, and this cost is paid once per task family.
+Amortization.
+To evaluate how fast the one-time cost is recovered, we amortize the one-time cost over the evaluation queries in our study. The amortized cost is 107 tokens and 0.00012 USD per VQA query, 1,443 tokens and 0.0016 USD per Audio-QA query, and 19,337 tokens and 0.022 USD per Video-QA query. The amortized cost can be further reduced as each router serves more queries, since each router is trained once on the auxiliary datasets and then applied to every benchmark of the same task family without retraining, as in our evaluation. Video-QA has the largest one-time cost, but Video-QA also has the largest saving at inference. On NextQA, AIM achieves 78.8% accuracy with 48,636 tokens per query, whereas the most accurate fixed combination  achieves 77.2% accuracy with 99,765 tokens per query. The saving is 51,129 tokens per query, and therefore the saving recovers the full Video-QA data collection cost of 137.35M tokens after about 2,686 queries.
+Appendix E Ablation Studies
+In this section, we present two ablation studies on the design of AIM. We compare the structured routing prompt with a standard CoT prompt in Appendix E.1, and evaluate the contribution of each feature group by removing one feature group at a time in Appendix E.2.
+E.1 Structured Routing Prompt vs. CoT Prompt
+A key design choice in AIM is the structured modality-routing prompt (Phase \small1⃝), which generates not only an initial answer but also explicit confidence scores, self-critique, missing-evidence statements, and task-dependent modality summaries. These structured outputs enable the extraction of a set of (109 for VQA, 98 for Audio-QA, 100 for Video-QA) interpretable routing features that drive the adaptive modality router. To evaluate the importance of this design, we replace the structured prompt with a standard CoT prompt that produces only a reasoning trace and a final answer, and retrain the router using only features extractable from CoT outputs (e.g., answer length, token count, text embeddings of the reasoning trace).
+All other components, including the router classifiers, token-cost regressors, and the routing decision rule, remain identical.
+As shown in Table 9, replacing the structured routing prompt with a standard CoT prompt consistently degrades accuracy across all eight benchmarks. The structured prompt improves accuracy by 3.0% on GQA, 5.0% on VQA-v2, 5.5% on Clotho, and 10.2% on IntentQA, with an average gain of 4.45% across all benchmarks. These improvements are especially large on audio and video tasks, where the CoT-based router tends to favor cheaper (i.e., lower token cost) text-based modality since audio-based and video-based evidence is more token-expensive and its usefulness is not explicitly represented in the CoT output. Although the CoT variant can still extract weak routing cues from the reasoning trace, the structured prompt provides more reliable confidence, missing-evidence, and modality-usefulness signals for adaptive routing.
+The token-cost results further reveal that the structured prompt improves routing quality in two complementary ways. On GQA, OKVQA, VCR, and DCASE, it achieves both higher accuracy and lower token cost. For example, compared with the CoT prompt, the structured prompt reduces the average token cost by 300 tokens on GQA, 380 tokens on OKVQA, 679 tokens on VCR, and 151 tokens on DCASE, while still improving accuracy on all four datasets. This indicates that the structured routing features help the router avoid over-fusion: when additional modalities are unlikely to help, the router can select the modality combination with lower token costs without sacrificing accuracy. However, on VQA-v2, Clotho, IntentQA, and NextQA, the structured prompt uses more tokens but obtains substantially higher accuracy. The increase of token usage is small on VQA-v2 and Clotho, where the structured prompt uses only 102 and 80 additional tokens, respectively, but yields sizable accuracy gains of 5.0% and 5.5%. The effect is more pronounced on the video benchmarks: the structured prompt uses 744 additional tokens on IntentQA and 7,759 additional tokens on NextQA, but improves accuracy by 10.2% and 3.4%. These results suggest that the CoT-based router often fails to incorporate sufficient task-dependent evidence, especially on audio and video benchmarks where the relevant modality is more expensive to process. As the CoT prompt does not explicitly indicate whether the relevant audio segments or spatio-temporal video clips are available, informative, or necessary, the router tends to favor cheaper text-dominant choices. Although this behavior can reduce token cost in some cases, it also causes the model to miss critical decisive evidence.
+Importantly, the CoT-based router is not entirely ineffective. Although CoT outputs provide only weak routing cues, such as reasoning length, token count, and semantic information in the generated rationale, the adaptive modality selection mechanism can still extract some useful features from them and may therefore outperform a text-only interaction strategy. However, the consistent accuracy gap between the CoT variant and the structured modality-routing prompt demonstrates that these implicit signals alone are insufficient for accurate modality routing. The structured prompt provides explicit signals about confidence, self-critique, missing evidence, and task-dependent modality usefulness, enabling the router to distinguish cases in which a lower-cost modality combination is sufficient from those requiring richer multimodal evidence. These results demonstrate that the structured modality-routing prompt is essential for adaptive modality routing.
+E.2 Leave-One-Feature-Group-Out Ablation
+To evaluate the contribution of each feature group beyond the SHAP analysis in Appendix B.2, we remove one of the four feature groups from the routing features, retrain the correctness classifier and the token-cost regressor on the remaining three feature groups with the same auxiliary datasets, and evaluate the retrained router on all eight benchmarks. We report the accuracy and token cost of each retrained router in Table 10, averaged within each task family. We find that removing any one feature group lowers accuracy and increases token cost in every task family, so all four feature groups contribute to the routing decision. The most important feature group differs across task families. Removing the uncertainty cues causes the largest accuracy drop on VQA, at 0.9%, whereas removing the task-dependent evidence availability cues causes the largest accuracy drop on Audio-QA and Video-QA, at 0.7% and 1.5%. In every task family, the two feature groups with the largest accuracy drops are also the two feature groups with the highest SHAP importance for the correctness classifier in Appendix B.2. Moreover, removing any one feature group lowers accuracy by at most 1.5%, which shows that the router does not depend on one feature group alone. Therefore, the four feature groups are complementary, and each feature group adds information that the other three feature groups do not provide.
+Appendix F Cross-Backbone Generalization: GPT-5.4-nano
+To verify whether AIM generalizes across LLM backbones, we replace Gemini 2.5 Flash with GPT-5.4-nano. As GPT-5.4-nano does not support audio or video inputs, we restrict this study to the four VQA benchmarks. All other components, including the graph pipeline, crop tool, debate protocol, router configuration, and feature extraction, are kept identical to the Gemini 2.5 Flash experiments.
+Results.
+As shown in Table 11, AIM achieves the highest accuracy on all four VQA benchmarks under the GPT-5.4-nano backbone while remaining token-efficient. Compared with the highest-accuracy fixed-modality baseline on each dataset, AIM improves accuracy by 7.1% on GQA, 8.8% on OKVQA, 10.4% on VCR, and 9.3% on VQA-v2, with an average accuracy gain of 8.9%. AIM also reduces token cost by 9.4%-55.3% relative to the corresponding highest-accuracy fixed-modality baselines. These results show that adaptive interaction modality selection remains effective after changing the LLM backbone.
+Comparison with Gemini 2.5 Flash.
+Compared with the Gemini 2.5 Flash results in Section 5, AIM’s average accuracy gain over the best fixed-modality baseline increases from 2.4% to 8.9%. Under GPT-5.4-nano, all fixed-modality baselines achieve lower accuracy (e.g.,  drops from 71.2% to 60.8% on GQA,  drops from 84.0% to 64.9% on VQA-v2). AIM’s absolute accuracy is also lower than under Gemini 2.5 Flash (e.g., 74.4% vs. 80.1% on GQA). However, adaptive modality selection yields a much larger accuracy gain with GPT-5.4-nano. This suggests that AIM is particularly useful when fixed-modality baselines have lower accuracy, because the router can recover additional correct answers by choosing different modality combinations for different instances. Across both backbones, AIM consistently outperforms every fixed-modality baseline, showing that the routing mechanism generalizes across LLM backbones with different reasoning capabilities.
+Why AIM Improves More on GPT-5.4-nano.
+The larger accuracy gain on GPT-5.4-nano arises since different modality combinations on GPT-5.4-nano tend to answer different types of instances correctly. Even when each fixed combination individually achieves low accuracy, different combinations still answer different subsets of instances correctly. Thus, the set of instances answered correctly by at least one combination can be much larger than the set answered correctly by any single fixed combination.
+AIM exploits this complementarity by selecting the best modality combination for each instance. Under GPT-5.4-nano, each fixed-combination baseline has lower accuracy individually, but their successes remain complementary: many instances are still answered correctly by at least one combination. This gives AIM more room to improve accuracy through adaptive selection.
+Appendix G Robustness Analysis
+To evaluate the robustness of AIM to an unreliable structured baseline output, we modify the structured baseline output of Phase \small1⃝ at evaluation time and measure the accuracy and token cost of AIM on all eight benchmarks. The structured baseline output has three components, which are the initial answer with the confidence score, the self-critique with the missing-evidence statement, and the task-dependent modality summaries. We consider four modifications. In Appendix G.1, we mask the key evidence words in the missing-evidence statement, or shift the confidence score of the initial answer and the coordinates, confidence scores, and relevance scores of the task-dependent modality summaries. In Appendix G.2, we make the baseline agent fully confident in an incorrect initial answer by forcing the confidence score to its maximum, or move the regions, segments, or clips in the task-dependent modality summaries to wrong locations. In all cases, we use the router trained on the unmodified auxiliary datasets without retraining, so the results measure how the trained router responds to an unreliable input. We report the results in Table 12, where the last column is the result of AIM without modification from Table 2.
+G.1 Incomplete or Perturbed Outputs
+To evaluate AIM when the structured baseline output is incomplete, we mask the key evidence words in the missing-evidence statement, such as the nouns that name the needed evidence, so the router no longer knows which evidence the baseline agent considers missing. We find that the masked statement has little effect on AIM. The accuracy drops by only 0.16% on average, and the token cost changes by at most 2.1% on any benchmark, since the missing-evidence statement is only one of the evidence requirement cues and the router still receives the question type and the other three feature groups. To evaluate AIM when the structured baseline output is perturbed, we add an independent Gaussian perturbation  to the confidence score of the initial answer and to every normalized numerical field of the task-dependent modality summaries, which are the bounding box coordinates for VQA, the start and end timestamps for Audio-QA and Video-QA, the confidence score of each summary, and the relevance score of each caption. As a result, the uncertainty cues and the evidence availability cues are extracted from perturbed values. We find that the shifted scores have a larger but still small effect. The accuracy drops by 0.45% and the token cost increases by 3.7% on average, and six of the eight benchmarks lose at most 0.1% accuracy. The two exceptions are DCASE, where the accuracy drops by 2.2%, and IntentQA, where the token cost increases by 12.7%. This difference stems from the feature groups that each router relies on. According to the SHAP analysis in Appendix B.2, the routers of Audio-QA and Video-QA rely most on the evidence availability cues and the additional modality gain cues, and both feature groups are extracted from the shifted scores of the summaries, so the shifted scores change more routing decisions in these two task families. Nevertheless, under both modifications, AIM remains more accurate than the most accurate fixed combination on average in every task family. Therefore, an incomplete or perturbed structured baseline output changes the accuracy of AIM by less than 0.5% on average.
+G.2 Incorrect Outputs
+To evaluate AIM when the baseline agent is confident in a wrong answer, we set the confidence score to its maximum of 1.0 for every instance whose initial answer is incorrect and keep the other uncertainty cues unchanged. If the router trusted the confidence score alone, the router would select the text-only combination for these instances and answer incorrectly. We find that the wrong confidence has little effect on AIM. The accuracy drops by only 0.31% and the token cost increases by only 0.9% on average, since the correctness classifier also uses the hedge terms, the self-critique, and the other three feature groups, which still identify the instances that need additional evidence. To evaluate AIM when the task-dependent modality summaries point to the wrong part of the input, we randomly move one third of the regions, segments, or clips to locations that do not overlap the original locations in space or time, and extract the evidence availability cues again from the moved locations. We find that the mislocated regions have the largest effect among the four modifications, but AIM remains accurate. The accuracy drops by 0.68% on average, whereas the token cost increases by 8.5% on average, and the token increase is larger on Audio-QA and Video-QA, at 10.7% and 12.6%, than on VQA, at 5.3%. This result follows from the accuracy-first objective of AIM, which minimizes token cost only among the combinations expected to answer correctly. When the evidence availability cues become unreliable, AIM keeps accuracy by spending more tokens, and the increase is larger on Audio-QA and Video-QA, whose routers rely more on the evidence availability cues according to the SHAP analysis in Appendix B.2. Nevertheless, under both modifications, AIM remains at least as accurate as the most accurate fixed combination on all eight benchmarks. Therefore, AIM remains accurate even when the baseline agent is confident in a wrong answer or points to the wrong part of the input.
+Appendix H Comparison with Single-group Adaptive Routers
+Section 5.3 compares AIM with four single-group adaptive routers, each of which selects the modality combination with the routing features of a single feature group. In this section, we first list the exact routing features that each single-group adaptive router uses in Appendix H.1. We then compare the robustness of AIM and the four single-group adaptive routers in Appendix H.2, where we flip, mask, or shift the routing features of each single-group adaptive router and measure how much the accuracy of each method drops.
+H.1 Details of the Single-group Adaptive Routers
+Each single-group adaptive router selects the modality combination with the routing features of a single feature group, whereas the adaptive modality router of AIM uses all four feature groups. Question-type routing uses only the question type features, which are the evidence requirement cues without the missing-evidence statement and include the question categories, the referenced entities, and the question demand flags, such as whether the question requires counting or spatial reasoning. Similarly, missing-evidence-only routing uses only the missing-evidence statement, which states what additional evidence would confirm or refute the initial answer, and the task-dependent modality evidence availability cues, which estimate whether the missing evidence is present in the input. Moreover, confidence-only routing uses only the uncertainty cues, which include the confidence score, hedge terms, generic priors, and the self-critique. Finally, the cost-aware heuristic uses only the additional modality gain cues, which estimate how much new evidence each modality adds and the risk of adding it. We give the exact feature names used by each single-group adaptive router for each task family in Table H.1, following the feature tables in Appendix B.1.
+Routing features used by each single-group adaptive router. The features in the “All” row of a router are used in every task family, and the features in the “VQA”, “Audio-QA”, and “Video-QA” rows are used only in that task family. The notation a_{b, c} is short for the two features a_b and a_c, and B.2, B.2, and B.2.
+Single-group Adaptive Router
+Task Family
+Features Used
+\endfirsthead   Single-group Adaptive Router
+Task Family
+Features Used
+\endhead     Continued on next page
+\endfoot   \endlastfootQuestion-type routing
+All
+target_nouns, target_nouns_len, target_nouns_{0,1,2,3}, demand, demand_question_category, demand_question_category_len, demand_question_category_{0,1}, demand_target_noun_count, demand_relation_cue_count
+VQA
+demand_requires_{localization, interaction, spatial_reasoning, color_or_texture, ocr, counting}
+Audio-QA
+demand_requires_{speech_content, sound_identification, temporal_reasoning, emotion_or_tone, speaker_identification, counting}
+Video-QA
+demand_requires_{action_recognition, temporal_reasoning, spatial_reasoning, appearance_recognition, ocr, counting}
+Missing-evidence-only routing
+All
+text_evidence_to_confirm
+VQA
+image, image_crops, image_crop_, image_crop_, image_crop_, image_crop_, image_crop_{0,1}_matched_nouns_{len, 0}, image_crop_0_matched_nouns_1, router_best_caption_relevance, router_crop_relevance_{mean, std, min, max, distribution}, router_low_relevance_crop_ratio, router_crop_confidence_variance, router_crop_rel_dist_{very_low, low, medium, high}
+Audio-QA
+audio, audio_clips, audio_clip_, audio_clip_, audio_clip_{0,1}_matched_nouns_{len, 0}, audio_clip_0_matched_nouns_1, router_best_description_relevance, router_clip_relevance_{mean, std, min, max, distribution}, router_low_relevance_clip_ratio, router_clip_confidence_variance, router_clip_rel_dist_{very_low, low, medium, high}
+Video-QA
+video, video_clips, video_clip_, video_clip_, video_clip_{0,1}_matched_nouns_{len, 0}, video_clip_0_matched_nouns_1, router_best_description_relevance, router_clip_relevance_{mean, std, min, max, distribution}, router_low_relevance_clip_ratio, router_clip_confidence_variance, router_clip_rel_dist_{very_low, low, medium, high}
+Confidence-only routing
+All
+text, text_initial_answer, text_confidence, text_reasoning, text_signals, text_signals_{has_hedges, hedge_terms_found, cites_visual_evidence, generic_priors, prior_terms_found, prior_terms_len, prior_terms_0}, text_self_critique, text_self_critique_neg_reasoning, router_text_confidence, router_confidence_calibration_flag
+Cost-aware heuristic
+All
+router, router_graph_{target_node_coverage, subgraph_confidence, relation_match, irrelevant_node_ratio, spurious_relation_risk, clutter_risk, attribute_loss_risk, marginal_relation_gain}, similarity_q_{initial, critique, evidence, all}
+VQA
+router_image_marginal_coverage_gain, router_text_image_overlap, router_image_{irrelevant_entity_risk, distracting_context_risk}, router_image_graph_overlap, similarity_q_caption, similarity_image_{cropmean, cropmax}
+Audio-QA
+router_audio_marginal_coverage_gain, router_text_audio_overlap, router_audio_{irrelevant_content_risk, distracting_content_risk}, router_audio_graph_overlap, similarity_q_description
+Video-QA
+router_video_marginal_coverage_gain, router_text_video_overlap, router_video_{irrelevant_entity_risk, distracting_context_risk}, router_video_graph_overlap, similarity_q_description, similarity_video_{clipmean, clipmax}
+H.2 Robustness to Incorrect Routing Features
+In this section, we compare the robustness of AIM and the four single-group adaptive routers to incorrect routing features. For each single-groupr adaptive router, we flip, mask, or shift the feature group used by the single-group adaptive router and apply the same change to AIM. We report the accuracy and token cost of each router before and after each change in Table 13, averaged over the eight benchmarks.
+To evaluate the robustness to incorrect question type features, we flip the question type features. We find that the accuracy of question-type routing drops by 1.1%, whereas the accuracy of AIM drops by only 0.3%, since question-type routing relies on the question type features alone, whereas AIM still uses the missing-evidence statement and the other three feature groups. To evaluate the robustness to incorrect confidence features, we shift the confidence features in the uncertainty cues by a Gaussian perturbation . We find that the accuracy of confidence-only routing drops by 0.2% and the accuracy of AIM drops by 0.1%, but confidence-only routing is less accurate than AIM even before the change, at 73.0% compared with 74.8%.
+To evaluate the robustness to incorrect missing-evidence features, we mask the missing-evidence features, which are the missing-evidence statement and the evidence availability cues. We find that the accuracy of missing-evidence-only routing drops by 1.7% while its token cost decreases from 18,214 to 17,823, which indicates under-fusion. In contrast, the accuracy of AIM drops by only 0.4% while the token cost of AIM increases from 16,247 to 17,491, since the accuracy-first objective of AIM minimizes token cost only among the combinations expected to answer correctly, and AIM therefore keeps accuracy by spending more tokens when the evidence availability cues become unreliable.
+To evaluate the robustness to incorrect additional modality gain cues, we shift the additional modality gain cues by the same Gaussian perturbation. We find that the accuracy of AIM stays at 74.8%, and only the token cost of AIM increases from 16,247 to 17,003. The additional modality gain cues are used to drop a modality that adds little new evidence, and therefore AIM drops fewer modalities and uses more tokens when these cues are shifted. However, the other three feature groups still decide which modalities the instance requires, so the accuracy of AIM stays unchanged, whereas the accuracy of the cost-aware heuristic drops by 0.3% from an already lower 72.3%.
+Therefore, the two most accurate single-group adaptive routers, question-type routing and missing-evidence-only routing, are the least robust, and the other two single-group adaptive routers are more stable but less accurate. Under each of the four changes, the accuracy of AIM drops less than the accuracy of the corresponding single-group adaptive router, since AIM uses all four feature groups and does not rely on one feature group.
+Appendix I FaithScore Case Studies
+In this section, we present three VQA cases that show why a FaithScore above a sufficient level is enough and why maximizing FaithScore is not desirable. FaithScore counts a claim as grounded only when the claim is directly observable in the input, so a correct inference drawn from the input lowers FaithScore in the same way as a hallucination. However, many questions ask for something that is not directly observable, such as the role of a person or the kind of a dish, and can only be answered by an inference from observed evidence. A correct answer to such a question therefore needs both observed evidence and an inference drawn from that evidence. The observed evidence keeps the answer from being pure speculation, and the inference is what the question asks for. As a result, a FaithScore above a sufficient level shows that the answer is anchored in observed evidence, whereas a higher FaithScore would remove the inference that the question requires.
+We show the image, the question, the answer of AIM, the observed evidence, the penalized inference, and the FaithScore of each case in Fig. 10. In the first case from OKVQA, the question asks why a person on the field is dressed in orange and black. AIM observes that the person wears orange and black whereas the players wear blue, infers that the person has a different role from the players, and answers “referee”. In the second case from VCR, the question asks why Riley looks smug. AIM observes that Riley looks at Jackie with a slight smile, infers approval from the smile and the gaze, and answers that Riley approves and agrees with what Jackie is saying. In the third case from VQA-v2, the question asks what kind of pie is shown. AIM observes that the pie is brown and has lines on top, infers that a brown pie with lines on top is an apple pie, and answers “apple”. In all three cases, the answer is correct, the observed evidence is visible in the image, and the inference is required, since the role of a person, the attitude of a person, and the kind of a pie are not directly observable. However, FaithScore counts each inference as an ungrounded claim, and the three cases receive FaithScores of only 0.70, 0.69, and 0.67. Therefore, a low FaithScore in these cases reflects an inference that the question requires rather than a hallucination. This result also explains why AIM obtains higher accuracy than  on VQA-v2 with a slightly lower FaithScore in Section 5.2.

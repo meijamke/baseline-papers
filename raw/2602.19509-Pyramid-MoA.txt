@@ -1,0 +1,324 @@
+What Do Additional Model Responses
+Contribute to LLM Cascades?
+Arindam Khaled
+December 13, 2026
+Abstract
+What does a language-model cascade gain by asking three small models to answer a question instead of one? We studied this retrospectively in Pyramid MoA, a mixture-of-agents system we designed. Three small models answer independently. Pyramid selects one answer, then decides whether to return it or escalate the question to a stronger model. Its selector sometimes recovered answers a designated small model missed, but it also passed over correct answers and gave no consistent accuracy advantage. Could the other two responses still help decide when to escalate? We fitted two rules. For each question, both would return the designated model’s answer if they stopped and the same strong-model answer if they escalated. One requested only the designated model’s response. The other requested all three on every question. Across matched strong-call rates, the rule that consulted the peers was more accurate on average by 1.19 percentage points on GSM8K and 0.74 on MMLU. At the study’s token prices, we also compared the rules at equal modeled generation cost. Averaged over the cost range both rules could reach, the one-response rule led by 1.60 points on GSM8K and 1.67 on MMLU. Both comparisons were inconclusive on the restricted MBPP programming tasks.
+Version note. This revision replaces the preliminary study in arXiv:2602.19509v3 with an evaluation of a revised configuration. The earlier empirical claims listed in Appendix E are withdrawn from the findings asserted here because their exact support has not been verified. The earlier theoretical guarantees are not retained. The present results analyze the revised configuration; they are not numerical corrections or reproductions of v3.
+1 Introduction
+A language-model cascade can return a small model’s answer or escalate the question to a stronger model. What does the cascade gain by asking two other small models to answer the question as well? We study this question in Pyramid MoA, a cascade we designed around the mixture-of-agents idea. Its three small models answer independently. Pyramid selects one of their answers, then decides whether to return it or ask the stronger model to solve the original question. A peer might offer a better answer to return. Even if we always return one designated model’s answer when we stop, the other two responses might help us decide which questions to escalate to the stronger model.
+When Pyramid stops, does choosing among three small-model answers improve accuracy over relying on one model? We tested this on arithmetic, multiple-choice, and programming questions. For each benchmark, we designated the small model that was most accurate on training questions where all three responses were available. We compared two rules on the same test questions using answers the models had already generated. On every question Pyramid escalated, both rules returned the same strong-model answer. On the remaining questions, one rule returned Pyramid’s selected answer and the other returned the designated model’s answer.
+If we always return the designated model’s answer when we stop, can the other two responses still help us decide when to escalate? To test this, we fit two escalation rules, or gates. Both return the designated answer when they stop and the same recorded strong-model answer when they escalate. One gate requests only the designated model’s response and uses measurements from it along with the length of the question. The other requests all three responses on every question and adds measurements from the two peers.
+We first give the gates the same number of strong calls. Because their answer options are identical, a difference in accuracy tells us which gate used those calls more effectively. But the gate that consults the peers pays for their responses even on questions it answers without a strong call. We therefore also compare the gates at the same modeled generation cost, where the one-response gate can spend its savings on additional strong calls.
+Pyramid sometimes recovered answers the designated model missed, but it also passed over correct answers. Selection gave no consistent advantage. For the escalation decision, the result depended on what we held fixed. On GSM8K and MMLU, the gate that consulted the peers was more accurate on average when both gates made the same number of strong calls. At the same modeled generation cost, the one-response gate was more accurate on average. Both gate comparisons were inconclusive on the restricted MBPP programming tasks.
+2 How Pyramid MoA answers a question
+Asking several models the same question can help when one finds a solution the others miss. In the layered Mixture-of-Agents (MoA) design of Wang et al. (2025), models in each new layer read the previous layer’s responses before composing their own. Pyramid MoA starts by asking whether one of the initial answers is already good enough to return. Its panel consists of three small models, Gemma-3n-E4B, Qwen2.5-7B and Llama-3-8B-Lite, which answer independently. Pyramid selects one of their answers to keep. It can return that answer or send the original question alone to a stronger model, which answers independently (Figure 1).
+Which answer should Pyramid keep?
+A model can sound confident and still be wrong. From graded training examples, Pyramid learns how reported confidence, token probabilities and model identity relate to errors. It fits one XGBoost selector (Chen and Guestrin, 2016) for arithmetic and multiple-choice questions and another for code. The code selector also considers how similar the proposed solutions are. Pyramid retains the candidate with the lowest predicted error. This is the incumbent, the answer ready to return.
+When does Pyramid call the stronger model?
+On a separate set of graded questions, we calibrate the selector’s score to estimate the probability escalates, calling Llama-3.3-70B and returning its answer. We vary the threshold B.2).
+Pyramid pays for all three small-model attempts on every question. Escalation adds the cost of the strong model’s input and output tokens.
+Would another call improve the answer?
+An anytime algorithm can return its current answer if an external deadline interrupts computation (Dean and Boddy, 1988; Zilberstein, 1996). When time permits, the system can decide whether the expected benefit of continuing justifies the cost. This is a question of metareasoning (Russell and Wefald, 1991). Pyramid bases its decision on the risk of keeping the selected answer. The benefit of replacing it also depends on how the stronger model answers that particular question.
+What do we gain by asking the other two small models? A peer might supply a better answer to return. Even if we always keep the designated model’s answer when we stop, the peers might help us decide when to escalate. To examine this second use, we compare two gates. The incumbent-only gate (
+3 Related work
+What information does the system have when it decides to escalate?
+A router that sees only the question must choose a model before it knows what either model would answer. RouteLLM and Hybrid LLM make this kind of choice (Ong et al., 2025; Ding et al., 2024). A cascade such as FrugalGPT first obtains a response and can use its estimated quality to decide whether to continue (Chen et al., 2024). GenGate can defer immediately or try the local model and inspect its answer before deciding whether to submit it (Xu et al., 2026). Once a model has answered, its token probabilities can help identify likely errors.
+Would switching answers help? A stronger model can correct a mistake, repeat it, or introduce one. Following Jitkrittum et al. (2023), we train both gates to predict the change in correctness from switching answers. We ask whether measurements from the two peers help the gate decide which questions to escalate (Section 4.3).
+What does it cost to obtain that information?
+A prompt-only router can direct a question to the strong model without first paying for a small-model answer. Other systems purchase evidence in different ways. GenGate charges for a local attempt whenever it makes one. BORA-BUDGET starts with a seed answer and can spend more tokens on further reasoning. Those tokens count even when the system ultimately keeps the seed answer (Wang et al., 2026). In Circuits of LLM Classifiers, each additional classifier queried supplies another measurement for the final prediction. Its cost measure counts these queries and excludes the embedding and controller computations (Khalaf et al., 2026). CARL generates a 32-token probe on every question before choosing whether one agent or several should answer. Its token and latency accounting includes the probe and routing overhead (Wei et al., 2026). Appendix D gives the corresponding experimental controls.
+In Pyramid, the peers can supply answers or inform escalation. We examine both uses and ask whether any advantage at equal strong-call counts survives at equal generation cost.
+4 Empirical evaluation
+Consider an arithmetic question sent to Pyramid MoA. Three small language models, Gemma-3n-E4B, Qwen2.5-7B and Llama-3-8B-Lite, each work on the question independently. Together they form the panel. A learned selector scores the three answers and keeps the one it judges least likely to be wrong. Suppose it picks Gemma’s answer. If its calibrated estimate of reliability is high enough, Pyramid returns that answer. Otherwise it asks a stronger model, Llama-3.3-70B, to solve the original question on its own and returns the stronger model’s answer. We call this last step escalation.
+What do we gain by asking the other two small models? They might produce a better answer than Gemma. Even if we decide to keep Gemma’s answer whenever we stop, the other responses might still tell us something about when to escalate. The distinction matters because Pyramid pays for all three responses whichever answer it eventually returns.
+We study these questions retrospectively using recorded answers and grades for 1,319 arithmetic problems from GSM8K (Cobbe et al., 2021), 2,153 multiple-choice questions from a held-out, subject-stratified partition of the official MMLU test set (Hendrycks et al., 2021a), and 234 programming tasks from a restricted MBPP evaluation (Austin et al., 2021). This record lets us compare different decisions on the same question using the same generated answers. We held the test questions out of training and model selection. We had already examined earlier results on these questions when we specified the final fitting procedure for the escalation experiment. Appendix B.2 gives the grading rules and MBPP restrictions.
+4.1 Does choosing among three answers improve accuracy?
+First set the strong model aside. If we could ask only one small model, which would we use? For each benchmark, we chose the small model with the highest accuracy on training questions with complete panels, breaking ties by full model name in lexicographic order. This designated Gemma for GSM8K and MBPP, and Qwen for MMLU. On each test question, that model’s response is the fixed incumbent: the model is chosen in advance, and its answer depends on the question. We compare returning it directly with letting Pyramid select any of the three responses.
+On GSM8K, keeping Gemma’s answer gave 1,085 correct answers out of 1,319. The selector found a correct answer on 18 questions that Gemma would have missed, but on 10 others it passed over a correct Gemma answer. The net gain was eight answers, or 0.61 percentage points (Table 1). The interval includes zero. On MMLU and MBPP, the selector passed over more correct answers than it recovered. Across the three benchmarks, the selector gave no consistent accuracy advantage over the designated model.11
+1
+Appendix C examines transfer of this answer selector to ARC-Challenge, MATH-500 and GPQA-main (Clark et al., 2018; Hendrycks et al., 2021b; Lightman et al., 2024; Rein et al., 2024).
+Always returning the strong answer gives 95.53% accuracy on GSM8K, 84.49% on MMLU, and 78.21% on MBPP. If two systems call the stronger model equally often, how much of their accuracy gap comes from the answers they keep, and how much comes from which questions they escalate?
+4.2 Why can accuracy differ at the same strong-call count?
+Take a Pyramid setting that sends 42 of the 1,319 GSM8K questions to the strong model. Pyramid answers 84.76% correctly. An adapted RouteLLM router (Ong et al., 2025), using its public checkpoint without local refitting, also makes 42 strong calls and answers 82.94% correctly. There are two possible sources of the gap. RouteLLM keeps Gemma whenever it stops, while Pyramid can keep a peer’s answer. The two systems can also spend their 42 calls on different questions.
+Keep Pyramid’s strong-model answers on exactly the same 42 questions. On every other question, return Gemma’s recorded answer. We call this replay the bridge. It answers 84.46% of questions correctly (Table 2). The difference between Pyramid and the bridge comes entirely from the answers they keep when they stop. The bridge and RouteLLM both use Gemma when they stop and the recorded strong-model answer when they escalate. Their accuracies can differ only because they spend their 42 calls on different questions.
+Let all evaluation questions at a common strong-call count. For any comparator that uses the same designated model on stopping and the same recorded strong answer on escalation,
+(1)
+In our example, the 1.82-point gap is the sum of
+What did those 42 calls cost?
+Pyramid has already paid for three small-model responses on each question. The bridge retains that entire charge, including on questions where it returns Gemma. By contrast, our RouteLLM adaptation decides from the prompt which model to call. On GSM8K, generating just the small-model panel costs about $0.187 per 1,000 questions at the study prices, compared with $0.035 for Gemma alone. We price recorded input and output tokens for each invoked model, including recorded failures. These figures measure generation expenditure. Earlier retries can be incompletely recorded, and the calculation excludes local routing, training, embeddings and other deployment costs (Appendix B.3).
+At 42 strong calls across 1,319 questions, Pyramid’s modeled generation cost is $0.2083 per 1,000 questions. To estimate RouteLLM’s accuracy at this cost, we interpolate between its two neighboring settings whose costs bracket Pyramid’s cost
+(2)
+Cost alone determines the mixing probability, and we compare only budgets within range. For RouteLLM the mixture gives 87.04% expected accuracy at this budget, compared with Pyramid’s observed 84.76%.
+Across supported settings, the median gap against this RouteLLM adaptation also changes sign on GSM8K and MMLU (Table 3). The bridge keeps Pyramid’s escalation decisions and full panel cost, but returns the designated small model’s answer whenever Pyramid stops. At matched modeled generation cost, the median accuracy gap still favors the comparator in 14 of 15 benchmark–comparator pairs. The exception is MBPP against FrugalGPT.
+4.3 Can peer responses help decide when to escalate?
+In comparing Pyramid with the bridge, we held the escalation decisions fixed. We now hold the two possible answers fixed and vary the information used to decide when to escalate. We fit two gates. Both return the designated small model’s answer if they stop and the same recorded strong-model answer if they escalate.
+The incumbent-only gate
+What should either gate learn to predict? Detecting a wrong small-model answer is only useful for escalation if the strong model can correct it. Conversely, replacing a correct answer can introduce an error. With correctness
+(3)
+A repair earns (Chen and Guestrin, 2016) for both gates. Each gate chose the setting with the lowest mean squared error on held-out development predictions, then refit on the full development set. Questions with an unusable incumbent supply no training gain but count toward test accuracy and cost. Appendix A.1 gives the feature definitions, fitting details and validation results.
+For each gate, we start by escalating only questions with an unusable incumbent. We record accuracy and mean modeled generation cost at that starting point and after each additional question is escalated in descending order of predicted gain.
+At equal strong-call counts, both gates have the same answer options, so any accuracy gap comes from which questions they escalate. At equal modeled cost, the number of strong calls can differ. On every question,
+For each benchmark, we report two average accuracy differences between the panel-informed gate and the incumbent-only gate (
+(4)
+(5)
+We interpolate between adjacent settings and weight each axis uniformly over its range. The two averages describe different comparisons. Their difference does not measure the panel charge in isolation.
+4.4 How do the gates compare at equal strong-call rates and at equal modeled cost?
+On GSM8K, information from the two peers helped allocate a fixed number of strong calls: the panel-informed gate led by 1.19 percentage points on average. At the same modeled expenditure, the incumbent-only gate led by 1.60 points. MMLU shows the same pattern, with a 0.74-point advantage for the panel-informed gate at equal calls and a 1.67-point advantage for the incumbent-only gate at matched cost (Table 5). These averages apply at the stated prices and over the shared budget ranges. Figure 5 shows each gate’s accuracy across those ranges.
+On the 234 MBPP tasks the equal-call estimate was 5 come from 10,000 paired question resamples per benchmark and adjust for the six primary comparisons. Each resample keeps the fitted gates and recorded answers fixed. The intervals therefore omit variation from training new gates or generating new answers.
+The complete-panel check (Appendix Figure 2) refits both gates and evaluates them only where all three responses are usable. On MBPP that leaves 205 test questions and only seven examples in the development set where escalation spoils a correct answer. Its point estimates have the same signs as the primary results, with no new intervals. In the earlier complete-panel MBPP supplement, the equal-call result changed sign across validation partitions (Appendices A.3 and A.4). The evidence on MBPP remains inconclusive. On GSM8K and MMLU the answer to our opening question depends on the resource available: the extra responses helped these fitted gates decide where to use a strong call, but the systems using one small-model response achieved higher average accuracy at equal modeled generation cost.
+5 Discussion
+Pyramid sometimes selected a correct peer answer when the designated model was wrong. On GSM8K, Pyramid’s selector found 18 correct answers that the designated model missed, but it also passed over ten correct answers from that model. On MMLU and restricted MBPP, the selector gave up more correct answers than it recovered. The difficulty was recognizing when to switch.
+Even when a peer’s answer could never be returned, its response could help the system decide when to call the stronger model. On GSM8K and MMLU, the panel-informed gate achieved higher average accuracy when both gates had the same number of strong calls. At the study’s token prices, however, using one small model left more of the budget available for strong calls. The one-response gate achieved higher average accuracy over the cost range both gates could reach. Matching cost lets the gates differ in both how many strong calls they make and which questions receive them.
+On the 234 programming tasks in the restricted MBPP evaluation, both intervals for the accuracy gap included an advantage for either gate. Of the 162 development questions used to fit the gates, calling the stronger model corrected 24 answers and turned 10 correct answers into wrong ones. These relatively few examples may have limited how well either gate learned when switching answers would help or hurt. The reported intervals hold the fitted gates and recorded answers fixed. Whether training on more questions would change the comparison in either gate’s favor remains open.
+The panel-informed gate requested both peer responses on every question. Could we instead estimate the value of computation after the first answer and consult the peers only when the expected benefit justifies their cost? A separate question concerns response time. If the three small models run in parallel, does avoiding some strong-model calls offset the wait for the panel? We could test this by comparing accuracy at the same response deadline.
+6 Conclusion
+Pyramid sometimes found a better answer among its three small models, but its selector did not consistently improve on the designated model. Whether the peers helped decide when to call the stronger model remained unclear on restricted MBPP. On GSM8K and MMLU, consulting the peers helped the fitted gate direct a fixed number of strong calls. At the prices we studied, however, the same modeled generation budget bought higher average accuracy with the one-response gate.
+References
+Austin et al. (2021)
+Jacob Austin, Augustus Odena, Maxwell Nye, Maarten Bosma, Henryk Michalewski,
+David Dohan, Ellen Jiang, Carrie Cai, Michael Terry, Quoc Le, and Charles
+Sutton.
+Program synthesis with large language models.
+arXiv preprint arXiv:2108.07732, 2021.
+Chen et al. (2024)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+FrugalGPT: How to use large language models while reducing cost and
+improving performance.
+Transactions on Machine Learning Research, 2024.
+Chen and Guestrin (2016)
+Tianqi Chen and Carlos Guestrin.
+XGBoost: A scalable tree boosting system.
+In Proceedings of the 22nd ACM SIGKDD International Conference
+on Knowledge Discovery and Data Mining, pages 785–794, 2016.
+Clark et al. (2018)
+Peter Clark, Isaac Cowhey, Oren Etzioni, Tushar Khot, Ashish Sabharwal, Carissa
+Schoenick, and Oyvind Tafjord.
+Think you have solved question answering? Try ARC, the AI2
+reasoning challenge.
+arXiv preprint arXiv:1803.05457, 2018.
+Cobbe et al. (2021)
+Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz
+Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano,
+Christopher Hesse, and John Schulman.
+Training verifiers to solve math word problems.
+arXiv preprint arXiv:2110.14168, 2021.
+Dean and Boddy (1988)
+Thomas L. Dean and Mark S. Boddy.
+An analysis of time-dependent planning.
+In Proceedings of the Seventh National Conference on Artificial
+Intelligence (AAAI), pages 49–54, 1988.
+Ding et al. (2024)
+Dujian Ding, Ankur Mallick, Chi Wang, Robert Sim, Subhabrata Mukherjee, Victor
+Rühle, Laks V. S. Lakshmanan, and Ahmed Hassan Awadallah.
+Hybrid LLM: Cost-efficient and quality-aware query routing.
+In International Conference on Learning Representations
+(ICLR), 2024.
+Hendrycks et al. (2021a)
+Dan Hendrycks, Collin Burns, Steven Basart, Andy Zou, Mantas Mazeika, Dawn
+Song, and Jacob Steinhardt.
+Measuring massive multitask language understanding.
+In International Conference on Learning Representations
+(ICLR), 2021a.
+Hendrycks et al. (2021b)
+Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul Arora, Steven Basart, Eric
+Tang, Dawn Song, and Jacob Steinhardt.
+Measuring mathematical problem solving with the MATH dataset.
+In NeurIPS Datasets and Benchmarks Track, 2021b.
+Jitkrittum et al. (2023)
+Wittawat Jitkrittum, Neha Gupta, Aditya Krishna Menon, Harikrishna Narasimhan,
+Ankit Singh Rawat, and Sanjiv Kumar.
+When does confidence-based cascade deferral suffice?
+In Advances in Neural Information Processing Systems
+(NeurIPS), 2023.
+Khalaf et al. (2026)
+Hadi Khalaf, Sajani Vithana, Kunal Talreja, Haewon Jeong, Viveck R. Cadambe,
+and Flavio Calmon.
+Circuits of LLM classifiers.
+arXiv preprint arXiv:2610.30076v1, 2026.
+URL https://arxiv.org/abs/2610.30076v1.
+Khaled (2026)
+Arindam Khaled.
+The monitor is not free: When equal-call and equal-cost evaluations
+disagree in SLM-to-LLM cascades, 2026.
+URL https://openreview.net/forum?id=lg33voDNWb.
+Camera-ready manuscript for the nonarchival SLM-Agents Workshop at
+NeurIPS 2026.
+Lightman et al. (2024)
+Hunter Lightman, Vineet Kosaraju, Yura Burda, Harri Edwards, Bowen Baker, Teddy
+Lee, Jan Leike, John Schulman, Ilya Sutskever, and Karl Cobbe.
+Let’s verify step by step.
+In International Conference on Learning Representations
+(ICLR), 2024.
+Ong et al. (2025)
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E.
+Gonzalez, M Waleed Kadous, and Ion Stoica.
+RouteLLM: Learning to route LLMs with preference data.
+In International Conference on Learning Representations
+(ICLR), 2025.
+Rein et al. (2024)
+David Rein, Betty Li Hou, Asa Cooper Stickland, Jackson Petty, Richard Yuanzhe
+Pang, Julien Dirani, Julian Michael, and Samuel R. Bowman.
+GPQA: A graduate-level Google-Proof Q&A benchmark.
+In Conference on Language Modeling (COLM), 2024.
+Russell and Wefald (1991)
+Stuart J. Russell and Eric Wefald.
+Principles of metareasoning.
+Artificial Intelligence, 49(1–3):361–395, 1991.
+Wang et al. (2025)
+Junlin Wang, Jue Wang, Ben Athiwaratkun, Ce Zhang, and James Y. Zou.
+Mixture-of-agents enhances large language model capabilities.
+In International Conference on Learning Representations
+(ICLR), 2025.
+URL https://openreview.net/forum?id=h0ZfDIrj7T.
+Wang et al. (2026)
+Zilong Wang, Kang Pan, Xiao Zhang, Erli Meng, and Shuai Li.
+BORA-BUDGET: Learning when to think under a token budget.
+In Proceedings of the 2026 Conference on Empirical Methods in
+Natural Language Processing, pages 9380–9400. Association for Computational
+Linguistics, 2026.
+doi: 10.18653/2026.emnlp-main.408.
+URL https://aclanthology.org/2026.emnlp-main.408/.
+Wei et al. (2026)
+Lei Wei, Ruiyang Huang, Zhaolu Kang, Qi Liu, Xiao Peng, Haoran Liu, Zonghao
+Ying, Haoyu Wang, Ye Shen, Xu Dong, Hongyu Li, Kesu Wang, Yukun Lian, and
+Sicong Xie.
+Causal abstention for cost-aware language-agent collaboration.
+In Proceedings of the 2026 Conference on Empirical Methods in
+Natural Language Processing, pages 50362–50381. Association for
+Computational Linguistics, 2026.
+URL https://aclanthology.org/2026.emnlp-main.2214/.
+Xu et al. (2026)
+Yanqiu Xu, Han Luo, and Lei Feng.
+Generation-gated cascaded routing for large language models.
+In Proceedings of the 2026 Conference on Empirical Methods in
+Natural Language Processing, pages 47162–47181. Association for
+Computational Linguistics, 2026.
+URL https://aclanthology.org/2026.emnlp-main.2071/.
+Zilberstein (1996)
+Shlomo Zilberstein.
+Using anytime algorithms in intelligent systems.
+AI Magazine, 17(3):73–83, 1996.
+Appendix A Fitting and evaluating the escalation gates
+The gates in Section 4.3 predict the gain from replacing a designated answer. Appendix B describes Pyramid’s answer selector and the comparison policies.
+A.1 Development data and fitting
+Which questions enter each analysis?
+We chose the designated model once per benchmark by training accuracy on complete graded panels (6,706 GSM8K, 9,806 MMLU and 112 MBPP questions), breaking ties by full model name in lexicographic order. We used the same designated model for both gates in every fit.
+Each benchmark contributes a primary and a complete-panel sample, giving six cohorts (Table 7). The primary fit requires a usable designated answer to measure the gain from switching. The complete-panel fit requires three usable responses, regardless of correctness (Appendix B.2).
+We pool eligible training questions with those reserved for Pyramid’s calibration before cross-validation. For GSM8K and MMLU the primary pools contain  and  questions. The corresponding complete-panel pools contain  and . We count an unparseable strong answer with a missing grade as incorrect. One of the 9,808 MMLU training questions had such a failure and a correct incumbent ().
+Of the 43 MBPP validation questions, 41 had complete graded panels for calibrating Pyramid’s selector. The primary gates could use 42 with a usable incumbent ( development questions). The complete-panel gates could use 37 with three usable programs (). Usable programs must parse as Python but need not pass the tests.
+What can each gate observe?
+includes every feature of , plus peer measurements and panel summaries (Table 6). On GSM8K and MMLU we use self-reported confidence, mean token log-probability, minimum token probability and mean token probability. We average probabilities and log-probabilities separately. MBPP uses confidence and mean token probability. Each measurement contributes two columns, its value and a missingness indicator, giving eight columns for GSM8K and MMLU and four for MBPP.
+Lengths count characters in the prompt and raw response for GSM8K/MMLU, or task description and extracted code for MBPP. Peers have separate presence and usability flags. All other peer measurements include missingness indicators. Only peers have a syntax feature. Missing numeric values remain NaN.
+Panel summaries count usable responses, including the incumbent. We compute population variances of confidence, length and output tokens over available values (zero for one value, missing for none). Agreement is the fraction of usable pairs with equal parsed answers, missing with fewer than two responses. We omit MBPP semantic agreement because per-question values were unavailable for the test set.
+How do we select the gate settings?
+We align features and gains by question ID, sorting IDs as strings in Python’s Unicode lexicographic order. Both gates share four folds stratified by gain () using StratifiedKFold with shuffling and seed 20261007. Every validation fold and its training complement must contain a repair and a spoil. All six cohorts passed this rule, though one complete-panel MBPP validation fold had just one spoil (Table 8).
+For each of 18 XGBoost settings, we trained on three folds and predicted gains on the fourth, rotating the held-out fold so every development question received one prediction. Each gate selected the setting with the lowest mean squared error (MSE) across questions, weighting each question equally. Within  of the minimum we preferred lower depth, fewer trees, then lower learning rate. We refitted each gate on its entire development set without using test outcomes.
+We tried 50, 100 or 200 trees, depths 1, 2 or 3, and learning rates 0.03 or 0.05. Cross-validation selected the number of trees without early stopping. XGBoost 3.2.0 used squared error, CPU histogram trees, one thread, seed 20261007, full row and column sampling, minimum child weight 1, L2 penalty 1, L1 penalty 0, gamma 0 and 256 histogram bins. We used Python 3.12.8, NumPy 2.4.6, SciPy 1.17.1 and scikit-learn 1.8.0. We neither clipped nor calibrated the fitted scores.
+For each held-out question, the baseline predicts the mean gain on the three training folds. On primary MBPP,  had slightly lower MSE than the baseline but higher MSE than . Neither gate beat the baseline on complete-panel MBPP. Lower MSE need not imply a better escalation ranking.
+When must a gate escalate?
+When the incumbent is unusable, both gates must call the strong model. These questions offer no choice, so we exclude them from fitting and assign no predicted gain. At test time we count the strong answer toward accuracy and charge for all calls. This affected two GSM8K questions, one MMLU question and no MBPP test questions. All three strong answers were correct. Every complete panel had a usable incumbent.
+We rank the remaining questions by decreasing predicted gain. Only the order matters for the curves. We break ties by the SHA-256 hash of a fixed prefix (stage_e_gain_tie_v1), benchmark and question ID separated by NUL bytes, then by ID in case of collision. We fix the models and rankings before using test grades and costs.
+A.2 Integration and uncertainty
+Escalating the next ranked question  changes accuracy by  for  test questions. Its input and output tokens determine the added cost. In Equation (5), the shared range runs from the higher minimum cost to the lower maximum. For the primary samples the ranges per 1,000 questions are approximately $0.188–0.568 on GSM8K, $0.230–0.675 on MMLU and $0.205–0.473 on MBPP. We use the first setting within  USD per question of the target or interpolate between adjacent settings without extrapolation.
+We drew 10,000 paired bootstrap samples of questions per benchmark (NumPy PCG64, seeds 2026100701, 2026100702 and 2026100703, respectively). Each draw uses the same questions for both gates and summaries. We recompute curves and shared ranges, keeping fits, rankings, responses and grades fixed. All 30,000 draws were valid. Linear quantiles  and  give nominal Bonferroni-adjusted 95% intervals for the six primary summaries. We specified this analysis after inspecting earlier results on the same questions. The intervals offer no joint coverage guarantee across analyses.
+A.3 What changes when all three responses are usable?
+We require three usable responses in both development and testing. The gaps in Table 9 and Figure 2 reflect both refitting the gates and restricting the test questions.
+Benchmark
+Development
+Test
+(pp)
+(pp)
+GSM8K
+7,361
+1,301
+MMLU
+11,885
+2,150
+MBPP
+136
+205
+A.4 Earlier fits using training questions alone for model selection
+For the earlier fits, we selected settings using training questions alone, then refitted on eligible training and calibration questions together. The original rule required at least 100 training questions, eight repairs and eight spoils, as well as fold coverage. Complete-panel MBPP had 99 training questions and six spoils, so neither gate qualified.
+The post hoc MBPP supplement required only fold coverage. To check sensitivity to fold assignment, we examined ten four-fold partitions of the same 99 questions. Each time, we added the 37 former calibration questions only for the final refit and evaluated on the same 205 tasks. The pooled analysis uses the same coverage rule and includes all 136 questions in cross-validation.
+Appendix B Pyramid policies and additional comparisons
+B.1 Pyramid selector and comparison policies
+For the cascade in Section 2, math and multiple-choice features are self-reported confidence, mean token log-probability, minimum and mean token probability, and model identity. Code features are candidate confidence, mean token probability, model identity, panel confidence variance, embedding agreement, code-length variance, and prompt length.
+The saved threshold grid is , with a separate all-escalation endpoint. Equality stays on the small-model branch, as in Figure 1. Distinct realized escalation sets form the diagnostic operating points.
+RouteLLM and Hybrid LLM choose which model to call from the prompt and pay for that model’s answer. RouteLLM uses a public preference-trained checkpoint without local refitting. Hybrid LLM uses a fitted prompt classifier. On MBPP we split the 120 training questions into 80 for fitting and 40 for checkpoint selection. This left only five optimizer steps. Both routers escalate at scores .
+FrugalGPT, token-confidence deferral and random escalation pay for the designated small model on every question and for the strong model on escalation. Our FrugalGPT adaptation fits a prompt–response scorer for a fixed two-model cascade without optimizing the order of calls. Token-confidence deferral scores a successful response by , where  is the mean log-probability of the emitted tokens. A failed response or a missing or nonfinite  receives zero. Both methods escalate at scores below .
+Random escalation keeps the designated model fixed and sends the first  questions in a fixed pseudorandom order to the strong model. For each benchmark, we sort by the normalized SHA-256 hash , breaking ties by question ID. The hash input is the UTF-8 prefix a6_random_escalation_v1, benchmark name and question ID, separated by NUL bytes.
+For exact equal-call comparisons we use observed threshold settings, keeping tied scores together. If multiple settings give the same call count, we require identical accuracy and charges and retain the first setting.
+B.2 Response generation and selector fitting
+Question partitions.
+GSM8K uses its 7,473 official training questions, with 660 randomly reserved for calibration (seed 42), leaving 6,813 for selector training; all 1,319 official test questions are evaluated. MMLU uses the official 14,042-question test split across 57 subjects as a source pool. Within each subject, a seeded shuffle allocates the first 70% to training, the next 15% to calibration (both counts rounded down), and the remainder to evaluation: 9,809/2,080/2,153 questions. Thus our MMLU result concerns a held-out local partition, not the full standard test set. Sanitized MBPP uses its native 120/43/257 train/validation/test partitions, with validation serving as calibration and the seven prompt examples excluded. The three partitions are disjoint by question. The historical test restriction described below reduces the MBPP evaluation set to 234 questions.
+Generation.
+The recorded launch requests one response per model and question through Together AI. Requested settings are temperature 0 for GSM8K small models, 0.1 for MMLU/MBPP small models, and 0 for the strong model, with a 2,024-token output cap, repetition penalty 1.15, and token log-probabilities. The prompt templates at the capture commit request reasoning, a final answer, and self-assessed confidence. GSM8K requests a numeric answer; MMLU supplies four options and requires an A–D choice. The MBPP template combines the task description with its first test assertion and requests a complete Python function, a short explanation, and confidence; that assertion is visible input. The strong model uses the same task prompt without peer responses.
+Limits of the response record.
+Exact per-request MBPP prompts were not preserved. Bounded transport retries and a recovery pass preceded evaluation, reparsing failed outputs where possible and using limited, provenance-marked re-inference. Unrecoverable token-probability fields remain missing. Requested settings are not per-response verification of provider behavior; provider weight snapshots and unspecified defaults are unavailable.
+Grading and eligibility.
+GSM8K compares parsed numeric answers with absolute tolerance ; MMLU compares normalized choice letters. MBPP runs the candidate, required imports, and supplied assertions in a fresh Python subprocess with a ten-second timeout, counting a pass only when execution succeeds. Invalid MMLU choices count as wrong; unparseable GSM8K answers and unsuccessful inference records are marked ungradeable. Pyramid math/MC selector fitting excludes unavailable or ungradeable candidates while retaining eligible peers; code fitting requires complete gradeable panels. The later gain gates require successful responses containing a finite non-Boolean numeric GSM8K answer, an exact A–D MMLU string without normalization, or nonempty MBPP code parseable by Python 3.12.8. Syntax validity is distinct from passing tests; an incorrect answer can remain usable.
+Historical MBPP test restriction.
+Filtering occurred after response generation and grading. We excluded five of the 257 questions because at least one candidate lacked code or a grade, leaving 252. The subsequent embedding audit normalized each candidate’s code by replacing each newline with one space, without stripping whitespace, and used the UTF-8 SHA-256 of that text as its cache key. It excluded the whole question if any normalized text was empty, or if a nonempty text lacked a declared cached embedding and was non-ASCII or exceeded 500 characters. Nonempty cache hits bypassed the length/ASCII check; empty text did not. This conservative bound reserved two framing tokens and a ten-token margin within the 512-token embedding context; the audit neither tokenized nor truncated code. Saved dispositions distinguish sixteen questions with over-500-character uncached text, one with non-ASCII uncached text, and one with empty text, leaving 234.
+The records establish the filtering rule but do not show whether any retained cache hit exceeded the length or character limits. We kept the same 234 tasks for the primary gate comparison even though the gates omit embedding agreement. The complete-panel analysis further requires all three responses to contain usable code, leaving 205 test tasks. Eligibility depends on the generated responses, so the results may differ on the full 257-question sanitized MBPP test split.
+Pyramid selectors.
+One XGBoost classifier pools GSM8K and MMLU candidate rows; a separate classifier handles MBPP. Both optimize class-weighted binary logistic loss with the feature sets described above. The joint GSM8K/MMLU model uses 100 trees, maximum depth 4, and learning rate 0.05; the code model uses 50 trees, depth 3, learning rate 0.05, row/column subsampling 0.8, and minimum child weight 3. Both use histogram trees, seed 42, and one CPU thread. Settings are inherited and fixed, with no hyperparameter search, internal validation split, or early stopping. Training uses 49,755 eligible candidate rows from 16,622 GSM8K/MMLU questions and 336 rows from 112 complete MBPP questions. We weight the positive class by the training ratio of negatives to positives. The GSM8K/MMLU classifier labels correct answers positive, while the code classifier labels errors positive. For a predicted positive-class probability , the error score is therefore  on GSM8K/MMLU and  on MBPP. In both cases Pyramid selects the lowest error score.
+Calibration and evaluation.
+We break ties by model name and calibrate the frozen selector on one selected answer per question. For the 2,740 GSM8K/MMLU calibration questions, fivefold cross-validation (seed 42, jointly stratified by benchmark and correctness) compares sigmoid and isotonic calibration by out-of-fold Brier score. Sigmoid wins and is refitted on the full calibration set. For MBPP we prespecified sigmoid calibration and fitted it on the 41 validation questions with complete graded panels (Appendix A.1). Base classifiers are not refitted during calibration; test questions enter neither procedure. These frozen models and calibrators precede the reported test evaluation and are distinct from the newly fitted gain gates.
+B.3 Cost matching and the bridge
+Prices and accounting.
+Fixed input/output prices, in USD per million recorded tokens, are Gemma 0.06/0.12, Qwen 0.30/0.30, Llama-8B-Lite 0.14/0.14, and Llama-70B 1.04/1.04. These are analysis prices, not current service quotations. Each input/output charge is the recorded token count times its price, divided by one million. The Pyramid cascade and gate  pay for all three small-model attempts;  pays for the incumbent. Each strong call incurs the cost of its recorded input and output tokens, including on recorded failures. Bridge  retains the Pyramid cascade’s panel and strong-call charges. Historical retry fields may omit earlier failed-attempt expenditure.
+On the same 1,319 GSM8K questions, Gemma records 231,698 input and 271,403 output tokens, costing $0.04647024 in total. The full panel records 651,506 input and 763,625 output tokens, costing $0.24702132. Dividing by 1,319 and multiplying by 1,000 gives the main text’s $0.035 and $0.187 per 1,000 questions. These totals imply a 2.81-fold token ratio and a 5.32-fold cost ratio; they do not imply that each peer generates a longer answer than Gemma. Qwen and Llama have higher input and output prices than Gemma, so simply counting model calls misses the price difference.
+Training, local feature/router computation, storage, orchestration, network, latency, energy, and historical MBPP embedding expenditure are excluded. This boundary measures modeled invocation expenditure, not complete deployment cost.
+Constructing the bridge.
+Align the same evaluation question IDs across policies. Required inputs are Pyramid’s escalation decisions and selected small-model answers, the comparator’s escalation decisions and predetermined small-model answers, and the shared recorded strong answers. Preserve the same correctness and missing-answer rules for every policy; in this answer-selection comparison, an unavailable fixed answer counts as incorrect.
+for each evaluation question:
+if Pyramid escalates:
+bridge_answer = recorded strong answer
+else:
+bridge_answer = recorded predetermined small-model answer
+A_H = number of correct bridge answers / all evaluation questions
+Compute all three accuracies on the same questions, preserving each policy’s tie handling. In Equation (1),  and  escalate the same questions and return the same strong answers, so  measures the effect of changing the answers kept. Because  and  share both answer options,  at equal call counts measures the effect of allocating those calls differently.
+Matching and interpretation.
+For cost matching, we bracket Pyramid’s cost using the comparator’s adjacent settings (Equation (2)). The call counts can differ. We use costs alone to choose the settings and weights, without extrapolating or removing dominated points. The bridge keeps Pyramid’s selector-based escalation rule and all panel and strong-call charges.
+At 42 strong calls, the Pyramid cascade spends $0.27479868 on the 1,319 GSM8K questions. Its target per 1,000 questions is $0.2083386504927976. The bracketing RouteLLM settings make 447 and 448 strong calls and cost $0.27476728 and $0.27524782 in total, respectively. Equation (2) gives the 448-call setting weight . Both settings answer 87.04% correctly, so their mixture has the same accuracy.
+Table 11 retains the same charges and matching for  and . Intervals for individual operating points do not supply intervals for their medians.
+At equal strong-call counts (Table 12), the median accuracy gap favored the Pyramid cascade over all five comparators on GSM8K, two on MMLU and none on restricted MBPP. At matched modeled generation cost (Table 11), all 15 median gaps favored the comparator over Pyramid. The two matching rules can cover different settings.
+Consistency across saved operating points.
+At matched cost,  is below each comparator at every supported MMLU operating point. On GSM8K it is below four comparators at all 47 supported points, and below random escalation at 40 of 47. The MBPP–FrugalGPT exception contains 6 negative, 22 positive, and 4 zero gaps among 32 points. These counts describe the saved, dependent operating points; they are neither confidence intervals nor independent replications.
+Price sensitivity of the Pyramid cascade comparisons.
+Strong-model price multipliers  change the median ordering on GSM8K against all five comparators; log-linear crossing estimates range from 2.28 to 15.16. Only RouteLLM crosses on MMLU, at 11.89; none crosses on MBPP through 1000. Each comparison uses operating points supported throughout the grid, with fixed answers, tokens, and decisions. These price counterfactuals have no median intervals and are not utility thresholds.
+B.4 Absolute accuracies and alternative summaries
+In Table 1, an unavailable designated answer counts as incorrect. The gates in Section 4.3 instead call the strong model on those questions (two on GSM8K, one on MMLU and none on MBPP).
+Comparators at specified call counts.
+Table 2 uses the operating points that Khaled (2026) illustrated in the SLM-Agents study. GSM8K uses its 42-call example (3.2%). For each other benchmark, sort all distinct strong-call counts realized by the Pyramid cascade, including zero and all-call endpoints. MMLU uses 944 calls, the upper middle (31st) of 60 counts. MBPP uses 40 calls, the middle (21st) of 41 counts. These post hoc illustrations use the full count sets before any restriction for cost matching.
+Means on the same supported operating points.
+Table 13 replaces the medians in Table 3 with arithmetic means over the same settings and cost matches. The direction is unchanged. Pyramid leads RouteLLM at equal calls on GSM8K and MMLU, while RouteLLM leads at matched cost and under both comparisons on MBPP. Each setting receives equal weight. Because the settings are unevenly spaced, this differs from averaging uniformly over call rates or costs.
+Common
+: equal
+: matched
+: matched
+Benchmark
+operating points
+calls
+cost
+cost
+GSM8K
+47
+MMLU
+36
+MBPP
+30
+Appendix C Supporting calibration and transfer
+Source-domain error prediction.
+Table 14 evaluates the risk of error in the answer Pyramid selects before escalation. AUROC measures how well the selector ranks errors. The Brier score measures the mean squared error of its predicted probabilities. Sigmoid calibration changes those probabilities while preserving their order.
+Across 3,472 GSM8K/MMLU questions, the Brier score falls from 0.1897 to 0.1801, an improvement of 0.0096 (paired 95% interval ). We weight questions equally, , and use 10,000 paired resamples stratified by benchmark with the selector and calibrator fixed. Scored separately, MBPP worsens slightly.
+Transfer without target fitting.
+We applied the answer selector trained jointly on GSM8K and MMLU and its calibrator to three other benchmarks without refitting either model.
+We retain the model chosen on source training data, Qwen on ARC and GPQA and Gemma on MATH. Ten MATH questions lack Gemma’s answer, leaving 490 for selection and 500 for calibration. The A–D evaluation harness excluded four ARC questions. All 448 GPQA-main questions serve as evaluation data despite the split name train. These checks cover neither the gain gates nor cost, latency or deployment thresholds.
+Selection intervals use 10,000 paired question resamples conditional on the frozen models. Positive Brier differences in Table 16 favor calibration. These paired, conditional intervals have no familywise adjustment.
+Appendix D Related controller comparison
+Table 17 compares study designs, not measured performance across methods. Selective panel purchase remains future work.
+Appendix E Changes from the preceding public version
+The preceding version (arXiv:2602.19509v3, 12 April 2026) was titled Pyramid MoA: A Probabilistic Framework for Cost-Optimized Anytime Inference. We withdraw the earlier empirical claims summarized in Table 18 because adequate support to reproduce them or verify numerical corrections has not been established for this revision. This does not establish that every previous value was incorrect. The present results concern a revised configuration and are not numerical replacements for those earlier results.
+The revised study uses different small-model versions, response records, question cohorts, grading and fitting procedures, and explicit resource accounting. It compares candidate-answer selection, a bridge that fixes the stopped answer, and incumbent-only versus panel-informed gain gates. The “Pyramid selector” in this manuscript is the later workshop configuration, not the v3 fitted model. Its exploratory transfer results likewise do not correct v3’s transfer estimates. The primary strong answers in both versions are generated without panel context; discontinuing the separate context experiments is not a change from that shared no-context mode.
+Current costs are recorded input/output tokens multiplied by stated analysis prices, with the exclusions in Appendix B.3. This accounting does not reconstruct v3’s savings formula. The anytime/metareasoning connection is retained as established conceptual context, not claimed here for the first time. The present findings do not establish a monotonic anytime guarantee, dominance at every budget, or a controller that selectively purchases panel responses.

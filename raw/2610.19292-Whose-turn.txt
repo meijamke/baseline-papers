@@ -1,0 +1,263 @@
+Whose Turn Is It? Context-Guided Model
+Routing for Stateful Agents
+Anikesh Parashar
+Avik Dutta
+Vashu Chauhan
+Sumit Gulwani
+Priyanshu Gupta
+Affiliation: Hosein Hasanbeig, Vu Le, Ashish Tiwari, Jack Williams
+Affiliation: Microsoft
+Abstract
+Model routing can reduce the cost of LLM applications by assigning simpler requests to cheaper models without sacrificing the quality of the response. However, most routers treat requests as independent. Stateful agents do not operate under this assumption: a user turn may require multiple model and tool calls, its difficulty depends on the state produced by earlier turns, and changing models can sacrifice reuse of the conversational prompt cache. We study zero-shot, cost-aware routing at the user-turn boundary, systematically varying the routing rule, access to session history, candidate models that differ in size, reasoning effort, or model provider, and prompt-cache behavior. We evaluate on multi-turn versions of SheetCopilot and SpreadsheetBench 2, where persistent workbooks and cross-turn dependencies make isolated routing decisions especially brittle. At a matched offloading rate, giving the router session history improves task pass rate over the same router without history, with gains for every model pair; history-aware routing remains within one point of always using the expensive model. We also found that cost depends on execution dynamics rather than token prices alone: the cheaper model’s per-task cost advantage narrows from
+1 Introduction
+LLM agents interleave model calls with tool execution to complete user tasks. Assigning every call to an expensive frontier model provides strong planning and error recovery, but the cost accrues on every call of every turn of every session. Stronger reasoning is also not uniformly beneficial: extended reasoning can overthink and abandon correct answers while consuming substantially more tokens (Zhou et al., 2026). Assigning every call to a cheap model reduces cost but fails when a turn requires planning, cross-artifact coordination, or recovery from an earlier error, as smaller models tend to favor quick, locally plausible responses over deliberate reasoning (Ranaldi & Freitas, 2024). Model routing exploits this gap by using the cheap model when it suffices and reserving the expensive model for the requests that need it. Throughout this paper, cost reduction is the objective and quality is a constraint: a routing policy is useful if it lowers cost without lowering task success.
+Most routers treat requests as independent inputs (Chen et al., 2023; Ong et al., 2025; Hu et al., 2024). Deployed agents, however, operate over multi-turn sessions. We use turn for one user request together with the agent’s response to it, which may involve many LLM calls and tool invocations; a turn is an interaction-level unit, not a single model call. Across turns, routing becomes a sequential problem for four reasons. First, difficulty varies within a session when working on spreadsheets: building a pivot table, changing one of its parameters, and repairing a broken chain of formulas require different capabilities. Second, the current request is often uninterpretable without the preceding trajectory. For instance, “Apply the same format to Q3” is simple only if the router knows which format and which sheet, and LLMs are known to lose track as user intent evolves over turns (Tack et al., 2026). Third, earlier decisions shape later turns: once an expensive model has built the structure of a solution, a cheap model can often extend it by following the traces in its context, so a turn that is hard in isolation can be easy in context. Fourth, switching is not free: providers cache prompt prefixes per model, so a switch forfeits the cached conversation and bills it again as uncached input.
+We restrict attention to routing policies that can be deployed as-is, which imposes two constraints. First, routers must be zero-shot: their decisions come without routing labels, preference data, or fine-tuning. Candidate models are replaced every few months, and a learned router must be re-supervised for every new pair. In agentic sessions this supervision is especially expensive: labeling one turn requires executing its full tool loop under each candidate from the same state, and because the state at later turns depends on every earlier choice, a cost-aware. Methods designed to raise quality by spending additional compute, such as sampling several solutions and voting (Wang et al., 2023), multi-agent debate (Du et al., 2024), or verifier-guided best-of-(Snell et al., 2025), do not target cost reduction, and in agentic sessions, where every sample is a full tool loop, they multiply the cost of each turn. We therefore exclude them.
+We study these questions on spreadsheet manipulation domain. Four properties make this domain specifically hard (if not harder than the software-engineering tasks on which agentic systems are most often evaluated (Jimenez et al., 2024)): (i) Two-dimensional, implicitly structured state. Tables, headers, merged cells, and formatting carry meaning that must be serialized into text, which strains context budgets (Dong et al., 2024), and LLMs see far less of this structure during pretraining than they see source code. (ii) Hidden dependencies. Formulas form a dataflow graph through cell references rather than through named, importable symbols, so a local edit can silently change values on other sheets. (iii) Weak verification. A repository ships with tests, compilers, and tracebacks that agents use to check their work; a workbook has no executable specification, and a formula over the wrong range returns a plausible number rather than an error. Such silent errors are pervasive even in spreadsheets built by people (Panko, 1998). (iv) End-user intent. Requests come from end users rather than developers and are short, underspecified, and grounded in the data rather than in a precise issue report. The empirical gap is large: frontier models that lead software-engineering benchmarks (e.g., Claude Opus 4.8 (Anthropic, 2025)) pass at most 31.2% of our multi-turn SheetCopilot tasks, and on SpreadsheetBench 2 the best of eight frontier models completes 34.9% of workflows, with debugging accuracy as low as 12% (Zhu et al., 2026). The same properties make spreadsheets a stringent test of routing: weak verification undermines cascades that decide after inspecting an output, and a persistent workbook makes the difficulty of each turn depend on what earlier turns produced.
+We formalize routing at the user-turn boundary. This granularity lies between session-level commitment, which cannot adapt as difficulty changes, and per-call routing, which adds decisions inside the agent loop. We use it to answer four questions: (1) which decision rule to use (an LLM router that assigns whole turns, escalation, or de-escalation); (2) what the router should observe (the current request only, or the full session history); (3) how the answers depend on the candidate pair (differing in model size, reasoning effort, or model provider family); (4) and how switching interacts with prompt caching. We evaluate on multi-turn versions of SheetCopilot (Li et al., 2023) and SpreadsheetBench 2 (Zhu et al., 2026) and charge router calls and cache effects to every policy.
+Our contributions are as follows:
+•
+We formulate cost-aware model routing for agents in a multi-turn setting at user-turn granularity, separating what the router observes, how often it decides, and in which direction it may switch; routing without history and routing once per session are special cases.
+•
+We build a zero-shot evaluation framework on two multi-turn spreadsheet benchmarks that charges router overhead and prompt-cache effects to each policy, and apply it to candidate pairs that differ in model size, reasoning effort, and model provider.
+•
+We show that routing for agents is a sequential decision problem: gains come from conditioning each decision on the session history, and they depend on the direction of switching, on the candidate pair, on cache reuse and depth of a conversation.
+2 Problem Formulation
+An agentic session consists of user turns
+(1)
+where Cheap means a lower expected cost per turn, through lower per-token prices, fewer reasoning tokens, or both, and usually lower latency. Namely, the two models may differ in size, reasoning effort, or provider. We consider two candidates per session rather than a larger pool. Under per-turn assignment, the selected model handles every LLM call of the turn, while escalation and de-escalation, defined below, may switch models within a turn.
+A routing policy has three dimensions. Its information set without history) or the request together with the history (with history context; Figure 1a). Its decision frequency specifies the turns at which decision rule specifies how models are assigned. The LLM router assigns one model to the whole turn, choosing freely between random routing does the same while ignoring Escalation and de-escalation instead switch models within a turn: escalation starts every turn on 1b). Routing without history and routing once per session are special cases of this family.
+To re-emphasize, we restrict zero-shot policies, whose decision function is given by a prompt and fixed rules rather than learned from routing labels, preference data, or fine-tuning, and to cost-aware policies, whose expected cost can fall below that of assigning
+For task
+(2)
+and compare policies by their position on the quality–cost plane. A policy Pareto-dominates another if it achieves at least as high a pass rate at no greater cost, with a strict improvement in at least one dimension. Because our objective is cost reduction, the central question is whether a policy lowers
+Per-turn Routing. The LLM router is a lightweight LLM prompted as a zero-shot binary classifier, invoked exactly once after each user request and before the turn executes (Figure 1a). Given
+Escalation and De-escalation. These rules move the decision inside the turn and give it to the working model instead of a separate router. Under escalation, every turn starts on De-escalation mirrors this rule.
+Random Routing. The random router is a baseline for switching without a decision signal. Before every turn, it assigns the whole turn to
+3 Experimental Setup
+We evaluate the routing policies on spreadsheet manipulation. In this setup the workbook is persistent, mutable state that later turns build on, and its hidden dependencies and weak verification signals make both the agent’s task and the router’s decision quite complex.
+Benchmarks. We convert single-turn benchmarks into multi-turn conversations by decomposing each query into individual subtasks. Each turn operates on the workbook state resulting from the preceding subtasks, with the sequence collectively reproducing the outcome of the original single-turn request at the end of the conversation:
+SheetCopilot.
+SheetCopilot contains 221 spreadsheet tasks with ordered subtasks (Li et al., 2023). We retain the 112 tasks with multiple subtasks and issue each subtask as a separate user turn in the original order. The resulting conversations average 2.88 turns, with a maximum of seven turns.
+SpreadsheetBench 2.
+SpreadsheetBench 2 covers more complex spreadsheet tasks in finance and business domain (Zhu et al., 2026). We exclude debugging tasks due to limited contextual carry-over, and convert 221 end-to-end workflows into multi-turn conversations following Tack et al. (2026). The resulting conversations average 4.76 turns, with a maximum of six turns.
+Metrics.
+We evaluate over the scope of the entire conversation rather than turn by turn.
+Per-turn metrics alone do not reveal the compounding effect of a multi-turn exchange, so conversation-level scoring is what exposes the net impact of model switching on final task correctness and whether it saves cost.
+For task 2, billing cached input tokens at the cached rate and all other input tokens at the uncached rate, so cache effects enter through the token counts; we report its mean per task-run as our estimate of
+Agent and candidate models.
+We evaluate all routing policies within a generic spreadsheet-agent harness that uses the same agent, tool definitions, system prompt, and execution limits in every condition. The agent reads and edits the workbook through tool calls and runs each user turn as a loop of LLM calls and tool invocations until it returns control to the user; the runtime, not the model, owns the session and workbook state. Candidate pairs are chosen to vary one factor at a time: model size within a model provider; reasoning effort within a single model; and model provider. All models run at medium reasoning effort unless stated otherwise, and GPT-5.6 Luna serves as the router LLM in every condition. Table 2 in Appendix A lists the models and prices.
+We study three candidate pairs, each varying one factor: GPT-5.6 Sol versus GPT-5.6 Luna (model size within a model provider), GPT-5.6 Sol versus Claude Haiku 4.5 (a cheap model from another model provider), and Claude Opus 4.8 at high versus low reasoning effort (reasoning effort within a single model). All policies share one agent runtime: the system prompt, tools, execution limits, serialized trajectory, candidate pair, and task order are fixed, and a policy may change only the model assignment. Table 1 defines each policy at the level needed to reproduce its decisions and state transitions.
+4 Evaluation
+We organize the evaluation around four research questions:
+RQ1 (Decision rule).
+How do the LLM router, escalation, de-escalation, and random routing trade off cost and pass rate, and how do they compare with the fixed-model baselines?
+RQ2 (Router context).
+Does conditioning on the session history improve routing over routing without history?
+RQ3 (Candidate pair).
+How do these trade-offs depend on whether the candidates differ in model size, reasoning effort, or model provider?
+RQ4 (Caching).
+How does switching affect prompt caching and its efficiency?
+4.1 RQ1: Decision rule and comparison with baselines
+Figure 2 reports, for every decision rule and candidate pair on SheetCopilot and SpreadsheetBench 2, our estimates of
+The LLM router with history largely preserves expensive-model quality. On SheetCopilot, expensive-only and cheap-only achieve average pass rates of 27.7% and 26.8%, respectively, while the LLM router with history achieves 28.3% while routing 21.1–24.2% of turns to the cheap model. Its pass rate is within 0.9 points of expensive-only for all three pairs and exceeds it for Sol/Luna and Opus high/low. On SSB-2, the router uses the cheap model on only 0.4–1.7% of turns and achieves an average pass rate of 29.3%, compared with 29.3% for expensive-only and 26.6% for cheap-only. Thus, on both benchmarks, the history-based router maintains pass rates close to the expensive-only baseline while making relatively few downward switches. Whether this translates to cost savings requires per-model token accounting; for Opus high/low, the only pair with exact routed costs, the router costs $0.369 versus $0.365 for expensive-only on SheetCopilot and $2.080 versus $2.009 on SSB-2.
+Escalation mostly retains the cheap model. On SheetCopilot, 90.4–99.4% of turns remain on the cheap model, with escalation rates of 2.2%, 9.6%, and 0.6% for Sol/Haiku, Sol/Luna, and Opus high/low, respectively. Its pass rates are 24.1%, 27.7%, and 26.8%, compared with 20.5%, 28.6%, and 31.2% for cheap-only. On SSB-2, 99.0%, 83.4%, and 92.4% of turns remain on the cheap model, corresponding to escalation rates of 1.0%, 16.6%, and 7.6%. These gains over cheap-only come at substantially higher cost, particularly for Opus high/low ($2.456 vs. $1.081).
+De-escalation and random routing provide weaker trade-offs. On SheetCopilot, de-escalation routes 34.7–35.5% of turns to the cheap model for the Sol pairs and only 6.7% for Opus high/low, with pass rates of 20.9–24.2%. It trails the fixed-model baselines on average, and its Opus high/low cost ($2.440) is substantially higher than either fixed baseline.
+Random routing sends approximately 46% of turns to the cheap model on SheetCopilot and 49% on SSB-2, but achieves lower pass rates than both fixed-model endpoints across all three pairs on both benchmarks. Its mean pass rate is 22.2% on SheetCopilot and 26.6% on SSB-2. These results show that routing without a task-dependent signal does not consistently improve the cost–quality trade-off over simply using one of the fixed models.
+4.2 RQ2: Router context and continuity across switches
+Routing with and without history. We isolate the router’s information set by comparing the LLM router with history context, 1). Both policies make the same number of decisions, so the comparison isolates the contribution of the trajectory
+The two routers send nearly the same share of turns to the cheap model, 23.3% without the history and 22.7% with it on average, yet the history-aware router passes 28.3% of tasks against 25.0% without history. The 3.3-point gain holds in every pair: 5.4 points for Sol/Haiku, 2.7 for Sol/Luna, and 1.7 for Opus high/low. Because the offloading rate is matched, the gain comes from which turns are offloaded rather than how many. Without
+4.3 RQ3: Dependence on the candidate pair
+The router ignores the pair. The history-aware router sends 21–24% of turns to the cheap model in every pair (Table 3), which is further minimal for ssb2, although the pairs differ sharply: Haiku trails Sol by 7.2 points, whereas Luna and Opus at low effort match or exceed their expensive counterparts on SheetCopilot. The router thus responds to the perceived difficulty of a turn rather than to the capability gap between the candidates, and its pass rate follows the pair: it ends 0.9 points below expensive-only for Sol/Haiku but 0.9 and 1.7 points above it for Sol/Luna and Opus high/low, where offloading costs little quality. A router informed of the pair could offload far more turns where the cheap candidate is as accurate as the expensive one. In those pairs the cheap model alone is also the better choice: Luna passes 28.6% of tasks at $0.061 per task-run against 26.8% for the router with history, and Opus at low effort matches the router’s 31.2% at $0.268 rather than $0.369 (Table 3). Routing within a pair pays off only if the expensive candidate is worth its price, so choosing the pair matters as much as routing within it.
+Cheap per token is not cheap per task. On the longer SpreadsheetBench 2 sessions, list price is a poor proxy for the cost of a task, 3). Haiku 4.5 is priced at one fifth of GPT-5.6 Sol per input token, but it takes about 41 LLM calls and 1.6M input tokens per conversation, against about 25 calls and 0.9M tokens for the other models. It therefore costs only 3.2
+Multi-turn sessions change the discount. Comparing the two benchmarks shows how this gap scales with the session (Figure 3c). On SheetCopilot’s shorter sessions (2.9 turns on average), Haiku uses about as many calls as Sol (13.6 versus 14.1) and is 6.8
+4.4 RQ4: Interaction with prompt caching
+Where switching costs arise. Cache reuse differs between switched and unswitched turns. When consecutive turns use the same model, the next turn can reuse both the stable system-and-tool prefix and the model-specific conversation trajectory accumulated so far. After a switch, the newly selected model can still reuse its system-and-tool prefix, which remains warm across sessions because this prefix is fixed for that model in our deployment. However, it cannot reuse the trajectory cached by the previous model; the conversation beyond the shared base prefix is processed as uncached input until the new model builds its own cached prefix. The first LLM call within each turn therefore receives at least a stable cached-prefix length regardless of which model handled the previous turn.
+Switching therefore incurs two distinct costs, both part of
+When does a switch pay off? Let
+(3)
+calls on 4). At our prices, sticky and aware of context length, switching down early and staying there, and switching up only when the expected quality gain outweighs a cost that grows with the session.
+5 Related Work
+Cost-aware model routing. Most routing work selects a model for each independent request to balance quality, cost, or latency. Learned routers predict from preference data or performance labels whether a cheap model suffices (Ding et al., 2024; Ong et al., 2025; Hu et al., 2024; Mei et al., 2025) or how much test-time compute to allocate (Ding et al., 2025), with later work addressing changing model pools and online adaptation (Jitkrittum et al., 2025; Wang et al., 2025). Zero-shot alternatives derive the decision from confidence estimates without training (Nguyen, 2026). Cascades run the cheap model first and escalate after inspecting its output (Chen et al., 2023; Aggarwal et al., 2025; Dekoninck et al., 2025; Miao & Fang, 2026). Quality-oriented test-time methods such as self-consistency, multi-agent debate, and verifier-guided best-of-(Wang et al., 2023; Du et al., 2024; Snell et al., 2025) spend additional compute to raise accuracy and are complementary to our cost-reduction objective. In all of these methods, the decision unit is an independent request or generation rather than a turn in an evolving agent session.
+Multi-turn and agentic routing. History-aware routing has only recently been studied. DialRouter conditions each choice on the preceding user–assistant dialogue in question answering, with one LLM call per turn, and learns long-horizon behavior from simulated MCTS trajectories (Zhang et al., 2026a). MTRouter uses task, action, observation, and error history in tool-using agents but learns to select a model for each individual LLM invocation (Zhang et al., 2026b). HyDRA instead retains its selected model across ordinary turns and reroutes after context compaction or summarization (Garg et al., 2026). We study zero-shot routing at the intermediate user-turn granularity: one model owns the complete multi-call tool loop for a request, and the next model continues from the serialized dialogue, tool observations, errors, and artifact state. We additionally examine the direction of switching and its interaction with prompt caching.
+Spreadsheet agents. SheetCopilot introduced LLM agents that manipulate spreadsheets through atomic actions (Li et al., 2023). SpreadsheetBench evaluates real-world manipulation requests collected from online forums (Ma et al., 2024), SpreadsheetBench 2 evaluates end-to-end business workflows over large multi-sheet workbooks (Zhu et al., 2026), and SpreadsheetLLM studies how to encode two-dimensional workbooks for LLMs (Dong et al., 2024). Agentic evaluation has otherwise concentrated on software engineering (Jimenez et al., 2024; OpenAI, 2024), where executable tests provide the verification signal that spreadsheets lack. To our knowledge, model routing has not previously been studied for spreadsheet agents.
+6 Limitations and Conclusion
+Limitations.
+We study zero-shot, cost-aware policies by design. Learned routers and quality-oriented methods such as voting could improve routing or pass rates, but are complementary to our analysis. Our sessions average nearly three turns, with trajectories up to seven turns; longer trajectories, independent tasks, and cross-sheet interactions remain future work. Finally, decomposing annotated subtasks into sequential turns approximates natural interaction but does not capture the full diversity of organic dialogues.
+Conclusion. We studied zero-shot, cost-aware model routing for multi-turn LLM agents on spreadsheet manipulation, a domain that is harder than software engineering in the ways that matter for routing. Because spreadsheet sessions alternate between construction, inspection, parameterization, and repair, committing to one model for an entire session is unnecessarily coarse, yet re-deciding every turn from the current request alone is worse. Our results characterize routing as a sequential decision problem: at the same offloading rate, a router that reads the session history passes 3.3 points more tasks than one that sees only the current request and keeps the quality of the expensive model, whereas self-assessed escalation and de-escalation and random switching do not. Which pair is routed matters as much as how: when the cheap candidate is as accurate as the expensive one, it dominates every routed policy of its pair. Prompt caching adds a cost to every switch that grows with the session, so switching should be sticky and aware of context length.
+References
+Aggarwal et al. (2025)
+Pranjal Aggarwal, Aman Madaan, Ankit Anand, Srividya Pranavi Potharaju, Swaroop
+Mishra, Pei Zhou, Aditya Gupta, Dheeraj Rajagopal, Karthik Kappaganthu,
+Yiming Yang, Shyam Upadhyay, Manaal Faruqui, and Mausam.
+Automix: Automatically mixing language models, 2025.
+URL https://arxiv.org/abs/2310.12963.
+Anthropic (2025)
+Anthropic.
+Introducing Claude Opus 4.8.
+https://www.anthropic.com/news/claude-opus-4-8, 2025.
+Accessed: 2026-09-23.
+Chen et al. (2023)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+Frugalgpt: How to use large language models while reducing cost and
+improving performance, 2023.
+URL https://arxiv.org/abs/2305.05176.
+Dekoninck et al. (2025)
+Jasper Dekoninck, Maximilian Baader, and Martin Vechev.
+A unified approach to routing and cascading for llms, 2025.
+URL https://arxiv.org/abs/2410.10347.
+Ding et al. (2024)
+Dujian Ding, Ankur Mallick, Chi Wang, Robert Sim, Subhabrata Mukherjee, Victor
+Ruhle, Laks V. S. Lakshmanan, and Ahmed Hassan Awadallah.
+Hybrid llm: Cost-efficient and quality-aware query routing, 2024.
+URL https://arxiv.org/abs/2404.14618.
+Ding et al. (2025)
+Dujian Ding, Ankur Mallick, Shaokun Zhang, Chi Wang, Daniel Madrigal, Mirian
+Del Carmen Hipolito Garcia, Menglin Xia, Laks V. S. Lakshmanan, Qingyun Wu,
+and Victor Rühle.
+Best-route: Adaptive llm routing with test-time optimal compute,
+2025.
+URL https://arxiv.org/abs/2506.22716.
+Dong et al. (2024)
+Haoyu Dong, Jianbo Zhao, Yuzhang Tian, Junyu Xiong, Shiyu Xia, Mengyu Zhou, Yun
+Lin, José Cambronero, Yeye He, Shi Han, and Dongmei Zhang.
+SpreadsheetLLM: Encoding spreadsheets for large language models,
+2024.
+URL https://arxiv.org/abs/2407.09025.
+Du et al. (2024)
+Yilun Du, Shuang Li, Antonio Torralba, Joshua B. Tenenbaum, and Igor Mordatch.
+Improving factuality and reasoning in language models through
+multiagent debate.
+In Proceedings of the 41st International Conference on Machine
+Learning, 2024.
+URL https://arxiv.org/abs/2305.14325.
+Garg et al. (2026)
+Aashna Garg, Siddharth Singha Roy, Jinu Jang, Federico Brancasi, and Shengyu
+Fu.
+Hydra: Hybrid dynamic routing architecture for heterogeneous llm
+pools, 2026.
+URL https://arxiv.org/abs/2605.17106.
+Hu et al. (2024)
+Qitian Jason Hu, Jacob Bieker, Xiuyu Li, Nan Jiang, Benjamin Keigwin, Gaurav
+Ranganath, Kurt Keutzer, and Shriyash Kaustubh Upadhyay.
+Routerbench: A benchmark for multi-llm routing system, 2024.
+URL https://arxiv.org/abs/2403.12031.
+Jimenez et al. (2024)
+Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir
+Press, and Karthik R. Narasimhan.
+SWE-bench: Can language models resolve real-world GitHub issues?
+In The Twelfth International Conference on Learning
+Representations, 2024.
+URL https://arxiv.org/abs/2310.06770.
+Jitkrittum et al. (2025)
+Wittawat Jitkrittum, Harikrishna Narasimhan, Ankit Singh Rawat, Jeevesh Juneja,
+Congchao Wang, Zifeng Wang, Alec Go, Chen-Yu Lee, Pradeep Shenoy, Rina
+Panigrahy, Aditya Krishna Menon, and Sanjiv Kumar.
+Universal model routing for efficient llm inference, 2025.
+URL https://arxiv.org/abs/2502.08773.
+Li et al. (2023)
+Hongxin Li, Jingran Su, Yuntao Chen, Qing Li, and Zhaoxiang Zhang.
+Sheetcopilot: Bringing software productivity to the next level
+through large language models, 2023.
+URL https://arxiv.org/abs/2305.19308.
+Ma et al. (2024)
+Zeyao Ma, Bohan Zhang, Jing Zhang, Jifan Yu, Xiaokang Zhang, Xiaohan Zhang,
+Sijia Luo, Xi Wang, and Jie Tang.
+Spreadsheetbench: Towards challenging real world spreadsheet
+manipulation.
+arXiv preprint arXiv:2406.14991, 2024.
+Mei et al. (2025)
+Kai Mei, Wujiang Xu, Minghao Guo, Shuhang Lin, and Yongfeng Zhang.
+Omnirouter: Budget and performance controllable multi-llm routing,
+2025.
+URL https://arxiv.org/abs/2502.20576.
+Miao & Fang (2026)
+Qijun Miao and Zhixuan Fang.
+Selective deferred routing: Enabling cost-efficient collaboration
+between local SLMs and remote LLMs, 2026.
+URL https://openreview.net/forum?id=uSMttGgyuZ.
+Nguyen (2026)
+Luong N. Nguyen.
+Zero-shot confidence estimation for small llms: When supervised
+baselines aren’t worth training, 2026.
+URL https://arxiv.org/abs/2605.02241.
+Ong et al. (2025)
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E.
+Gonzalez, M Waleed Kadous, and Ion Stoica.
+Routellm: Learning to route llms with preference data, 2025.
+URL https://arxiv.org/abs/2406.18665.
+OpenAI (2024)
+OpenAI.
+Introducing SWE-bench verified.
+https://openai.com/index/introducing-swe-bench-verified/, 2024.
+Panko (1998)
+Raymond R. Panko.
+What we know about spreadsheet errors.
+Journal of End User Computing, 10(2):15–21, 1998.
+Ranaldi & Freitas (2024)
+Leonardo Ranaldi and Andre Freitas.
+Aligning large and small language models via chain-of-thought
+reasoning.
+In Yvette Graham and Matthew Purver (eds.), Proceedings of the
+18th Conference of the European Chapter of the Association for Computational
+Linguistics (Volume 1: Long Papers), pp.  1812–1827, St. Julian’s,
+Malta, March 2024. Association for Computational Linguistics.
+doi: 10.18653/v1/2024.eacl-long.109.
+URL https://aclanthology.org/2024.eacl-long.109/.
+Snell et al. (2025)
+Charlie Snell, Jaehoon Lee, Kelvin Xu, and Aviral Kumar.
+Scaling LLM test-time compute optimally can be more effective than
+scaling model parameters.
+In The Thirteenth International Conference on Learning
+Representations, 2025.
+URL https://arxiv.org/abs/2408.03314.
+Tack et al. (2026)
+Jihoon Tack, Philippe Laban, and Jennifer Neville.
+Llms get lost in evolving user intent.
+arXiv preprint arXiv:2607.20734, 2026.
+Wang et al. (2025)
+Xinyuan Wang, Yanchi Liu, Wei Cheng, Xujiang Zhao, Zhengzhang Chen, Wenchao Yu,
+Yanjie Fu, and Haifeng Chen.
+Mixllm: Dynamic routing in mixed large language models, 2025.
+URL https://arxiv.org/abs/2502.18482.
+Wang et al. (2023)
+Xuezhi Wang, Jason Wei, Dale Schuurmans, Quoc V. Le, Ed H. Chi, Sharan Narang,
+Aakanksha Chowdhery, and Denny Zhou.
+Self-consistency improves chain of thought reasoning in language
+models.
+In The Eleventh International Conference on Learning
+Representations, 2023.
+URL https://arxiv.org/abs/2203.11171.
+Zhang et al. (2026a)
+Jiarui Zhang, Xiangyu Liu, Yong Hu, Chaoyue Niu, Hang Zeng, Shaojie Tang, Fan
+Wu, and Guihai Chen.
+From myopic selection to long-horizon awareness: Sequential llm
+routing for multi-turn dialogue, 2026a.
+URL https://arxiv.org/abs/2604.12385.
+Zhang et al. (2026b)
+Yiqun Zhang, Hao Li, Zihan Wang, Shi Feng, Xiaocui Yang, Daling Wang, Bo Zhang,
+Lei Bai, and Shuyue Hu.
+Mtrouter: Cost-aware multi-turn llm routing with history-model joint
+embeddings, 2026b.
+URL https://arxiv.org/abs/2604.23530.
+Zhou et al. (2026)
+Shu Zhou, Rui Ling, Junan Chen, Xin Wang, Tao Fan, and Hao Wang.
+When more thinking hurts: Overthinking in LLM test-time compute
+scaling.
+In Maria Liakata, Viviane P. Moreira, Jiajun Zhang, and David Jurgens
+(eds.), Findings of the Association for Computational
+Linguistics: ACL 2026, pp.  23967–23977, San Diego, California, United
+States, July 2026. Association for Computational Linguistics.
+ISBN 979-8-89176-395-1.
+doi: 10.18653/v1/2026.findings-acl.1199.
+URL https://aclanthology.org/2026.findings-acl.1199/.
+Zhu et al. (2026)
+Jian Zhu, Yuzheng Zhang, Zeyao Ma, Bohan Zhang, Armin Schoepf, Daniel Woloch,
+Peter Yiliu Wang, Guangyu Robert Yang, Samuel Jacob, Siddharth Nagisetty,
+Abhiram Chundru, Jean Lin, Spencer Mateega, and Jing Zhang.
+Spreadsheetbench 2: Evaluating agents on end-to-end business
+spreadsheet workflows, 2026.
+URL https://arxiv.org/abs/2606.29955.
+Appendix A Model pricing and cost accounting
+Table 2 reports the prices used to calculate inference costs. Prices were recorded on August 29, 2026, from the providers’ published pricing documentation. We preserve these prices for all reported experiments even if provider prices subsequently change. All amounts are in USD per one million tokens and exclude taxes (if applicable) and account-specific discounts.
+Appendix B Cost-Quality Trade-off
