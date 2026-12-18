@@ -1,0 +1,142 @@
+Reward-Based Online LLM Routing via NeuralUCB
+Ming-Hua Tsai
+Affiliation: Oregon State University
+Email: tsaiming@oregonstate.edu
+Phat Tran
+Affiliation: Oregon State University
+Email: tranphat@oregonstate.edu
+Abstract
+This study investigates the use of NeuralUCB for cost-aware large language model (LLM) routing. Existing routing approaches can be broadly grouped into supervised routing methods and partial-feedback methods, each with different tradeoffs in efficiency and adaptivity. We implement a NeuralUCB-based routing policy and evaluate it on RouterBench under a simulated online setting. Experimental results show that the proposed method consistently outperforms random and min-cost baselines in utility reward. Compared with the max-quality reference, our method achieves substantially lower inference cost while maintaining competitive reward. These findings suggest that NeuralUCB is a promising approach for cost-aware LLM routing, while also highlighting remaining challenges in action discrimination and exploration.
+1 Problem Definition
+Large language models (LLMs) exhibit substantial variation in both capability and inference cost across tasks. High-end models often provide higher quality at higher cost, while cheaper models may fail on complex reasoning or coding queries. We study reward-based online LLM routing, which dynamically selects an appropriate LLM for each user query to balance answer quality and inference cost.
+Formally, at interaction round tt, the system observes a query xtx_{t} and selects a model ata_{t} from a candidate set 𝒜={1,…,K}\mathcal{A}=\{1,...,K\}. To operationalize this in our framework, raw text queries are mapped into a dense semantic feature space using pre-trained sentence encoders. Since deployment typically invokes only one model per query, we only observe the feedback of the selected model rt=r⁡(xt,at)r_{t}=r(x_{t},a_{t}) and do not observe outcomes for other models on the same query. The goal is to learn a routing policy that maximizes the long-horizon expected utility:
+maxπ𝔼[∑t=1Tr(xt,at)],at∼π(⋅∣xt).\max_{\pi}\ \mathbb{E}\Big[\sum_{t=1}^{T}r(x_{t},a_{t})\Big],\qquad a_{t}\sim\pi(\cdot\mid x_{t}).
+A key challenge is that feedback is sparse and the mapping from queries to optimal model choices can be highly non-linear. We therefore cast routing as a contextual bandit problem and adopt NeuralUCB to learn a non-linear routing policy that improves average utility and the cost–quality tradeoff over time.
+2 Related Work
+LLM routing aims to dynamically select an appropriate model for each query to balance answer quality and inference cost. A representative framework views routing as allocating queries of different difficulty to models with different cost profiles to reduce the average inference cost Ding et al. (2024). Existing approaches can be broadly categorized into two groups. Existing approaches can be broadly categorized into two groups.
+The first group is full-information supervised routing, which trains a router as a classification or ranking model using multiple candidate-model outputs and scores for the same query, such as RouterDC Chen et al. (2024) and GraphRouter Feng et al. (2024). While effective, these methods incur high data-collection cost and often require re-labeling and re-training when the query distribution or the model pool changes.
+The second group learns from partial feedback and naturally fits the contextual bandit setting Li et al. (2010); Zhou (2015). While LinUCB assumes linear rewards and kernelized methods (e.g., KernelUCB or GP-UCB) can be computationally expensive for high-dimensional embeddings, we adopt a neural contextual bandit perspective and use NeuralUCB to efficiently learn a non-linear query-to-model mapping under partial feedback while explicitly modeling the cost-quality tradeoff. To evaluate these approaches practically without the prohibitive cost of live API experimentation, this framework builds an offline replay pipeline over the RouterBench benchmark Hu et al. (2024). This allows for robust, split-level simulation of an online environment, enabling continuous tracking of cumulative rewards, action rates, and domain-specific performance (e.g., math versus coding).
+3 Methodology
+3.1 Problem Setup and Utility Function
+We formulate cost-aware LLM routing as a contextual decision-making problem. For each input sample, we observe a context representation:
+x=(xemb,xfeat,d),x=(x_{\text{emb}},x_{\text{feat}},d),
+where xembx_{\text{emb}} denotes the prompt embedding produced by a text encoder, xfeatx_{\text{feat}} denotes auxiliary features, and dd denotes the domain of the sample. Given the context xx, the policy selects an action:
+a∈𝒜={1,…,K},a\in\mathcal{A}=\{1,\dots,K\},
+from a set of candidate LLMs. In our setting, K=11K=11.
+For each sample-action pair, we consider two feedback signals, model quality and inference cost, denoted by:
+q⁡(x,a),c⁡(x,a).q(x,a),\qquad c(x,a).
+Under our simulated online LLM routing setting, the benchmark provides the quality and cost of all candidate models for each sample, which allows us to compare the utility of different actions over a fixed data stream.
+Our objective is not to maximize model quality alone, but to achieve a tradeoff between quality and cost. To this end, we define the utility reward as:
+r⁡(x,a)=q⁡(x,a)​exp⁡(−λ​c~​(x,a)),r(x,a)=q(x,a)\exp\bigl(-\lambda\tilde{c}(x,a)\bigr),
+(1)
+where c~​(x,a)\tilde{c}(x,a) is the normalized cost and λ>0\lambda>0 controls the strength of the cost penalty. To stabilize the reward scale, we apply logarithmic normalization to the raw cost:
+c~​(x,a)=log⁡(1+c⁡(x,a))log⁡(1+Cmax),\tilde{c}(x,a)=\frac{\log\bigl(1+c(x,a)\bigr)}{\log\bigl(1+C_{\max}\bigr)},
+where CmaxC_{\max} denotes the maximum observed cost in the dataset. This transformation maps c~​(x,a)\tilde{c}(x,a) into [0,1][0,1] and reduces instability caused by large cost-scale differences across candidate models.
+3.2 UtilityNet
+As shown in Figure 1, UtilityNet serves as the utility predictor in our routing framework. Given a context-action pair, it estimates the corresponding utility reward, while its last hidden representation is further used by the NeuralUCB policy for uncertainty-aware action selection. We first encode the text input and auxiliary features as:
+hemb=ftext​(xemb),ed=Embd​(d),hfeat=ffeat​([xfeat,ed]),h_{\text{emb}}=f_{\text{text}}(x_{\text{emb}}),\qquad e_{d}=\mathrm{Emb}_{d}(d),\qquad h_{\text{feat}}=f_{\text{feat}}([x_{\text{feat}},e_{d}]),
+where ftext​(⋅)f_{\text{text}}(\cdot) and ffeat​(⋅)f_{\text{feat}}(\cdot) denote the text and feature encoders, respectively, and Embd​(⋅)\mathrm{Emb}_{d}(\cdot) denotes the domain embedding.
+For utility prediction, we define the action embedding:
+ea=Emba​(a),e_{a}=\mathrm{Emb}_{a}(a),
+and construct the fused representation:
+zu​(x,a)=[hemb,hfeat,ea].z_{u}(x,a)=[h_{\text{emb}},h_{\text{feat}},e_{a}].
+The utility branch then computes:
+h⁡(x,a)=fmlp​(zu​(x,a)),μ⁡(x,a)=fu-head​(h⁡(x,a)),h(x,a)=f_{\text{mlp}}(z_{u}(x,a)),\qquad\mu(x,a)=f_{\text{u-head}}(h(x,a)),
+and is trained to regress Equation (1) using the Huber loss:
+ℒu=Huber⁡(μ⁡(x,a),r⁡(x,a)).\mathcal{L}_{u}=\mathrm{Huber}\bigl(\mu(x,a),r(x,a)\bigr).
+In addition, we include an auxiliary gating branch based on the context-dependent representation:
+zg​(x)=[hemb,hfeat],z_{g}(x)=[h_{\text{emb}},h_{\text{feat}}],
+which predicts:
+p⁡(x)=fg-head​(fgate​(zg​(x))).p(x)=f_{\text{g-head}}\bigl(f_{\text{gate}}(z_{g}(x))\bigr).
+The gating head is trained with a binary cross-entropy loss:
+ℒg=BCE⁡(p⁡(x),ygate​(x)).\mathcal{L}_{g}=\mathrm{BCE}\bigl(p(x),y_{\text{gate}}(x)\bigr).
+3.3 NeuralUCB-based Routing Policy
+Based on the utility prediction provided by UtilityNet, we further adopt NeuralUCB for action selection. Specifically, for each context-action pair, we use the last hidden representation h⁡(x,a)h(x,a) produced by UtilityNet as the feature representation for UCB, and define the augmented feature:
+g⁡(x,a)=[h⁡(x,a);1],g(x,a)=[h(x,a);1],
+where the appended constant 11 serves as a bias term. Instead of maintaining separate uncertainty statistics for each action, we use a shared inverse covariance matrix:
+A−1,A^{-1},
+to estimate uncertainty in the last-layer feature space.
+Under this setting, the UCB score of action aa is defined as:
+s⁡(x,a)=μ⁡(x,a)+β​g​(x,a)⊤​A−1​g​(x,a),s(x,a)=\mu(x,a)+\beta\sqrt{g(x,a)^{\top}A^{-1}g(x,a)},
+where μ⁡(x,a)\mu(x,a) is the utility score predicted by UtilityNet, and β\beta controls the strength of the exploration bonus. NeuralUCB therefore favors actions with both high predicted utility and high uncertainty.
+In addition to the UCB score, we define a conservative fallback action:
+asafe=arg⁡maxa∈𝒜⁡μ⁡(x,a),a^{\text{safe}}=\arg\max_{a\in\mathcal{A}}\mu(x,a),
+which selects the action solely based on the predicted mean utility. Using the gating probability p⁡(x)p(x) produced by the gating branch, the final action selection rule is:
+a∗={arg⁡maxa∈𝒜⁡s⁡(x,a),p⁡(x)≥τg,asafe,otherwise,a^{*}=\begin{cases}\arg\max_{a\in\mathcal{A}}s(x,a),&p(x)\geq\tau_{g},\\
+a^{\text{safe}},&\text{otherwise},\end{cases}
+where τg\tau_{g} denotes the gating threshold. In other words, the policy only activates UCB-bonus-based action selection when the gating branch predicts that exploration is beneficial. Otherwise, it falls back to the mean-based safe action.
+We train the routing policy under a simulated online setting by splitting the data into 20 slices and processing them sequentially. For each slice, the policy selects actions, updates the replay buffer and shared A−1A^{-1}, then trains UtilityNet and rebuilds A−1A^{-1} using the accumulated buffer data, as summarized in Algorithm 1.
+4 Experimental
+4.1 Experimental Setup
+We evaluate the proposed method on RouterBench, which contains 36,497 samples, 86 domains, and 11 candidate LLMs. For each sample, the benchmark provides the quality scores and inference costs of all candidate models. We adopt a simulated online protocol by splitting the data into 20 slices and processing them sequentially. After each slice, UtilityNet is trained on the replay buffer for 5 epochs, followed by rebuilding the shared A−1A^{-1}.
+We use all-MiniLM-L6-v2 Wang et al. (2020) as the text encoder, with learning rate 10−310^{-3}, UCB bonus coefficient β=1\beta=1, and ridge regularization coefficient λ=1\lambda=1. For comparison, we use three baselines: random, min-cost, and RouteLLM-BERT Ong et al. (2024). For RouteLLM-BERT, we form a binary routing setup where the strong and weak models are defined as the models with the highest and lowest average utility reward, respectively.
+4.2 Experimental Results
+Figure 2(a) and Figure 2(b) report the average reward and cumulative reward, respectively. From Figure 2(a), NeuralUCB consistently outperforms RouteLLM-BERT as well as the random and min-cost baselines throughout the evaluation. In particular, the average reward of NeuralUCB remains relatively stable at around 0.59 to 0.61, whereas the min-cost baseline stays around 0.51 to 0.53, RouteLLM-BERT remains around 0.35 to 0.36, and the random baseline remains much lower, around 0.31 to 0.33. This indicates that the proposed policy learns a more favorable tradeoff between quality and cost than the compared baselines.
+This trend becomes even more apparent in Figure 2(b). As the number of processed slices increases, the cumulative reward of NeuralUCB remains consistently above RouteLLM-BERT and both simple baselines, and the gap continues to widen over time. The first slice is affected by the warm-start initialization and is therefore not used for formal comparison. Overall, these results show that the proposed method achieves more effective cost-aware routing than the baseline strategies.
+We compare four text encoders: multilingual-e5-large-instruct Wang et al. (2024), all-mpnet-base-v2 Reimers and Gurevych (2019); Song et al. (2020), Qwen3-Embedding-0.6B Zhang et al. (2025), and all-MiniLM-L6-v2 Wang et al. (2020).
+Figure 3(a) and Figure 3(b) compare the effect of different text encoders on routing performance. Overall, multilingual-e5-large-instruct performs worst, whereas all-mpnet-base-v2 and all-MiniLM-L6-v2 achieve the strongest and most stable results. Qwen3-Embedding-0.6B remains competitive but exhibits slightly larger fluctuations. Apart from E5, the gap among the stronger encoders is relatively small, suggesting that changing to a larger encoder does not necessarily yield clear gains in this setting.
+As shown in Figure 4(a) and Figure 4(b), the proposed NeuralUCB policy uses only about 33% of the inference cost of the max-quality reference while maintaining competitive selected quality. Although a noticeable quality gap remains, the proposed policy still clearly outperforms the random and min-cost baselines in reward, indicating a meaningful cost-performance tradeoff. A remaining challenge is that, for many samples, the max-quality choice already aligns with the reward-optimal decision, limiting the potential gain from routing. Future work will therefore focus on collecting more training data and improving the utility model for better action discrimination under cost constraints.
+References
+Chen et al. (2024)
+S. Chen, W. Jiang, B. Lin, J. Kwok, and Y. Zhang
+RouterDC: Query-Based Router by Dual Contrastive Learning for Assembling Large Language Models.
+Advances in Neural Information Processing Systems.
+Cited by: §2.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Ruhle, L. V. Lakshmanan, and A. H. Awadallah
+Hybrid LLM: Cost-Efficient and Quality-Aware Query Routing.
+In The Twelfth International Conference on Learning Representations,
+Cited by: §2.
+Feng et al. (2024)
+T. Feng, Y. Shen, and J. You
+GraphRouter: A Graph-based Router for LLM Selections.
+arXiv preprint arXiv:2410.03834.
+Cited by: §2.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+ROUTERBENCH: A Benchmark for Multi-LLM Routing System.
+arXiv preprint arXiv: 2403.12031.
+Cited by: §2.
+Li et al. (2010)
+L. Li, W. Chu, J. Langford, and R. E. Schapire
+A Contextual-Bandit Approach toPersonalized News Article Recommendation.
+In Proceedings of the 19th International Conference on World Wide Web,
+pp. 661–670.
+Cited by: §2.
+Ong et al. (2024)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: Learning to Route LLMs with Preference Data.
+arXiv preprint arXiv:2406.18665.
+Cited by: §4.1.
+Reimers and Gurevych (2019)
+N. Reimers and I. Gurevych
+Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks.
+In Proceedings of the 2019 conference on empirical methods in natural language processing and the 9th international joint conference on natural language processing (EMNLP-IJCNLP),
+pp. 3982–3992.
+Cited by: §4.2.
+Song et al. (2020)
+K. Song, X. Tan, T. Qin, J. Lu, and T. Liu
+MPNet: Masked and Permuted Pre-training for Language Understanding.
+Advances in Neural Information Processing Systems 33, pp. 16857–16867.
+Cited by: §4.2.
+Wang et al. (2024)
+L. Wang, N. Yang, X. Huang, L. Yang, R. Majumder, and F. Wei
+Multilingual E5 Text Embeddings: A Technical Report.
+arXiv preprint arXiv:2402.05672.
+Cited by: §4.2.
+Wang et al. (2020)
+W. Wang, F. Wei, L. Dong, H. Bao, N. Yang, and M. Zhou
+MiniLM: Deep Self-Attention Distillation for Task-Agnostic Compression of Pre-Trained Transformers.
+Advances in Neural Information Processing Systems 33, pp. 5776–5788.
+Cited by: §4.1,
+§4.2.
+Zhang et al. (2025)
+Y. Zhang, M. Li, D. Long, X. Zhang, H. Lin, B. Yang, P. Xie, A. Yang, D. Liu, J. Lin, et al.
+Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models.
+arXiv preprint arXiv:2506.05176.
+Cited by: §4.2.
+Zhou (2015)
+L. Zhou
+A Survey on Contextual Multi-armed Bandits.
+arXiv preprint arXiv:1508.03326.
+Cited by: §2.

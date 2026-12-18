@@ -1,0 +1,183 @@
+marginparsep has been altered.
+topmargin has been altered.
+marginparwidth has been altered.
+marginparpush has been altered.
+The page layout violates the ICML style.
+Please do not change the page layout, or include packages like geometry,
+savetrees, or fullpage, which change it for you.
+We’re not able to reliably undo arbitrary changes to the style. Please remove
+the offending package(s), or layout-changing commands and try again.
+Triage: Reliability- and Load-Conditioned Escalation
+for Two-Tier LLM Serving with a Semantic Evidence Judge
+Basavaraj R M
+Aryan Bharat Kumar
+Independent Researcher
+Independent Researcher
+basavarajrm972@gmail.com
+ar22073yan@gmail.com
+††footnotetext: Technical report.
+Abstract
+Two-tier LLM serving escalates selected requests from a small model to a large one, but prompt-based routers cannot see whether retrieved evidence supports an answer, and they treat the GPU cost of an escalation as constant. We study Triage, which conditions escalation on a post-generation reliability state and on a load-dependent GPU price, and we report both what held and what did not on one A40 serving Qwen2.5-7B and 32B (AWQ) under vLLM. Escalation cost rose 21.9×\times from 1 to 10 requests/s but showed no monotone dependence on KV-cache headroom, and a pre-registered claim that the reliability state detects corrupted evidence (AUROC ≥0.70\geq 0.70) was falsified at 0.571, although any prompt-only router scores exactly 0.500 by construction. Post hoc, a semantic evidence judge raised detection to 0.846 (0.926 on never-served items) and predicted wrong small-model answers at AUROC 0.90–0.96 on RGB and three RouterBench model pairs; the resulting cascade stayed within about 3 pp of GPT-4 at 79.5% lower API cost for GPT-3.5→\toGPT-4, yet fell below random routing for open-model pairs with 2–3×\times price ratios. End to end, the 7B→\to32B pair showed only a +2.88+2.88 pp held-out gap, so the allocator rightly declined to escalate and the headline is a null that a small pre-launch gate failed to expose.
+1 Introduction
+Serving a large language model (LLM) is expensive, and for many requests a smaller model is already correct. A common remedy is a two-tier system: a small model answers first and a large model is used only when it is likely to help (Chen et al., 2023; Jitkrittum et al., 2023; Ding et al., 2024; Hu et al., 2024; Ong et al., 2025). Most deployed routers decide from the prompt alone. Two properties of real deployments make that insufficient.
+First, the information that decides correctness may not be in the prompt. In retrieval-augmented generation (RAG), the evidence attached to a question can be on-topic yet fail to contain the answer. A router that reads only the question sees an identical input whether the evidence is good or bad.
+Second, the price of an escalation is not constant. A large-model request competes with the small tier for compute. If that competition grows with load, the right escalation threshold under peak traffic differs from the one at idle.
+This paper studies Triage, a controller that conditions on both: a reliability state (token-level uncertainty, self-consistency, evidence checks) and a load-dependent price. It chooses among stopping, probing, verifying, escalating, and abstaining. The study was run as a pre-registered GPU campaign with a deliberately adversarial reporting rule: negative and falsified results are kept in the paper.
+Contributions.
+1.
+An identification result. For a paired evidence-corruption benchmark, every function of the question alone has AUROC exactly 0.5 (Proposition 1), verified on 400/400 text pairs and on HallusionBench.
+2.
+A falsified pre-registered prediction and its post-hoc repair. The inherited lexical reliability state detects RGB corruption at only 0.571. A semantic evidence judge (Jev) reaches 0.846 (0.926 held-out). We label this as a new hypothesis, not a rescue.
+3.
+A measured load price. Escalation cost on one A40 rises 21.9×\times from 1 to 10 rps; the KV-headroom dependence is a replicated null.
+4.
+Cross-pair evidence on real outcomes. Three RouterBench pairs, with doubly robust off-policy estimates validated against ground truth, and a multimodal test on HallusionBench.
+5.
+An honest root-cause analysis. The tier gap on held-out data is small, which explains the end-to-end null, and a 66-item gate failed to reveal this.
+2 Related Work
+Cascades and routers. FrugalGPT cascades models by answer-quality scores (Chen et al., 2023). Ding et al. (2024) route on predicted query difficulty, and Ong et al. (2025) train routers from preference data. Jitkrittum et al. (2023) analyze when confidence-based deferral suffices. RouterBench provides a table of responses and API costs for many models on every prompt, enabling counterfactual evaluation (Hu et al., 2024). Our prompt-only baselines follow this family; our difference is the post-generation reliability state and the load-dependent price.
+LLM serving. vLLM’s PagedAttention manages KV-cache memory in blocks (Kwon et al., 2023); the Splitwise study released production inference traces (Patel et al., 2024). We use vLLM as the substrate and ask a systems question of it: how does the cost of one more request to a second model depend on load and cache headroom?
+Evidence quality and hallucination. RGB measures noise robustness and negative rejection in RAG using human-collected positive and negative passages (Chen et al., 2024). HallusionBench pairs an image with human-edited copies and the same question (Guan et al., 2024). Both give a paired construction in which the text of the question is identical across a “supported”/“unsupported” label, which is exactly what our identification result needs.
+Evaluation statistics. We use two one-sided tests (TOST) for non-inferiority (Schuirmann, 1987), cluster bootstrap (Efron & Tibshirani, 1993), and inverse-propensity, self-normalized, and doubly robust estimators (Dudík et al., 2011) for off-policy evaluation (OPE).
+3 System and Method
+3.1 Two-tier substrate and allocator
+Fig. 1 shows the control loop. The small tier answers first. A reliability state is computed from signals and passed to an allocator that compares the value of each of eight priced interventions against their price in GPU-seconds. The price is multiplied by a state-dependent factor that increases with measured device concurrency. The two tiers run as separate vllm serve processes with disjoint KV pools on one GPU.
+3.2 Reliability state
+The inherited state combines five components with fixed weights: token-level uncertainty, instability across resamples, contradiction, retrieval disagreement, and evidence sufficiency. The last is a lexical cosine score. Thresholds from an earlier API-based system were found to be unreachable for the Qwen tier: the 7B model’s uncertainty on the tune split spans [0.0033,0.1483][0.0033,0.1483] while the inherited escalation threshold was 0.28, so that branch could never fire. We recalibrate to measured percentiles.
+3.3 Identification of evidence corruption
+Let a benchmark contain, for each base item, a clean copy and a corrupted copy that share the question qq byte for byte and differ only in the attached evidence.
+Proposition 1. If the positive (corrupted) and negative (clean) classes contain the same multiset of questions, any score s⁡(q)s(q) that depends on the question alone has AUROC exactly 1/21/2.
+Proof. The two classes induce the same distribution on ss. For independent draws S+S^{+}, S−S^{-} from one distribution, Pr⁡(S+>S−)=Pr⁡(S−>S+)\Pr(S^{+}>S^{-})=\Pr(S^{-}>S^{+}), so Pr⁡(S+>S−)+12​Pr⁡(S+=S−)=12\Pr(S^{+}>S^{-})+\tfrac{1}{2}\Pr(S^{+}=S^{-})=\tfrac{1}{2}. □\square
+This is a construction, not a measurement. The corruption benchmarks assert byte-identical prompts, and the check passed on 40/40 synthetic pairs (maximum absolute difference 00), on 400/400 RGB pairs, and on HallusionBench by design. Detecting corruption therefore requires reading the evidence.
+3.4 Jev as a semantic judge in four places
+Jev (model jev-1.13.0, pinned) is a hosted judge that answers a structured question about a piece of text or an image (TypeSafe, 2026). We use it in four roles:
+1.
+Evidence check (sufficient): given question and passages, is there enough information to answer? This replaces the cosine score and needs no answer, so it can run concurrently with generation.
+2.
+Answer check (relation): given question, passages, and the served answer, does the evidence support, contradict, or say nothing about it? “Not supported” is used as a wrong-answer predictor.
+3.
+Routing: on RouterBench, a prompt-only policy has Jev read the question and routes before generation; a cascade policy has Jev read the small model’s answer.
+4.
+Image check: given an image, question, and answer, does the image still support the answer?
+Jev is a network call, not a GPU tier; its latency (p50 356–418 ms, p95 447–806 ms) and dollar cost are reported and charged to any policy that uses it.
+4 Experimental Setup
+Hardware and models. One NVIDIA A40 (46,068 MiB), vLLM 0.6.3.post1, torch 2.4.0+cu121. Tiers: Qwen2.5-7B-Instruct-AWQ (small), 14B-AWQ (mid, one gate), and 32B-AWQ (big) (Qwen et al., 2024; Lin et al., 2024). At memory fraction 0.56 the big tier allocated 1,058/1,060/1,058 KV blocks on three rented hosts, and the small tier 4,355–4,358; the generation cap was 512 tokens. Client noise floor: p50 TTFT 31.1 ms, p95 45.6 ms.
+Data. Primary mix: GPQA-diamond, MATH-500 (levels 4–5), MMLU-Pro, HotpotQA (Rein et al., 2023; Wang et al., 2024; Yang et al., 2018). Splits are by item hash (30% tune), with a write-once record of the first test read. Corruption: RGB, 300 items, 200 served as 600 benchmark rows (corruption rates 0, 0.5, 1.0; 1,160 passage swaps) and items 200–299 held out and never served (Chen et al., 2024). External: RouterBench, 2,427 items from five task families, test split 1,708 (Hu et al., 2024); HallusionBench, 743 images in 356 original/edited pairs (Guan et al., 2024). GSM8K is excluded from RouterBench because its scores are quarter-point and non-exact-match, which inverted the signal.
+Statistics. Cluster bootstrap by item (B=2,000 for AUROC; 1,000 paired for RouterBench), TOST with a pre-registered margin of 5 pp (the declared rule switches from 4 to 5 pp when tune discordance exceeds 0.25; measured 0.2629). Price CIs come from only two arrival seeds; we show below that they understate between-run variation by ≈\approx1.8×\times and treat them as lower bounds on uncertainty.
+What was pre-registered and what was not. The claims C1–C4 (identification/detection, load and headroom dependence, joint conditioning, no-gap-no-gain) were fixed before the test read. The Jev results, the RouterBench and HallusionBench analyses, and the SLO simulation were added after C1’s detection failure and are post hoc.
+5 Results
+5.1 Root finding: the held-out tier gap is small
+The S1 gate measured a +13.6 pp pooled gap between 7B and 32B on a 66-item tune sample and cleared its 8 pp bar. On the 626-item held-out test split the paired gap is much smaller (Table 1); only MMLU-Pro excludes zero, and on GPQA the large model is nominally worse. The gate was correct about its own sample but could not distinguish 13 pp from 3 pp.
+Everything downstream follows. In the 2,504-row headline stage, Triage and its load-blind variant both score 0.3578 accuracy, identical to always-small, at 4.18 versus 3.77 GPU-s/request: with no benefit to escalating, the allocator does not escalate. A cascade cannot beat a 14B model by escalating to a 32B model that is not better: against a mid-tier baseline (0.3861 at 4.84 GPU-s), the matched-compute cascade scored 0.3974, a paired difference of +1.13+1.13 pp with CI [−3.20,+5.27][-3.20,+5.27] (n=531n=531), which we report as inconclusive. A random router at the same spend scores 0.4035, so resolving the question would need n≈19,600n\approx 19{,}600, more than the mix contains.
+5.2 Evidence corruption: falsified, then repaired post hoc
+On RGB with real tiers, the pre-registered prediction that the reliability state reaches AUROC ≥0.70\geq 0.70 is falsified: 0.509 at corruption rate 0.5 and 0.571 at rate 1.0 (Table 2). The prompt-only router scores exactly 0.500, as Proposition 1 requires. Every generation-derived signal is at chance (uncertainty 0.504, instability 0.500, contradiction 0.500): RGB negatives are fluent, on-topic passages, so they do not make the model less certain or less self-consistent. Only signals that compare evidence to the query move at all.
+Post-hoc hypothesis. The lexical score is a cosine similarity, and RGB negatives are on-topic, so it cannot separate them. We therefore replay the 600 logged A40 rows with Jev’s semantic sufficiency judgment in place of the cosine score; no GPU is used and the abstention weights are not retuned. At full corruption Jev reaches 0.846 on served items and 0.926 on the 100 items never served, clearing 0.70 on both. The reconstruction of the logged risk from its components matched on 600/600 rows. At rate 0.5 every signal is weak, Jev included, because half of the passages are still positives, so the label is noisy by construction. Swapping Jev into the existing weighted risk reaches only 0.695, since the evidence term carries 0.15 of the weight and the other four components are at chance; the pre-registered claim about the whole state stays falsified, and we claim a better signal, not a better state.
+5.3 Predicting wrong answers
+The decision a router needs is whether the answer about to be served is wrong. Treating Jev’s “not supported” as the score, AUROC on all 600 RGB rows is 0.922 (95% CI [0.891, 0.951]), against 0.561 [0.460, 0.664] for the logged risk. By subset it is 0.971 on clean, 0.974 at rate 0.5, and 0.762 at rate 1.0 (point estimates, not yet bootstrapped).
+Caveat that matters. These RGB answers were generated closed-book: the answer prompt contained only the question, and retrieved passages reached the answer only if a verification step ran. The 7B tier was therefore wrong on 71% of clean items, whose passages contain the gold answer, and the overall error rate is 72.8%. The grader was checked and is not the cause. Two consequences follow. First, this experiment measures detection of corrupted evidence and of unsupported answers, not the effect of corruption on answers (quality moves only from 0.290 to 0.255 across rates). Second, a high AUROC at a 73% base rate is partly the judge noticing that an answer does not match the passages; it is not evidence that routing on this signal would raise accuracy. How many answers a Jev-triggered verification or escalation repairs requires re-serving on a GPU and is not yet measured.
+5.4 Three more model pairs on RouterBench
+Costs in this section are API dollars (RouterBench’s), not GPU-seconds. Policies escalate a fraction chosen on the tune split. Prompt-only has Jev read the question and pays for small or big; triage has Jev read the small model’s answer, always pays for small, and pays for big when escalating. Both are charged for their Jev call (≈\approx$0.00002).
+Table 3 shows three points.
+1.
+The reliability signal transfers: AUROC 0.90–0.96 against 0.60–0.68 for prompt-only. Per task family it is 0.85–0.99, except MBPP with GPT-3.5 (0.69). On MMLU part of this is detecting format failures.
+2.
+The cost benefit depends on the price ratio. With GPT-4 at roughly 17×\times the cost of GPT-3.5, the cascade’s extra small call is cheap, and at a 25% budget triage beats prompt-only by +9.73+9.73 [+8.17,+11.57+8.17,+11.57] pp. With open pairs at 2–3×\times, the same overhead makes triage worse than random at a 50% budget.
+3.
+“Within 1 pp” is a point estimate. The paired CIs of quality minus always-big are [−2.52,+1.00][-2.52,+1.00], [−2.93,+1.00][-2.93,+1.00], and [−2.58,+0.59][-2.58,+0.59] pp, so non-inferiority is established at about 3 pp, not 1 pp.
+OPE against ground truth. Because RouterBench is a full-information table, we log one arm per item under a context-dependent behavior policy, estimate triage’s value at three escalation rates, and compare with the truth over 200 replications. All three estimators are unbiased to within 0.35 pp; doubly robust (DR) has RMSE 0.86–1.26 pp, about half of IPS (1.67–2.60 pp), and its 95% CIs cover 0.98–1.00 of the time, i.e., they are conservative.
+5.5 Images: HallusionBench
+In HallusionBench the same question is asked of an original figure and of human-edited copies, so the text is byte-identical across the label (Proposition 1 applies). The served answer is taken to be the original image’s ground truth; the label is whether the image in hand still supports it. A prompt-only detector scores 0.500 by construction. Jev, given the image, reaches AUROC 0.834 [0.802, 0.862] (cluster bootstrap by pair). It is strongest on tables (0.944), charts (0.928), figures (0.885), and OCR (0.884), and weakest on math (0.699) and illusions (0.719). The label detects “no longer supported”, not “was edited”: 293 of 356 edits flip the answer. Jev’s image input is labeled a prototype by its vendor.
+5.6 The price of an escalation
+We forced an escalation on every eighth request at three offered loads (2 seeds each) and measured the extra GPU-seconds (Table 4). The price rises 21.9×\times from 1 to 10 rps, with CIs excluding zero at every rate. The 1-rps interval is as wide as its estimate, so the ratio itself is imprecise; pairing the lower limit at 10 rps with the upper limit at 1 rps gives a conservative ratio of about 11×\times (our arithmetic).
+Headroom: a replicated null. Holding load fixed and varying the big tier’s KV pool 1,058→\to2,423 blocks (peak occupancy 0.85→\to0.37), the price was non-monotone with a total span of about 5% (0.0354, 0.0337, 0.0355 GPU-s). A full re-run on a fresh host reversed the sign of the first step and showed between-run differences about 1.8×\times wider than the within-run CI width; the earlier statement that the step was real is withdrawn. The re-run again returned a non-monotone result with a 1.4% spread across an 8×\times pool range. Because the two tiers hold disjoint KV pools, one plausible reading is that the mechanism is compute and bandwidth contention rather than memory, but we did not test that directly. A linear headroom term fit at R2=−0.345R^{2}=-0.345, so it was refused.
+Fitted contention term. Against measured device concurrency (2.6–82.3; four points), price rose 14.9×\times (0.00355→\to0.0529 GPU-s) and a linear slope of 1.254 fit with R2=0.918R^{2}=0.918. Four points do not validate a functional form; the fit extrapolates to a 13.75×13.75\times multiplier at the top of its own range.
+5.7 Load-aware versus load-blind allocation
+At the fitted price and an identical λ\lambda for both arms, the load-aware allocator withdrew from escalation entirely at 2, 6, and 12 rps, while the load-blind arm continued. This cut GPU-seconds by 42.5–85.3% and P95 latency by 85.2–96.1%, but lowered quality by 6.75–7.75 pp. This is a trade along a frontier, not an iso-compute win, and we do not claim that load-aware allocation “beats” load-blind. With an idle device the two policies are identical to the last decimal, because the state multiplier is 1.
+Spend is also not monotone in the price of compute: sweeping λ\lambda from 0.02 to 0.20 increased spend by 19% (1.98→\to2.36 GPU-s) because information is worth buying only near the decision boundary. The usable range of λ\lambda on our mix is about 0.02, from 18.3 GPU-s/request (92% escalated) down to the always-small floor.
+5.8 SLO control in a calibrated simulator
+No GPU was available for a live SLO run, so we calibrated a discrete-event simulator on 4,188 measured A40 calls and declared the SLO (P95 ≤\leq 10 s) in advance. On five held-out runs it reproduces P95 within −10%-10\% to +43%+43\% and P50 poorly (−67%-67\% to +75%+75\%); we treat results as qualitative. At 2–12 rps (Poisson) and on an Azure conversation trace, a controller that only re-prices interventions saturated at its price cap (13×13\times) and still missed the SLO (met 2.5–43%, versus 0% for load-blind triage, which escalates 99% of requests). The binding delay is the small tier’s own queue, which no pricing decision touches. Holding a P95 SLO needs admission control or shedding, which exists in the code but is not wired into the arrival runner.
+6 Application Scenarios
+The scenarios below motivated the work. We state, for each, what this paper actually supports.
+7 Threats to Validity and Limitations
+Small effective tier gap. The 7B→\to32B difference is not distinguishable from zero pooled, so end-to-end savings on the primary mix are not demonstrated. A model pair with a larger, verified gap is needed.
+Post-hoc signal. Jev results come after a falsified prediction. The held-out RGB split and the unchanged abstention weights reduce, but do not remove, the risk of fitting to the result; one corpus and one judge version were used.
+Closed-book answers. RGB answers did not read the evidence. Detection results stand as detection; repair is untested.
+Measurement noise. Price CIs use two seeds and understate between-run variability by about 1.8×\times. The contention fit has four points. The simulator is coarse.
+External data and cost units. RouterBench costs are API dollars; GPU-second savings are not implied. The vendor judge adds a network call (p50 about 0.4 s), about 40% of a small-tier RGB request if called serially, and its latency must be reported next to any P95 it touches.
+Incomplete campaign. The load and robustness stages were not re-run after the pod hit its deadline; 5,033 rows were recovered, including the complete 2,504-row headline. A second device class was not run.
+8 Conclusion
+Reading the evidence, not just the prompt, is what lets a router see corrupted retrieval: prompt-only routers are provably at chance, and a semantic judge detects corruption at AUROC 0.85–0.93 where a lexical score does not. Across three RouterBench pairs the post-generation signal predicts small-model errors at 0.90–0.96, and it pays off in cost only when the large model is much more expensive than the small one. Escalation on a shared GPU becomes markedly more expensive with load, but not with KV headroom. We could not show an end-to-end serving win, because the large model was not reliably better, and a short gate hid that. Next steps are re-serving RGB with evidence in the answer prompt to measure repair, a live SLO run with admission control, and a model pair with a verified quality gap.
+Reproducibility. Code, run directories, and cached judgments will be released in public repository. Offline scripts regenerate the Jev and RouterBench tables from cached judgments. Raw served logs are withheld because the GPQA terms forbid redistribution.
+References
+Chen et al. (2024)
+Chen, J., Lin, H., Han, X., and Sun, L.
+Benchmarking large language models in retrieval-augmented generation.
+In Proceedings of the AAAI Conference on Artificial Intelligence, volume 38, pp.  17754–17762, 2024.
+Chen et al. (2023)
+Chen, L., Zaharia, M., and Zou, J.
+FrugalGPT: How to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176, 2023.
+Ding et al. (2024)
+Ding, D., Mallick, A., Wang, C., Sim, R., Mukherjee, S., Rühle, V., Lakshmanan, L. V. S., and Awadallah, A. H.
+Hybrid LLM: Cost-efficient and quality-aware query routing.
+In International Conference on Learning Representations (ICLR), 2024.
+Dudík et al. (2011)
+Dudík, M., Langford, J., and Li, L.
+Doubly robust policy evaluation and learning.
+In Proceedings of the 28th International Conference on Machine Learning (ICML), 2011.
+Efron & Tibshirani (1993)
+Efron, B. and Tibshirani, R. J.
+An Introduction to the Bootstrap.
+Chapman & Hall, New York, NY, 1993.
+Guan et al. (2024)
+Guan, T., Liu, F., Wu, X., Xian, R., Li, Z., Liu, X., Wang, X., Chen, L., Huang, F., Yacoob, Y., Manocha, D., and Zhou, T.
+HallusionBench: An advanced diagnostic suite for entangled language hallucination and visual illusion in large vision-language models.
+In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR), pp.  14375–14385, 2024.
+Hu et al. (2024)
+Hu, Q. J., Bieker, J., Li, X., Jiang, N., Keigwin, B., Ranganath, G., Keutzer, K., and Upadhyay, S. K.
+RouterBench: A benchmark for multi-LLM routing system.
+arXiv preprint arXiv:2403.12031, 2024.
+Jitkrittum et al. (2023)
+Jitkrittum, W., Gupta, N., Menon, A. K., Narasimhan, H., Rawat, A. S., and Kumar, S.
+When does confidence-based cascade deferral suffice?
+In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+Kwon et al. (2023)
+Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu, C. H., Gonzalez, J. E., Zhang, H., and Stoica, I.
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the 29th ACM Symposium on Operating Systems Principles (SOSP), 2023.
+Lin et al. (2024)
+Lin, J., Tang, J., Tang, H., Yang, S., Chen, W.-M., Wang, W.-C., Xiao, G., Dang, X., Gan, C., and Han, S.
+AWQ: Activation-aware weight quantization for on-device LLM compression and acceleration.
+In Proceedings of Machine Learning and Systems (MLSys), volume 6, 2024.
+Ong et al. (2025)
+Ong, I., Almahairi, A., Wu, V., Chiang, W.-L., Wu, T., Gonzalez, J. E., Kadous, M. W., and Stoica, I.
+RouteLLM: Learning to route LLMs from preference data.
+In International Conference on Learning Representations (ICLR), 2025.
+Patel et al. (2024)
+Patel, P., Choukse, E., Zhang, C., Shah, A., Goiri, Í., Maleki, S., and Bianchini, R.
+Splitwise: Efficient generative LLM inference using phase splitting.
+In Proceedings of the 51st Annual International Symposium on Computer Architecture (ISCA), 2024.
+Qwen et al. (2024)
+Qwen, Yang, A., Yang, B., Zhang, B., Hui, B., Zheng, B., Yu, B., Li, C., Liu, D., Huang, F., Wei, H., Lin, H., Yang, J., Tu, J., Zhang, J., Yang, J., Yang, J., Zhou, J., Lin, J., Dang, K., Lu, K., Bao, K., Yang, K., Yu, L., Li, M., Xue, M., Zhang, P., Zhu, Q., Men, R., Lin, R., Li, T., Xia, T., Ren, X., Ren, X., Fan, Y., Su, Y., Zhang, Y., Wan, Y., Liu, Y., Cui, Z., Zhang, Z., and Qiu, Z.
+Qwen2.5 technical report.
+arXiv preprint arXiv:2412.15115, 2024.
+Rein et al. (2023)
+Rein, D., Hou, B. L., Stickland, A. C., Petty, J., Pang, R. Y., Dirani, J., Michael, J., and Bowman, S. R.
+GPQA: A graduate-level google-proof Q&A benchmark.
+arXiv preprint arXiv:2311.12022, 2023.
+Schuirmann (1987)
+Schuirmann, D. J.
+A comparison of the two one-sided tests procedure and the power approach for assessing the equivalence of average bioavailability.
+Journal of Pharmacokinetics and Biopharmaceutics, 15(6):657–680, 1987.
+TypeSafe (2026)
+TypeSafe.
+Jev evidence judge, model jev-1.13.0.
+Hosted API; vendor documentation (URL to be added), 2026.
+Wang et al. (2024)
+Wang, Y., Ma, X., Zhang, G., Ni, Y., Chandra, A., Guo, S., Ren, W., Arulraj, A., He, X., Jiang, Z., Li, T., Ku, M., Wang, K., Zhuang, A., Fan, R., Yue, X., and Chen, W.
+MMLU-Pro: A more robust and challenging multi-task language understanding benchmark.
+In Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track, 2024.
+Yang et al. (2018)
+Yang, Z., Qi, P., Zhang, S., Bengio, Y., Cohen, W. W., Salakhutdinov, R., and Manning, C. D.
+HotpotQA: A dataset for diverse, explainable multi-hop question answering.
+In Proceedings of the Conference on Empirical Methods in Natural Language Processing (EMNLP), pp.  2369–2380, 2018.

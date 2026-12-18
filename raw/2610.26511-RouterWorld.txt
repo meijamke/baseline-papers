@@ -1,0 +1,885 @@
+RouterWorld: Scaling Conversational AI with
+Latency-Aware LLM Routing
+Jinyang Li
+Affiliation: The University of Hong Kong
+Denis Emelin
+Affiliation: Amazon
+Simone Tedeschi
+Affiliation: Amazon
+Weiwei Cheng
+Affiliation: Amazon
+Cristina Morariu
+Affiliation: Amazon
+Haytham Assem
+Affiliation: Amazon
+Jens Lehmann
+Affiliation: Amazon
+Emine Yilmaz
+††thanks: Emine Yilmaz holds concurrent appointments as an Amazon Scholar and as a Professor of Computer Science at University College London. This paper describes work performed at Amazon.
+Affiliation: Amazon
+Affiliation: Centre for Artificial Intelligence, University College London†Work done while at Amazon
+Angus Addlesee
+Affiliation: Amazon
+Abstract
+Conversational AI systems built on Large Language Models (LLMs) require routing mechanisms that balance answer quality and response latency at scale. However, existing LLM routing benchmarks assume full observability of all candidate model outcomes, under-emphasize latency as a first-class metric, and fragment evaluation across heterogeneous protocols misaligned with real-world settings. We introduce RouterWorld, a comprehensive benchmark for LLM routing in conversational GenAI. RouterWorld unifies 371k single-turn responses and 76k multi-turn agentic trajectories, adopts natural user interactions with a standardized LLM-as-a-judge protocol, and decouples efficiency from transient pricing via hardware-grounded latency annotations. Crucially, RouterWorld formalizes routing under partial observability through two setups: Cold-Start, which restricts learning to sparse, static logs, and Voyager, which models continuous data streams where routing decisions shape future training distributions. Evaluating 13 routing baselines, we find that most routers over-emphasize accuracy while ignoring latency under partial observability. Code and benchmark data are publicly available.
+1 Introduction
+Conversational AI systems powered by large language models (LLMs) increasingly operate at massive scale, serving millions of user queries per minute across chat assistants Team et al. (2023); Llama (2023); Chiang et al. (2024); Amazon (2025), search interfaces Chen et al. (2025); Liu et al. (2023), and interactive agents Yao et al. (2023); Wu et al. (2024); Qin et al. (2024). In these settings, every query is user-facing and latency-sensitive. Rather than relying on a single monolithic model, modern conversational systems deploy heterogeneous pools of LLMs that vary widely in capability, specialization, and inference latency. Intelligent routing, which dynamically selects the most appropriate model for each query, has thus emerged as a central mechanism for scaling Generative AI while balancing response quality and cost.
+Recent work has explored various routing strategies, including supervised classifiers trained on offline logs Ong et al. (2025); Ding et al. (2024); Feng et al. (2025b), bandit-based methods that optimize routing policies via online interaction Panda et al. (2025); Wei et al. (2025), and cascade architectures that progressively escalate queries to stronger models Chen et al. (2024). To facilitate comparison across methods, benchmarks have been proposed Hu et al. (2024); Li et al. (2026); Huang et al. (2025).
+Despite this progress, existing evaluation methodologies for LLM routing remain misaligned with real-world deployment constraints. A central limitation is the widespread assumption of full observability: as illustrated in Figure 1 (Left), standard protocols assume the router has access to correctness and efficiency outcomes of all candidate models per query. This diverges sharply from deployed systems operating at million-scale throughput, where running all candidates per request is prohibitively expensive and incompatible with rapid iteration cycles Chapelle and Li (2011); Joachims et al. (2017). In practice, outcomes of unchosen models remain counterfactual and unavailable for learning. Existing benchmarks also frequently use monetary costs as efficiency proxies Dean and Barroso (2013), neglecting latency. Because natural dialogue relies on ∼\sim200ms inter-turn gaps Stivers et al. (2009), multi-second delays break conversational fluidity, so evaluation metrics must ground efficiency in stable, hardware-level characteristics.
+To bridge these gaps, we introduce RouterWorld, a comprehensive benchmark that aligns LLM routing research with the operational realities of conversational AI. RouterWorld consolidates 53k single-turn core tasks and 17k multi-turn agentic interactions across 7 open-weight LLMs (2B–235B parameters, covering coding, math, reasoning, and chit-chat specialists), for a total of 371k single-turn responses and 76k multi-turn trajectories once every candidate model is run on every task. To reflect deployed input–output characteristics, we replace artifact-heavy task prompts with natural Conversational-Form Queries (CF-Queries), unify heterogeneous metrics into a binary correctness signal via a standardized LLM-as-a-judge protocol aligned with human evaluation, and replace volatile commercial pricing with reproducible latency metrics obtained from the GenAI-Perf11
+1
+https://docs.nvidia.com/deeplearning/triton-inference-server toolkit on controlled hardware.
+Crucially, RouterWorld models the counterfactual nature of routing feedback through two partially observable evaluation paradigms (Figure 1). The Cold-Start setup simulates zero-shot initialization, training routers from static historical logs without access to unselected model outcomes. The Voyager mode extends this to a dynamic, life-long learning setting in which routing decisions shape future training data, exposing the system to non-stationary traffic and testing its ability to mitigate self-reinforcing bias through exploration.
+Benchmarking 13 routing strategies on RouterWorld reveals a pronounced efficiency gap. To jointly measure routing quality and efficiency, we introduce L-DCG, a latency-aware variant of Discounted Cumulative Gain that weighs each correct selection by how close its latency is to the fastest correct model (formal definition in Section 4.4). Even under idealized full observability, the strongest baseline reaches only 39.6% latency-penalized accuracy (Acc@1-L) compared to the 68.0% empirical upper bound, capturing just 62% of the optimal efficiency ceiling as measured by L-DCG, indicating substantial headroom in latency-aware routing. This gap widens substantially under more realistic partial observability: deprived of counterfactual feedback, routers usually over-emphasize task accuracy (Acc@1) at the expense of latency, inflating accuracy by an average of 24.7% while overall efficiency deteriorates sharply. In the most extreme case, Avenger Zhang et al. (2025b), a cluster-voting router, collapses into a degenerate Route-to-Largest policy Lai and Ye (2026), achieving 89.1% Acc@1 but suffering a 79% reduction in optimal efficiency. These feedback-induced failures persist in the Voyager setting, where standard routers show little improvement across streaming interaction, while bandit-based methods with explicit exploration, such as BaRP Wei et al. (2025), continue to improve, highlighting observation diversity. These findings motivate the next generation of router design.
+Further, we provide analyses to further clarify routing behavior. We examine long-horizon agentic tasks, where policy collapse emerges through cumulative latency effects rather than single-step decisions (Section 5.3), and study warm-up initialization, finding that most routers function as policy distillers rather than independent optimizers (Section 5.4). By open-sourcing RouterWorld-Core and RouterWorld-Agentic22
+2
+RouterWorld-Core and RouterWorld-Agentic datasets., we provide a scalable, deployment-aligned environment for diagnosing these failures and advancing robust, latency-aware routing for conversational AI.
+2 Related Work
+Non-Predictive and Sequential Routing.
+Early LLM routing relied on non-predictive orchestration, where decisions are resolved through iterative execution rather than a single selection step. FrugalGPT Chen et al. (2024) formalizes this via the LLM cascade, escalating queries to progressively stronger models when a confidence threshold is not met. More recent work generalizes this into ensemble-like frameworks: AutoMix Aggarwal et al. (2024) formulates routing as a POMDP with self-verification signals, and Router-R1 Zhang et al. (2025a) instantiates the router as a reasoning LLM that plans multi-step invocations. While flexible, these approaches invoke multiple models per query, leading to compounded inference latency.
+Predictive Routing and Online Model Selection.
+Predictive approaches formulate model selection as a single decision made prior to generation. HybridLLM Ding et al. (2024) trains a BERT-based classifier to route between a small and a large model, while RouteLLM (Ong et al., 2025) and Carrot Tsiourvas et al. (2025) learn from preference or reward signals. GraphRouter Feng et al. (2025b) models query–model interactions via graph-based message passing, BaRP (Wei et al., 2025) formulates routing as learning from bandit feedback using REINFORCE-style policy gradients, and Avenger (Zhang et al., 2025b) employs train-free cluster-based voting over embedding neighborhoods. IPR Feng et al. (2025a) targets production settings with user-controlled quality–cost trade-offs, and PILOT Panda et al. (2025) explores online contextual bandits with exploration–exploitation schedules tailored to routing.
+Fully-Observable Routing.
+Despite this variety of methods, almost all predictive routers are designed and evaluated under full observability: at training time, the learner has access to the outcome of every model on every query, reducing routing to supervised learning over complete labels. This assumption underlies RouteLLM (Ong et al., 2025), HybridLLM Ding et al. (2024), GraphRouter Feng et al. (2025b), Carrot Tsiourvas et al. (2025), Avenger (Zhang et al., 2025b), and the Best-of-NN style oracles commonly reported as upper bounds Hu et al. (2024); Huang et al. (2025). While convenient, full observability requires running every model per query, an operational pattern that does not scale to production-scale conversational deployments which preclude exhaustive parallel inference Chapelle and Li (2011); Joachims et al. (2017). It also obscures feedback-loop dynamics (confirmation bias, policy collapse, self-reinforcement) that only emerge when the router’s choices shape the data it subsequently learns from. A few methods acknowledge partial feedback, notably BaRP (Wei et al., 2025), but its evaluation still assumes rich offline supervision. Our benchmark makes partial observability a first-class evaluation regime and exposes how existing routers behave when counterfactual outcomes are not available.
+Router Benchmarks.
+Routing methods are typically compared using benchmarks such as RouterBench Hu et al. (2024), RouterArena Lu et al. (2026), RouterEval Huang et al. (2025), and LLMRouterBench Li et al. (2026), which release precomputed outcomes for many query–model pairs. These resources assume full observability and either omit latency or treat it as a coarse boundary constraint rather than a primary optimization objective. They also rely on raw benchmark prompts and monetary pricing as efficiency proxies, both of which introduce artifacts and drift that are ill-suited to conversational deployment. RouterWorld instead (i) formalizes partial observability via the Cold-Start and Voyager setups, (ii) grounds efficiency in hardware-measured latency that is stable across pricing changes, (iii) adopts natural conversational-form queries, and (iv) spans both single-turn and long-horizon agentic tasks, offering a more deployment-aligned evaluation.
+3 Problem Definition
+3.1 LLM Routing
+Let ℳ={m1,…,mK}\mathcal{M}=\{m_{1},\dots,m_{K}\} denote a fixed set of candidate LLMs. A routing policy
+π:𝒮→ℳ\pi:\mathcal{S}\rightarrow\mathcal{M}
+maps an observed state s∈𝒮s\in\mathcal{S} to a selected model m∈ℳm\in\mathcal{M}. The state ss represents the full or partial input available to the router. After selecting a model, the router observes a signal reflecting task performance and computational efficiency. In this work, we focus on latency-derived efficiency (Section 4.3) rather than monetary cost. The routing objective is to learn a policy π\pi that maximizes the expected utility of the system under these performance and latency constraints.
+3.2 Fully-Observable LLM Routing
+In the fully-observable setting, the router has access to outcomes of all candidate models for each input during training, reducing routing to supervised learning over complete labels. This has been the dominant assumption in the LLM routing literature to date, underlying most predictive routers and benchmarks surveyed in Section 2 (e.g., Ding et al., 2024; Ong et al., 2025; Feng et al., 2025b; Tsiourvas et al., 2025; Zhang et al., 2025b; Hu et al., 2024; Huang et al., 2025). It is convenient for offline analysis but relies on counterfactual outcomes that are typically unavailable in practice without costly offline replay across all candidate models.
+3.3 Partially-Observable LLM Routing
+We propose a more realistic scenario of partial observability, where the router observes feedback only for the selected model. Formally, after choosing m=π⁡(s)m=\pi(s), the router observes r⁡(s,m)r(s,m), but the counterfactuals {r⁡(s,m′)}m′≠m\{r(s,m^{\prime})\}_{m^{\prime}\neq m} remain missing. The learner must contend with incomplete information. We study two modes of partial observability:
+Cold-Start Routing.
+The Cold-Start setting represents the initialization phase of a routing system. The router must learn from a static historical log generated by a uniform random policy, where each task yields a single model outcome (response, latency, and correctness). This evaluates the router’s ability to extract a viable policy from high-entropy, incomplete data in a single offline training round. We explore other warm-up policies in Section 5.4.
+Voyager Routing.
+In real-world deployments, routing decisions are made over streaming inputs, and the router’s own policy determines which model outcomes are observed. Voyager mode captures this: training proceeds in iterative stages over temporally ordered data chunks {C1,…,CT}\{C_{1},\dots,C_{T}\}. The process is initialized with C1C_{1} (ground-truth feedback under an initial random policy); at stage tt, the policy is trained on {C1,…,Ct}\{C_{1},\dots,C_{t}\} and used to route Ct+1C_{t+1}, with checkpoint selection on a held-out development set. To keep evaluation reproducible without live model inference, we simulate deployment via a hidden fully-observable engine derived from RouterWorld: it stores outcomes for all candidates but reveals only the feedback corresponding to the router’s selected action.
+4 Benchmark Construction
+4.1 Dataset Selection Principles
+We construct RouterWorld according to four guiding principles: (1) Task Diversity and Balance, spanning six major categories (e.g., math, code, reasoning) to prevent domain skew; (2) Discriminative Power, selecting examples where model performance varies to necessitate intelligent routing; (3) Latency Awareness, integrating real-world timing metrics Yu et al. (2022); Kwon et al. (2023) to evaluate trade-offs; and (4) Reproducibility, enforcing strict train-test separation and automatic metrics. Table 1 compares RouterWorld with existing benchmarks. Unlike prior work, our benchmark uniquely combines partial observability, streaming evaluation, and agentic workflows; see Appendix A for a full breakdown.
+4.2 RouterWorld Benchmark Construction
+RouterWorld comprises two complementary subsets. RouterWorld-Core contains single-turn, end-to-end tasks assessing a router’s ability to select appropriate models for standalone queries of varying difficulty. It integrates 12 established benchmarks covering logical and commonsense reasoning (Zellers et al., 2019; Clark et al., 2018; Thorne et al., 2018; Yang et al., 2018), math (Cobbe et al., 2021; Lu et al., 2023; Hendrycks et al., 2021b) and tool use (Patil et al., 2024; Fan et al., 2025), code generation (Hendrycks et al., 2021a; Li et al., 2024), data analysis (Li et al., 2024; Lu et al., 2023), and open-ended chit-chat (Yamashita et al., 2023). RouterWorld-Agentic focuses on long-horizon, multi-turn agentic tasks that require environment interaction, covering computer use, household assistance, and e-commerce workflows. All benchmarks are standardized into a unified routing evaluation framework; full preprocessing and standardization procedures are in Appendix C.
+RouterWorld Characteristics.
+Figure 2 and Table 2 summarize the statistics. RouterWorld-Core contains 48,232 single-turn instances across seven task categories and twelve datasets, with substantial variation in query difficulty and latency that creates meaningful routing opportunities. RouterWorld-Agentic comprises 12,740 multi-turn interactions in three agentic domains and exhibits higher selectivity and longer latency tails. Analysis of task distributions, difficulty, model specialization, and oracle behavior is in Appendix E.1.
+4.3 Annotation
+Model Selection & Latency.
+We select 7 popular open-weight models (2B–235B parameters), creating a heterogeneous landscape of capability and inference cost, where latencies range from ∼\sim200ms to over 7s. We model E2E latency for query-model pairs (q,m)(q,m) using empirically measured Time-To-First-Token (TTFTm\text{TTFT}_{m}) and Inter-Token Latency (ITLm\text{ITL}_{m}):
+latency​(q,m)=TTFTm+(Nq,m−1)×ITLm,\text{latency}(q,m)=\text{TTFT}_{m}+(N_{q,m}-1)\times\text{ITL}_{m},
+(1)
+where Nq,mN_{q,m} is the number of tokens generated. For multi-step agentic trajectories, latency is accumulated across all generation steps. Since raw response and trajectory tokens are released for each task, the framework can be easily adapted to monetary cost. Full profiling workflow and model specifications are in Appendices D.1 and D.
+Dataset Evaluation.
+Source datasets employ heterogeneous evaluation metrics, and individual models often require distinct prompting and post-processing pipelines. To streamline the setup and comparison while mitigating biases introduced by dataset-specific metrics and prompt engineering, we adopt an LLM-as-a-Judge framework that produces a standardized binary judgment (correct or incorrect) for each model output via a strong LLM, i.e. Claude-4.5-Sonnet. This binary signal is intended to approximate coarse-grained user feedback in interactive systems, where users typically either adopt a satisfactory response or reject it to ask a follow-up query, rather than providing dense or calibrated rewards Amershi et al. (2019); Ouyang et al. (2022). We validate this protocol through a blind expert annotation study on 150 (query, model, response) triples: six PhD-level annotators achieve high inter-annotator agreement (Fleiss’ κ=0.84\kappa{=}0.84, Krippendorff’s α=0.87\alpha{=}0.87), and the LLM judge matches the 6-expert majority-vote consensus at κ=0.84\kappa{=}0.84 (F1=0.93{=}0.93, 92% agreement), approaching the human ceiling and consistent with prior LLM-judge evaluations (Zheng et al., 2023b). Full validation details are provided in Appendix H.
+Conversational-Form Query Generation.
+Real user inputs to voice assistants are typically brief and goal-oriented rather than carefully structured prompts. Further, since benchmarks have been publicly accessible for years, downstream LLMs are susceptible to data contamination and may have memorized surface-level queries and prompt formats during pre-training Tseng et al. (2025); Golchin and Surdeanu (2024); Sainz et al. (2023), artificially inflating performance and introducing spurious signals that mislead routers. We therefore apply a multi-stage transformation pipeline: original prompts establish task specifications; a strong external LLM (DeepSeek-V3.1, excluded from the routing pool) rewrites each as a natural user query; rewritten queries are validated against the original specs, with semantically drifted ones filtered out Li et al. (2025); Zheng et al. (2023a); Wang et al. (2023); Madaan et al. (2023).
+4.4 Metrics
+Accuracy@1 and Accuracy@1-L (Optimal).
+We report two top-1 accuracy metrics for routing. Accuracy@1 measures whether the model selected by the router correctly answered the query. This metric captures the router’s ability to select any correct model, independent of efficiency.
+Accuracy@1-L is a stricter, latency-aware variant: it equals 11 if the router selects the fastest correct model for the query (i.e., the minimum-latency member of 𝒞q\mathcal{C}_{q}) and 00 otherwise, including when the selected model is incorrect. This metric corresponds to the optimal routing decision under latency constraints and serves as a reference for evaluating latency-sensitive routing performance.
+DCG and L-DCG.
+To evaluate rank-aware routing quality beyond top-1 accuracy, we adopt Discounted Cumulative Gain (DCG). In our setting, relevance is binary: a model is relevant if and only if it produces a correct answer.
+For a query qq, let 𝒞q\mathcal{C}_{q} denote the set of correct models, ordered by ascending latency. If the router selects model m∗m^{*} with rank rr in this ordering, the DCG score is defined as
+DCG⁡(q)=[m∗∈𝒞q]log2⁡(r+1).\mathrm{DCG}(q)=\frac{\mathbf{1}\!\left[m^{*}\in\mathcal{C}_{q}\right]}{\log_{2}(r+1)}.
+(2)
+While DCG captures sensitivity to rank among correct models, it does not reflect the magnitude of latency differences. To incorporate efficiency, we define a latency-aware variant, L-DCG:
+L-DCG(q)=[m∗∈𝒞q]⋅ℓminℓm∗⋅1log2⁡(r+1),\mathrm{L\text{-}DCG}(q)=\mathbf{1}\!\left[m^{*}\in\mathcal{C}_{q}\right]\cdot\frac{\ell_{\min}}{\ell_{m^{*}}}\cdot\frac{1}{\log_{2}(r+1)},
+(3)
+where ℓmin\ell_{\min} is the latency of the fastest correct model and ℓm∗\ell_{m^{*}} is the latency of the selected model; the score is 00 when the selected model is incorrect. The ratio ℓmin/ℓm∗∈(0,1]\ell_{\min}/\ell_{m^{*}}\in(0,1] continuously penalizes correct but suboptimal latency choices, reflecting efficiency loss relative to the optimal decision. All metrics are reported as averages over the test set.
+5 Experiments
+5.1 Experimental Setup
+Baselines.
+We benchmark 13 popular routing algorithms across categories.
+(1) Naive routers provide reference bounds, including Random selection,
+Always-Route-To-Largest (always picking the largest candidate model, regardless of query) and Always-Route-To-Smallest (always picking the smallest), as well as two oracle
+upper bounds: Oracle (Perfect), which selects the optimal downstream model with
+full knowledge of all candidate outcomes, and Oracle (Best-of-NN), which, for each
+query, picks the best downstream model among the NN models that at least one evaluated
+router selects on that query, representing an empirical (rather than theoretical) upper
+bound attainable by any router in our suite.
+(2) Representation-based routers learn a query representation and route based
+on similarity, classification, or learned utility in embedding space. This category
+covers classical methods operating on frozen embeddings (KNN, MLP),
+end-to-end representation fine-tuning (Emb-FT), and more structured or hybrid
+architectures such as Hybrid-LLM Ding et al. (2024), BaRP Wei et al. (2025),
+GraphRouter Feng et al. (2025b), as well as Avenger Zhang et al. (2025b).
+(3) Generative routers use autoregressive language models to directly select a
+target model via prompting or supervised fine-tuning on routing data.
+Detailed architectures and training configurations for all baselines are provided in
+Appendix G.
+Observability Settings.
+We evaluate all methods under two regimes: (1) Fully Observable, where the training set contains ground-truth correctness and latency for every candidate model; and (2) Partially Observable, where each query is annotated with the outcome of only one random model.
+Implementation details.
+All experiments are conducted on 8×8\times NVIDIA H200 GPUs. Since most routing algorithms require a query encoder, we standardize on Qwen3-Embedding-0.6B (1024-dim, mean-pooled, max sequence length 512) across all methods for a fair comparison. For methods that require architecture-specific encoders (such as Hybrid-LLM which relies on DeBERTa’s [CLS] token representation) we retain their original encoder as prescribed by the respective papers.
+5.2 Main Results
+RouterWorld is Challenging.
+RouterWorld poses a substantial challenge for existing routers (Table 3). Under full observability, the empirical upper bound Oracle (Best-of-8) achieves 67.97% Acc@1-L / 0.7140 L-DCG, whereas the strongest non-oracle baseline Gen-SFT (Qwen-2.5-1.5B-ins) reaches only 39.61% Acc@1-L / 0.4439 L-DCG, leaving a large gap in latency-aware routing. Effective routing requires context-aware decision-making rather than coarse model attributes, as Route-To-Largest attains 89.11% Acc@1 but just 9.10% Acc@1-L
+Transitioning to partial observability drives a drastic shift: on average, Acc@1 inflates by 24.7 pp while L-DCG drops by over 0.16. Without cross-model comparisons, routers cannot determine whether a faster model would have also been correct, and become risk-averse (favoring accuracy at the cost of latency). In the extreme, Avenger collapses into Route-To-Largest (89.11% Acc@1, 0.1494 L-DCG), losing any ability to navigate efficiency trade-offs, a fundamental challenge that RouterWorld explicitly captures.
+Training Corpus is Important for Routers.
+To illustrate the necessity of domain-specific training data, we probe Generative AI Routers. Zero-shot prompting with explicit latency profiles severely underperforms (Qwen-2.5-0.5B-Instruct: 7.38% Acc@1-L, 0.1211 L-DCG), while SFT on the RouterWorld corpus drives Acc@1-L to 37.55% and L-DCG to 0.4282.
+This shows that routing cannot be reduced to a linear relationship between model size and query difficulty: in ∼\sim27% of cases, lightweight models like Gemma-2-2b exhibit verbose generation patterns that yield higher latency than larger models. LLM routing is a complex, non-linear decision-making process that requires internalizing empirical interaction logs.
+5.3 Routing in Agentic Tasks
+We further evaluate routing baselines on RouterWorld-Agentic, where models interact with environments over multiple steps across three benchmarks with new 3-model and 6-model candidate pools (14B–235B). Figure 3 (see Appendix B) shows a striking phenomenon: routing baselines exhibit severe performance compression. In both pools, non-collapsed methods cluster with low variance (σ2=0.81\sigma^{2}=0.81 for Acc@1-L in the 3-model fully-observable setting; σ2=4.35\sigma^{2}=4.35 in the 6-model setting; vs. σ2=29.5\sigma^{2}=29.5 in RouterWorld-Core), and compression intensifies under partial observability, where multiple routers collapse into degenerate near-single-model policies. We attribute this to a factor overlooked by current routing paradigms: the impact of planning steps. High-capability models often resolve complex tasks in far fewer interaction steps than weaker but faster models, neutralizing or even inverting the conventional accuracy–latency trade-off and leaving no meaningful Pareto frontier to exploit. Per-benchmark breakdowns and planning–latency analysis are in Appendix I.
+5.4 Analysis of Partially-Observable Routing
+We further analyze partially-observable routing: Voyager learning, and warm-up initialization.
+Cold-Start v.s. Voyager
+The Voyager setting incrementally accumulates streaming data over five rounds. Surprisingly, this yields only marginal improvements for most methods (Figure 5, see Appendix B): KNN and MLP L-DCG remains effectively flat, while only BaRP shows a noticeable gain (0.294→0.3200.294\rightarrow 0.320), consistent with its REINFORCE-based formulation. Supervised methods suffer from confirmation bias under partial observability, reinforcing their initial blind spots by training on their own past decisions; policy-gradient methods instead use observed feedback as an unbiased reward estimator and naturally explore alternatives. Collecting more data under the same biased policy is thus insufficient to mitigate distribution shift: observation diversity matters more than volume.
+Warm-Up Initialization.
+To study how initial policy quality influences downstream learning, we simulate three warm-up oracles of increasing sophistication: Qwen-1.5B-Instruct, Claude, and Claude augmented with RAG retrieval from the dev set. Each rolls out selections to generate warm-up logs, on which we then train routers under cold-start, partially-observable conditions. As Figure 4 (see Appendix B) shows, downstream routers correlate near-perfectly with the metric distribution of each warm-up policy: no method surpasses the oracle’s own L-DCG, and the ordering of Acc@1, Acc@1-L, DCG, and L-DCG is preserved. Current predictive routing thus largely distills the logging oracle’s biases rather than discovering an independent policy, motivating exploration–exploitation strategies that actively seek diverse observations.
+6 Conclusion
+We introduced RouterWorld, a benchmark that unifies 371k single-turn responses and 76k multi-turn agentic trajectories to evaluate LLM routing under realistic deployment constraints. RouterWorld addresses key gaps in existing benchmarks by formalizing partial observability through Cold-Start and Voyager settings, grounding efficiency in hardware-measured latency rather than volatile pricing, and adopting natural conversational-form queries. Evaluating 13 routing baselines reveals large headroom for latency-aware routing even under idealized conditions. Our analysis highlights the critical importance of partial observability as a design constraint. By open-sourcing our benchmark and evaluation infrastructure, RouterWorld serves as a foundation for advancing efficiency-aware LLM routing in scalable conversational AI.
+Limitations
+Multi-modal Tasks.
+RouterWorld currently evaluates routing only among text-only LLMs. As foundation models increasingly accept vision and audio inputs, practical routing systems may need to decide both which model and which modality to invoke. Extending RouterWorld to multimodal candidate pools requires new datasets and evaluation protocols that capture heterogeneous latency and cost profiles across modalities, which we leave for future work.
+Closed-source Models.
+RouterWorld focuses on open-weight LLMs to enable reproducible, hardware-grounded latency measurement, which is central to our latency-aware routing framing. As a result, widely used closed-source models (e.g., Claude, GPT-4o) are not included in the candidate pool. Because we release raw responses, trajectory tokens, and generation metadata for every task–model pair, the benchmark can be extended to closed-source APIs by substituting our hardware-grounded latencies with API-measured latencies or per-token pricing.
+Ethical Considerations
+RouterWorld is built by aggregating 12 publicly released research benchmarks; we redistribute only data permitted under each source’s license and preserve original attribution. By design, the benchmark encourages directing simple queries to small, efficient models rather than defaulting to expensive frontier systems. Widespread adoption of latency-aware routing could meaningfully reduce the energy and compute footprint of large-scale conversational AI, benefiting both service providers and the environment.
+At the same time, our findings show that routers trained under partial observability can collapse into degenerate policies that consistently favor a single model, potentially degrading response quality for specific query types or user populations without operators noticing. The Voyager setting we propose is designed to surface exactly these failure modes so that future routing algorithms can be stress-tested before deployment.
+References
+Aggarwal et al. (2024)
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and M. .
+AutoMix: automatically mixing language models.
+In The Thirty-eighth Annual Conference on Neural Information Processing Systems,
+External Links: Link
+Cited by: §2.
+Amazon (2025)
+Amazon
+How amazon rebuilt alexa with generative ai.
+Note: Amazon Devices & Services Blog
+External Links: Link
+Cited by: §1.
+Amershi et al. (2019)
+S. Amershi, D. Weld, M. Vorvoreanu, A. Fourney, B. Nushi, P. Collisson, J. Suh, S. Iqbal, P. N. Bennett, K. Inkpen, J. Teevan, R. Kikin-Gil, and E. Horvitz
+Guidelines for human-ai interaction.
+In Proceedings of the 2019 CHI Conference on Human Factors in Computing Systems,
+CHI ’19, New York, NY, USA.
+Cited by: §4.3.
+Chapelle and Li (2011)
+O. Chapelle and L. Li
+An empirical evaluation of thompson sampling.
+In Advances in Neural Information Processing Systems 24: 25th Annual
+Conference on Neural Information Processing Systems 2011. Proceedings
+of a meeting held 12-14 December 2011, Granada, Spain,
+pp. 2249–2257.
+Cited by: §1,
+§2.
+Chen et al. (2024)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+Trans. Mach. Learn. Res. 2024.
+External Links: Link
+Cited by: §1,
+§2.
+Chen et al. (2025)
+M. Chen, X. Wang, K. Chen, and N. Koudas
+Generative engine optimization: how to dominate ai search.
+arXiv preprint arXiv:2509.08919.
+Cited by: §1.
+Chiang et al. (2024)
+W. Chiang, L. Zheng, Y. Sheng, A. N. Angelopoulos, T. Li, D. Li, B. Zhu, H. Zhang, M. I. Jordan, J. E. Gonzalez, and I. Stoica
+Chatbot arena: an open platform for evaluating llms by human preference.
+In Forty-first International Conference on Machine Learning, ICML 2024,
+Vienna, Austria, July 21-27, 2024,
+Cited by: §1.
+Clark et al. (2018)
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal, C. Schoenick, and O. Tafjord
+Think you have solved question answering? try arc, the ai2 reasoning challenge.
+arXiv:1803.05457v1.
+Cited by: Appendix C,
+§4.2.
+Cobbe et al. (2021)
+K. Cobbe, V. Kosaraju, M. Bavarian, M. Chen, H. Jun, L. Kaiser, M. Plappert, J. Tworek, J. Hilton, R. Nakano, C. Hesse, and J. Schulman
+Training verifiers to solve math word problems.
+arXiv preprint arXiv:2110.14168.
+Cited by: Appendix C,
+§4.2.
+Dean and Barroso (2013)
+J. Dean and L. A. Barroso
+The tail at scale.
+Commun. ACM 56 (2), pp. 74–80.
+Cited by: §1.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations,
+ICLR 2024, Vienna, Austria, May 7-11, 2024,
+External Links: Link
+Cited by: 5th item,
+§1,
+§2,
+§2,
+§3.2,
+§5.1.
+Fan et al. (2025)
+S. Fan, X. Ding, L. Zhang, and L. Mo
+MCPToolBench++: a large scale ai agent model context protocol mcp tool use benchmark.
+External Links: 2508.07575
+Cited by: Appendix C,
+§4.2.
+Feng et al. (2025a)
+A. Feng, B. Srinivasan, Y. Zhou, Z. Xu, K. Zhou, S. Guan, Y. Chen, X. Wu, N. Kulkarni, Y. Zhang, Z. Shen, D. Bespalov, S. S. Mishra, Y. Teng, D. Y. Wang, H. Ding, and L. L. Cheong
+IPR: intelligent prompt routing with user-controlled quality-cost trade-offs.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing: Industry Track,
+Cited by: §2.
+Feng et al. (2025b)
+T. Feng, Y. Shen, and J. You
+GraphRouter: A graph-based router for LLM selections.
+In The Thirteenth International Conference on Learning Representations,
+ICLR 2025, Singapore, April 24-28, 2025,
+External Links: Link
+Cited by: 7th item,
+§1,
+§2,
+§2,
+§3.2,
+§5.1.
+Golchin and Surdeanu (2024)
+S. Golchin and M. Surdeanu
+Time travel in LLMs: tracing data contamination in large language models.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §4.3.
+Hendrycks et al. (2021a)
+D. Hendrycks, S. Basart, S. Kadavath, M. Mazeika, A. Arora, E. Guo, C. Burns, S. Puranik, H. He, D. Song, and J. Steinhardt
+Measuring coding challenge competence with apps.
+In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks,  J. Vanschoren and S. Yeung (Eds.),
+Vol. 1, pp. .
+External Links: Link
+Cited by: Appendix C,
+§4.2.
+Hendrycks et al. (2021b)
+D. Hendrycks, C. Burns, S. Kadavath, A. Arora, S. Basart, E. Tang, D. Song, and J. Steinhardt
+Measuring mathematical problem solving with the MATH dataset.
+In Thirty-fifth Conference on Neural Information Processing Systems Datasets and Benchmarks Track (Round 2),
+Cited by: Appendix C,
+§4.2.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-LLM routing system.
+In Agentic Markets Workshop at ICML 2024,
+External Links: Link
+Cited by: §1,
+§2,
+§2,
+§3.2,
+Table 1.
+Huang et al. (2025)
+Z. Huang, G. Ling, Y. Lin, Y. Chen, S. Zhong, H. Wu, and L. Lin
+RouterEval: a comprehensive benchmark for routing LLMs to explore model-level scaling up in LLMs.
+In Findings of the Association for Computational Linguistics: EMNLP 2025,
+Suzhou, China.
+Cited by: §1,
+§2,
+§2,
+§3.2,
+Table 1.
+Joachims et al. (2017)
+T. Joachims, A. Swaminathan, and T. Schnabel
+Unbiased learning-to-rank with biased feedback.
+In Proceedings of the Tenth ACM International Conference on Web Search and Data Mining,
+WSDM ’17, New York, NY, USA, pp. 781–789.
+Cited by: §1,
+§2.
+Kwon et al. (2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with pagedattention.
+In Proceedings of the 29th Symposium on Operating Systems Principles,
+Cited by: §D.1,
+§4.1.
+Lai and Ye (2026)
+G. Lai and H. Ye
+When routing collapses: on the degenerate convergence of llm routers.
+arXiv preprint arXiv:2602.03478.
+Cited by: §1.
+Li et al. (2026)
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, Z. Wang, and S. Hu
+LLMRouterBench: a massive benchmark and unified framework for llm routing.
+External Links: 2601.07206,
+Link
+Cited by: §1,
+§2,
+Table 1.
+Li et al. (2024)
+J. Li, B. Hui, G. Qu, J. Yang, B. Li, B. Li, B. Wang, B. Qin, R. Geng, N. Huo, et al.
+Can llm already serve as a database interface? a big bench for large-scale database grounded text-to-sqls.
+Advances in Neural Information Processing Systems 36.
+Cited by: Appendix C,
+§4.2.
+Li et al. (2025)
+J. Li, X. Li, G. Qu, P. Jacobsson, B. Qin, B. Hui, S. Si, N. Huo, X. Xu, Y. Zhang, Z. Tang, Y. Li, F. Widjaja, X. Zhu, F. Zhou, Y. Huang, Y. Papakonstantinou, F. Ozcan, C. Ma, and R. Cheng
+SWE-SQL: illuminating LLM pathways to solve user SQL issues in real-world applications.
+In The Thirty-ninth Annual Conference on Neural Information Processing Systems,
+Cited by: §4.3.
+Liu et al. (2023)
+N. F. Liu, T. Zhang, and P. Liang
+Evaluating verifiability in generative search engines.
+In Findings of the Association for Computational Linguistics: EMNLP
+2023, Singapore, December 6-10, 2023,
+Cited by: §1.
+Llama (2023)
+H. T. Llama
+Llama: open and efficient foundation language models.
+CoRR.
+Cited by: §1.
+Lu et al. (2023)
+P. Lu, L. Qiu, K. Chang, Y. N. Wu, S. Zhu, T. Rajpurohit, P. Clark, and A. Kalyan
+Dynamic prompt learning via policy gradient for semi-structured mathematical reasoning.
+In International Conference on Learning Representations (ICLR),
+Cited by: Appendix C,
+§4.2.
+Lu et al. (2026)
+Y. Lu, R. Liu, J. Yuan, X. Cui, S. Zhang, H. Liu, and J. Xing
+RouterArena: an open platform for comprehensive comparison of LLM routers.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2,
+Table 1.
+Madaan et al. (2023)
+A. Madaan, N. Tandon, P. Gupta, S. Hallinan, L. Gao, S. Wiegreffe, U. Alon, N. Dziri, S. Prabhumoye, Y. Yang, S. Gupta, B. P. Majumder, K. Hermann, S. Welleck, A. Yazdanbakhsh, and P. Clark
+Self-refine: iterative refinement with self-feedback.
+In Advances in Neural Information Processing Systems 36: Annual Conference
+on Neural Information Processing Systems 2023, NeurIPS 2023, New Orleans,
+LA, USA, December 10 - 16, 2023,
+Cited by: §4.3.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route llms with preference data.
+External Links: 2406.18665,
+Link
+Cited by: §1,
+§2,
+§2,
+§3.2,
+Table 1.
+Ouyang et al. (2022)
+L. Ouyang, J. Wu, X. Jiang, D. Almeida, C. Wainwright, P. Mishkin, C. Zhang, S. Agarwal, K. Slama, A. Gray, J. Schulman, J. Hilton, F. Kelton, L. Miller, M. Simens, A. Askell, P. Welinder, P. Christiano, J. Leike, and R. Lowe
+Training language models to follow instructions with human feedback.
+In Advances in Neural Information Processing Systems,
+Cited by: §4.3.
+Panda et al. (2025)
+P. Panda, R. Magazine, C. Devaguptapu, S. Takemori, and V. Sharma
+Adaptive LLM routing under budget constraints.
+In Findings of the Association for Computational Linguistics: EMNLP 2025,
+Suzhou, China, pp. 23934–23949.
+Cited by: §1,
+§2.
+Patil et al. (2024)
+S. G. Patil, T. Zhang, X. Wang, and J. E. Gonzalez
+Gorilla: large language model connected with massive APIs.
+In The Thirty-eighth Annual Conference on Neural Information Processing Systems,
+Cited by: Appendix C,
+§4.2.
+Qin et al. (2024)
+Y. Qin, S. Liang, Y. Ye, K. Zhu, L. Yan, Y. Lu, Y. Lin, X. Cong, X. Tang, B. Qian, S. Zhao, L. Hong, R. Tian, R. Xie, J. Zhou, M. Gerstein, D. Li, Z. Liu, and M. Sun
+ToolLLM: facilitating large language models to master 16000+ real-world apis.
+In The Twelfth International Conference on Learning Representations,
+ICLR 2024, Vienna, Austria, May 7-11, 2024,
+Cited by: §1.
+Sainz et al. (2023)
+O. Sainz, J. Campos, I. García-Ferrero, J. Etxaniz, O. L. de Lacalle, and E. Agirre
+NLP evaluation in trouble: on the need to measure LLM data contamination for each benchmark.
+In Findings of the Association for Computational Linguistics: EMNLP 2023,
+Cited by: §4.3.
+Stivers et al. (2009)
+T. Stivers, N. J. Enfield, P. Brown, C. Englert, M. Hayashi, T. Heinemann, G. Hoymann, F. Rossano, J. P. De Ruiter, K. Yoon, et al.
+Universals and cultural variation in turn-taking in conversation.
+Proceedings of the National Academy of Sciences.
+Cited by: §1.
+Team et al. (2023)
+G. Team, R. Anil, S. Borgeaud, J. Alayrac, J. Yu, R. Soricut, J. Schalkwyk, A. M. Dai, A. Hauth, K. Millican, et al.
+Gemini: a family of highly capable multimodal models.
+arXiv preprint arXiv:2312.11805.
+Cited by: §1.
+Thorne et al. (2018)
+J. Thorne, A. Vlachos, C. Christodoulopoulos, and A. Mittal
+FEVER: a large-scale dataset for fact extraction and VERification.
+In Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long Papers),
+Cited by: Appendix C,
+§4.2.
+Tseng et al. (2025)
+Y. Tseng, T. Parcollet, R. van Dalen, S. Zhang, and S. Bhattacharya
+Evaluation of llms in speech is often flawed: test set contamination in large language models for speech recognition.
+arXiv preprint arXiv:2505.22251.
+Cited by: §4.3.
+Tsiourvas et al. (2025)
+A. Tsiourvas, W. Sun, and G. Perakis
+Causal LLM routing: end-to-end regret minimization from observational data.
+In The Thirty-ninth Annual Conference on Neural Information Processing Systems,
+External Links: Link
+Cited by: §2,
+§2,
+§3.2.
+Wang et al. (2023)
+X. Wang, J. Wei, D. Schuurmans, Q. V. Le, E. H. Chi, S. Narang, A. Chowdhery, and D. Zhou
+Self-consistency improves chain of thought reasoning in language models.
+In The Eleventh International Conference on Learning Representations,
+ICLR 2023, Kigali, Rwanda, May 1-5, 2023,
+Cited by: §4.3.
+Warner et al. (2025)
+B. Warner, A. Chaffin, B. Clavié, O. Weller, O. Hallström, S. Taghadouini, A. Gallagher, R. Biswas, F. Ladhak, T. Aarsen, G. T. Adams, J. Howard, and I. Poli
+Smarter, better, faster, longer: a modern bidirectional encoder for fast, memory efficient, and long context finetuning and inference.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+Cited by: 4th item.
+Wei et al. (2025)
+W. Wei, T. Yang, H. Chen, Y. Zhao, F. Dernoncourt, R. A. Rossi, and H. Eldardiry
+Learning to route llms from bandit feedback: one policy, many trade-offs.
+External Links: 2510.07429,
+Link
+Cited by: 6th item,
+§1,
+§1,
+§2,
+§2,
+§5.1.
+Wu et al. (2024)
+Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu, A. H. Awadallah, R. W. White, D. Burger, and C. Wang
+AutoGen: enabling next-gen LLM applications via multi-agent conversations.
+In First Conference on Language Modeling,
+External Links: Link
+Cited by: §1.
+Yamashita et al. (2023)
+S. Yamashita, K. Inoue, A. Guo, S. Mochizuki, T. Kawahara, and R. Higashinaka
+RealPersonaChat: a realistic persona chat corpus with interlocutors’ own personalities.
+In Proceedings of the 37th Pacific Asia Conference on Language, Information and Computation,
+Cited by: Appendix C,
+§4.2.
+Yang et al. (2018)
+Z. Yang, P. Qi, S. Zhang, Y. Bengio, W. Cohen, R. Salakhutdinov, and C. D. Manning
+HotpotQA: a dataset for diverse, explainable multi-hop question answering.
+In Proceedings of the 2018 Conference on Empirical Methods in Natural Language Processing,
+Cited by: Appendix C,
+§4.2.
+Yao et al. (2023)
+S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. R. Narasimhan, and Y. Cao
+ReAct: synergizing reasoning and acting in language models.
+In The Eleventh International Conference on Learning Representations,
+ICLR 2023, Kigali, Rwanda, May 1-5, 2023,
+Cited by: §1.
+Yu et al. (2022)
+G. Yu, J. S. Jeong, G. Kim, S. Kim, and B. Chun
+Orca: a distributed serving system for Transformer-Based generative models.
+In 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI 22),
+Carlsbad, CA.
+Cited by: §4.1.
+Zellers et al. (2019)
+R. Zellers, A. Holtzman, Y. Bisk, A. Farhadi, and Y. Choi
+HellaSwag: can a machine really finish your sentence?.
+In Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics,
+Florence, Italy, pp. 4791–4800.
+Cited by: Appendix C,
+§4.2.
+Zhang et al. (2025a)
+H. Zhang, T. Feng, and J. You
+Router-r1: teaching LLMs multi-round routing and aggregation via reinforcement learning.
+In The Thirty-ninth Annual Conference on Neural Information Processing Systems,
+External Links: Link
+Cited by: §2.
+Zhang et al. (2025b)
+Y. Zhang, H. Li, C. Wang, L. Chen, Q. Zhang, P. Ye, S. Feng, D. Wang, Z. Wang, X. Wang, J. Xu, L. Bai, W. Ouyang, and S. Hu
+The avengers: a simple recipe for uniting smaller language models to challenge proprietary giants.
+External Links: 2505.19797,
+Link
+Cited by: 8th item,
+§1,
+§2,
+§2,
+§3.2,
+§5.1.
+Zheng et al. (2023a)
+L. Zheng, W. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez, and I. Stoica
+Judging llm-as-a-judge with mt-bench and chatbot arena.
+In Advances in Neural Information Processing Systems 36: Annual Conference
+on Neural Information Processing Systems 2023, NeurIPS 2023, New Orleans,
+LA, USA, December 10 - 16, 2023,
+Cited by: §4.3.
+Zheng et al. (2023b)
+L. Zheng, W. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. Xing, H. Zhang, J. E. Gonzalez, and I. Stoica
+Judging LLM-as-a-judge with MT-bench and chatbot arena.
+In Thirty-seventh Conference on Neural Information Processing Systems Datasets and Benchmarks Track,
+External Links: Link
+Cited by: §H.2,
+§4.3.
+Appendix A Dataset Selection Principles
+The construction of RouterWorld is guided by the following design principles to ensure a comprehensive and fair assessment of routing capabilities:
+•
+Capability Diversity: We include benchmarks spanning six major task categories. Mathematical reasoning, code generation, structured query generation, commonsense and multi-hop reasoning, factual verification and tool use, and open-ended dialogue. This diversity ensures that no single model dominates across all tasks, making routing decisions non-trivial.
+•
+Discriminative Power: Each benchmark is selected to induce heterogeneous performance across the model pool. In particular, smaller or specialized models (e.g., deepseek-math on GSM8K or codegemma on APPS) may outperform larger general-purpose models on domain-specific tasks. Such performance divergence is essential for revealing the benefits of intelligent routing over static model selection.
+•
+Latency Awareness: Beyond answer correctness, we incorporate real-world serving latency measurements, including time-to-first-token and end-to-end response time. This enables evaluation of quality–latency trade-offs that are critical in practical deployment settings.
+•
+Reproducibility: We prioritize benchmarks with well-established evaluation protocols and automatic metrics, avoiding subjective human judgments to ensure consistent and reproducible comparisons across routing methods.
+•
+Balanced Task Distribution: Unlike prior benchmarks that are often skewed toward specific capabilities, RouterWorld enforces a balanced distribution across task categories. This design mitigates evaluation bias introduced by over-represented task types and enables fair assessment of routing performance across diverse capabilities.
+•
+Training–Testing Separation: Our study evaluates both router models and routing algorithms, so we prioritize benchmarks that provide train and test splits. This separation supports principled learning-based routing and prevents information leakage during evaluation.
+Appendix B Additional Figures
+Appendix C Benchmark Dataset Details
+The RouterWorld benchmark comprises the following datasets, selected to represent a diverse range of linguistic and symbolic reasoning tasks:
+HellaSwag (Zellers et al., 2019).
+A sentence completion benchmark that challenges models to select the most plausible continuation of a given context. It employs adversarial filtering to construct distractors that are deceptively plausible to language models while remaining clearly incorrect to humans, effectively testing commonsense reasoning.
+GSM8K (Cobbe et al., 2021).
+A dataset of 8.5K linguistically diverse grade-school math word problems. Each problem typically requires 2–8 steps of elementary arithmetic, testing a model’s ability to perform reliable sequential calculations.
+ARC-Challenge (Clark et al., 2018).
+The partition of the AI2 Reasoning Challenge containing grade-school science questions that cannot be solved via simple retrieval or pattern matching. These items require deeper reasoning and scientific understanding.
+APPS (Hendrycks et al., 2021a).
+A code generation benchmark comprising 10,000 programming problems collected from open-access platforms like Codeforces. The dataset spans three difficulty levels (introductory, interview, and competition) and requires generating executable Python programs from natural language specifications.
+BIRD-SQL (Li et al., 2024).
+A large-scale, cross-domain text-to-SQL benchmark featuring real-world databases with noisy and incomplete values. It emphasizes schema understanding and database content reasoning over complex relational structures.
+FEVER (Thorne et al., 2018).
+A fact verification dataset containing 185K claims derived from Wikipedia. Models must classify claims as Supported, Refuted, or NotEnoughInfo based on retrieved evidence, testing evidence-grounded factual reasoning.
+Gorilla APIBench (Patil et al., 2024).
+An evaluation of LLM-based API call generation across major hubs (TorchHub, TensorHub, HuggingFace). It tests the ability to produce accurate, executable API invocations from natural language instructions.
+HotpotQA (Yang et al., 2018).
+A multi-hop question answering benchmark requiring reasoning over multiple supporting documents. Questions necessitate combining information from two or more Wikipedia passages, testing compositional reasoning and information synthesis.
+PersonaChat (Yamashita et al., 2023).
+A chit-chat dialogue dataset where each speaker is assigned a specific persona defined by profile sentences. Models must generate coherent, engaging responses consistent with the assigned persona.
+TabMWP (Lu et al., 2023).
+A collection of 38K tabular math word problems combining natural language questions with structured tables. Solutions require extracting relevant numerical information and performing multi-step quantitative reasoning over the tabular data.
+Hendrycks-MATH (Hendrycks et al., 2021b).
+A dataset of 12,500 competition-level mathematics problems across seven domains, including algebra, geometry, and number theory. These problems demand formal, multi-step mathematical reasoning beyond elementary arithmetic.
+MCPToolBench++ (Fan et al., 2025).
+Evaluates tool-use capabilities under the Model Context Protocol (MCP). It tests the model’s ability to correctly invoke tools via structured function calls and accurately extract parameters from natural language instructions.
+Appendix D Model Specifications and Latency
+D.1 Latency Profiling Protocol
+To obtain per-model latency estimates for the routing objective, we profile the inference latency of all candidate LLMs using NVIDIA GenAI-Perf, a standardized benchmarking tool built on top of Triton Perf Analyzer.
+Setup.
+Each model is served independently via vLLM Kwon et al. (2023) inside a Docker container with NVIDIA GPU support, using tensor parallelism across 4 GPUs.
+The benchmarking client runs inside a separate NVIDIA Triton SDK container (tritonserver:24.06-py3-sdk) on the same host, communicating with the vLLM server over the OpenAI-compatible chat endpoint.
+All models are evaluated under identical conditions: 1,000 synthetic prompts with a fixed input length of 2,000 tokens and output length of 1,000 tokens, at a concurrency level of 10, with streaming enabled.
+Metrics.
+We extract two key metrics for each model:
+•
+Time to First Token (TTFT): the average time from request submission to the first generated token, reflecting model loading and prefill latency.
+•
+Inter-Token Latency (ITL): the average time between consecutive output tokens during streaming decoding.
+Total latency estimation.
+For RouterWorld-Core, where each instance is a single-turn query with NN output tokens, we estimate the end-to-end generation latency as:
+Latencycore​(m,N)=TTFTm+(N−1)×ITLm\text{Latency}_{\text{core}}(m,N)=\text{TTFT}_{m}+(N-1)\times\text{ITL}_{m}
+(4)
+where mm denotes the model.
+For RouterWorld-Agentic, tasks involve multi-step episodes where the agent interacts with an environment over KK turns, each producing NkN_{k} tokens. The total episode latency is:
+Latencyagent​(m)=∑k=1K[TTFTm+(Nk−1)×ITLm]+∑k=1KEnvk\begin{split}\text{Latency}_{\text{agent}}(m)&=\sum_{k=1}^{K}\bigl[\text{TTFT}_{m}+(N_{k}-1)\times\text{ITL}_{m}\bigr]\\
+&+\sum_{k=1}^{K}\text{Env}_{k}\end{split}
+(5)
+where Envk\text{Env}_{k} denotes the environment response time at step kk (e.g., browser rendering, API calls). In practice, we record the wall-clock episode latency directly from the agentic harness, which captures both model inference and environment interaction time.
+These formulas are used to compute per-instance latency for each model in the routing dataset, enabling the construction of latency-aware ground-truth labels.
+D.2 Unified Latency Profile
+Table 4 presents the latency profile of all candidate models across both RouterWorld-Core and RouterWorld-Agentic, measured with GenAI-Perf under identical conditions. Models are sorted by total estimated latency (Eq. 4 with N=1,000N{=}1{,}000). The Pool column indicates whether the model is used in Core, Agentic, or both benchmarks.
+D.3 Model Descriptions
+Core-Only Models.
+Gemma-2B serves as the efficiency anchor with a median latency of just 13ms TTFT. CodeGemma-7B and DS-Math-7B are domain-specialized models that test the router’s ability to identify task intent, offering low latency (∼{\sim}100ms) while outperforming generalists on code and math tasks. Mistral-7B provides a robust generalist baseline for the 7B class.
+Agentic-Only Models.
+Ministral-14B is the fastest agentic model (18ms TTFT, 3.5ms ITL). Qwen3-Coder-30B represents a mid-tier option balancing latency and accuracy. Devstral-123B and GPT-OSS-120B are large-scale models for complex agentic tasks. Qwen3-Next-80B exhibits the highest TTFT (20.6s) due to cold-start overhead.
+Shared Models.
+GPT-OSS-20B bridges both pools, achieving 67.9% accuracy on Core with moderate latency (∼{\sim}5.2s). Qwen3-235B is the oracle model of both pools with the highest accuracy but significant latency (∼{\sim}21s). Nemotron-9B achieves high accuracy (71.8% on Core) but exhibits disproportionately high TTFT (5.7s), presenting a challenging routing trap: high accuracy at high cost.
+Infrastructure.
+All profiling experiments are conducted on a single node equipped with NVIDIA GPUs. Models requiring newer architecture support (Ministral-14B, Qwen3-Next-80B, Devstral-123B) use vLLM v0.12.0, while the remaining models use vLLM v0.9.2, all with tensor parallelism of 4.
+Appendix E Detailed Dataset Statistics & Analysis
+E.1 RouterWorld-Core Statistics
+In this section, we analyze the specific difficulty distributions and routing opportunities within RouterWorld-Core and RouterWorld-Agentic.
+Composition and Specialization.
+The RouterWorld-Core test set (N=7,967N=7{,}967) provides balanced coverage across
+Reasoning (Logic 17.3%, Math 18.5%, Data Analysis 18.9%) and
+Interaction (QA 16.3%, Code 12.0%, Tool Use 10.6%, Chit-Chat 6.4%).
+As shown in Figure 6, no single model dominates
+all categories. For example, DS-Math-7B leads sub-20B models on
+Math tasks but underperforms on Logic, while CodeGemma-7B shows
+distinct strength in code generation. This confirms that effective routing
+must account for task-specific competence rather than relying solely on
+model scale.
+Routing Opportunity.
+Query difficulty is broadly distributed (Figure 8),
+creating significant opportunity for adaptive routing.
+Oracle routing selects the fastest correct model per query,
+demonstrating that frontier-scale models are often computationally
+wasteful for standard tasks (Figure 9).
+E.2 RouterWorld-Agentic Statistics
+Composition.
+The RouterWorld-Agentic benchmark (Ntrain=11,292N_{\text{train}}=11{,}292,
+Ntest=1,448N_{\text{test}}=1{,}448) covers three agentic task families:
+Web Navigation (44.8%), Online Shopping (38.2%), and Household (17.0%),
+drawn from WorkArena, WebShop, and ALFWorld respectively.
+These tasks require multi-step reasoning, tool use, and environment
+interaction, presenting fundamentally different routing challenges
+compared to single-turn Core tasks.
+Model Correctness by Benchmark.
+As shown in Fig. 10, correctness varies substantially across benchmarks. Larger models achieve higher scores on complex web navigation tasks, but smaller specialized models can be competitive on structured household tasks. This heterogeneity
+across benchmarks reinforces the value of task-aware routing.
+Latency and Routing Opportunity.
+Agentic tasks exhibit significantly higher latency than Core tasks (median 11.8s vs. 4.3s), with large variance across models (Figure 12). This amplifies the potential savings from intelligent routing. Figure 13 shows the
+fastest correct model distribution, revealing that even in the agentic
+setting, smaller models frequently provide the fastest correct response.
+Appendix F Router Implementation
+F.1 Hyperparameters
+The regression head is implemented as a three-layer Multi-Layer Perceptron (MLP) with hidden dimensions [512,256,128][512,256,128]. Each linear layer is followed by a ReLU activation, Batch Normalization, and Dropout (p=0.3p=0.3). The final projection maps the hidden state to KK logits. We train using the AdamW optimizer with a learning rate of 2×10−52\times 10^{-5} for the encoder and 1×10−41\times 10^{-4} for the head, employing a cosine annealing schedule with a 5% warmup period.
+Appendix G Baseline Implementation Details
+We implement all baselines using PyTorch and train on 8×8\times NVIDIA H200 GPUs.
+Below we detail the architecture and hyperparameters for each method under both the
+fully observable and partially observable settings.
+In the fully observable setting, the router has access to the correctness labels of
+all candidate models for each training query (correct_list).
+In the partially observable setting, the router only observes the outcome of a
+single selected model per query (selected field), and must learn to
+route without knowledge of unobserved model outcomes.
+Unless otherwise noted, all methods share the same architecture across settings;
+we highlight where hyperparameters or training procedures differ.
+G.1 Representation-Based Routers
+Representation-based routers learn a query representation and make routing decisions
+based on similarity, classification, or learned utility in embedding space. These
+methods differ in whether representations are frozen or fine-tuned, and in how routing
+decisions are derived from the learned representations.
+•
+Naive Bayes & KNN (k=5k{=}5):
+Operate on frozen representations from Qwen3-Embedding-0.6B
+(mean-pooled, 1024-dimensional), predicting a distribution over the KK candidate
+models and selecting the argmax.
+These methods are non-parametric and require no gradient-based training.
+–
+Fully observable: Trained on the full training set with labels derived
+from correct_list.
+–
+Partially observable: Trained on the filtered subset containing only
+samples where the selected model was correct (correct_only).
+•
+MLP:
+A three-hidden-layer feedforward classifier (1024→512→256→128→K1024\to 512\to 256\to 128\to K)
+trained on frozen Qwen3-Embedding-0.6B representations using cross-entropy
+loss (learning rate 1×10−41\times 10^{-4}, dropout 0.20.2).
+–
+Fully observable: Trained for 12 epochs on the full training set.
+–
+Partially observable: Trained for 20 epochs on the correct_only
+subset.
+•
+Emb-FT:
+End-to-end fine-tuning of Qwen3-Embedding-0.6B with a two-layer
+classification head (hidden dimension 512, dropout 0.10.1), trained with DDP across
+8 GPUs (learning rate 1×10−41\times 10^{-4}, per-GPU batch size 32, gradient accumulation
+2, effective batch size 512).
+–
+Fully observable: 10 epochs on the full training set.
+–
+Partially observable: 10 epochs on the correct_only subset,
+with labels from the selected field.
+•
+ModernBERT Warner et al. (2025):
+Fine-tunes ModernBERT-base end-to-end with a two-layer classification head
+(hidden dimension 768, dropout 0.10.1) using DDP across 8 GPUs.
+–
+Fully observable: Learning rate 1×10−31\times 10^{-3}, per-GPU batch size 32,
+gradient accumulation 2, effective batch size 512, 10 epochs.
+–
+Partially observable: Learning rate 1×10−31\times 10^{-3}, per-GPU batch size
+128, gradient accumulation 2, effective batch size 2,048, 10 epochs on the
+correct_only subset.
+•
+Hybrid-LLM Ding et al. (2024):
+Fine-tunes DeBERTa-v3-large with an NN-class cross-entropy objective
+(learning rate 5×10−55\times 10^{-5}, dropout 0.10.1) using DDP across 8 GPUs.
+–
+Fully observable: Per-GPU batch size 32, gradient accumulation 2,
+effective batch size 512, 20 epochs. Uses correct_list[0] (fastest
+correct model) as the ground-truth label.
+–
+Partially observable: Per-GPU batch size 64, gradient accumulation 2,
+effective batch size 1,024, 15 epochs on the correct_only subset.
+Uses the selected model as the ground-truth label.
+•
+BaRP Wei et al. (2025):
+A preference-conditioned routing policy trained with REINFORCE on top of frozen
+Qwen3-Embedding-0.6B representations (learning rate 1×10−41\times 10^{-4},
+entropy coefficient β=0.05\beta{=}0.05, dropout 0.20.2). At inference, users specify a
+preference vector (wq,wc)(w_{q},w_{c}) to trade off quality and cost; the policy outputs
+π⁡(a∣x,w)\pi(a\mid x,w) over candidate models. Trained with DDP across 8 GPUs
+(per-GPU batch size 32, effective batch size 256).
+–
+Fully observable: Uses expected reward over all models from
+correct_list, up to 100 epochs with early stopping (patience 10).
+–
+Partially observable: Learns only from the outcome of the
+selected model per sample, up to 100 epochs with early stopping
+(patience 10).
+•
+GraphRouter Feng et al. (2025b):
+A graph neural network modeling query–model interactions. GNN layers
+(hidden dimension 8, edge mask rate 0.5) are trained on top of frozen
+Qwen3-Embedding-0.6B embeddings with a learning rate of 3×10−43\times 10^{-4}
+and weight decay 1×10−41\times 10^{-4}.
+–
+Fully observable: Batch size 128, 100 epochs, single GPU. Labels
+derived from correct_list[0] (fastest correct model).
+–
+Partially observable: Batch size 128, 1,000 epochs, single GPU.
+Only the selected model receives gradient (mask=1{}=1); unobserved models are
+masked out.
+•
+Avenger Zhang et al. (2025b):
+A training-free, cluster-based ranking router. During offline calibration,
+training queries are embedded with frozen Qwen3-Embedding-0.6B and clustered
+via K-means (k=64k{=}64). Per-cluster model rankings are computed from the training
+labels. At inference, the query is assigned to the top-1111 nearest clusters
+(softmax temperature β=3.0\beta{=}3.0), and rankings are aggregated to select the
+best model.
+–
+Fully observable: Rankings computed using L-DCG (latency-aware
+discounted cumulative gain) over all models in correct_list.
+–
+Partially observable: Rankings computed using router_accuracy
+over the selected field only, as latency-aware metrics require
+observing all models.
+G.2 Generative Routers
+Generative routers use autoregressive language models to directly select a target model
+via prompting or supervised fine-tuning on routing data.
+•
+Zero-Shot Prompting:
+We serve Qwen2.5-0.5B-Instruct via vLLM with 128 parallel workers. The model
+receives a system prompt describing the available model set and outputs the selected
+model name directly. This baseline is identical across both settings as it requires
+no training data.
+•
+Gen-SFT:
+Supervised fine-tuning of Qwen2.5-1.5B-Instruct on routing annotations using
+standard cross-entropy loss (learning rate 2×10−52\times 10^{-5}, micro batch size 4,
+effective batch size 128, max sequence length 1,024, weight decay 0.010.01, 5 epochs,
+8 GPUs with FSDP).
+–
+Fully observable: Training targets are the fastest correct model from
+correct_list.
+–
+Partially observable: Training targets are the selected model,
+filtered to correct-only samples.
+Appendix H LLM Judge Validation Details
+We validate the automated LLM judge used throughout RouterWorld against independent
+human annotations.
+Six experts blind-label 150 stratified (query, model, response) triples
+sampled across 12 datasets and 7 models without seeing the judge verdict.
+We report inter-annotator agreement (IAA) to establish the task-difficulty
+ceiling, and LLM–human agreement (LHA) to measure judge alignment with
+expert majority-vote consensus.
+H.1 Annotation Protocol
+We developed a web-based annotation tool (Figure 14)
+that presents each annotator with:
+(i) the user query,
+(ii) the full prompt including instructions and response choices,
+(iii) the ground-truth answer from the dataset, and
+(iv) the model response.
+The source dataset and responding model are displayed as colored tags.
+Annotators follow the guidelines below.
+Core Rule.
+For each triple, the annotator compares the model response against the
+ground-truth answer and labels it correct or incorrect.
+Key Guidelines.
+1.
+Focus on the final answer only.
+Formatting differences (e.g., <a>C</a> vs. C.)
+and intermediate reasoning traces are ignored;
+only the substantive answer matters.
+2.
+Compare against ground truth.
+Annotators judge whether the model’s answer matches the provided
+ground-truth label, without independently verifying the ground truth
+itself.
+3.
+Skip ambiguous cases.
+When a confident judgment is not possible—e.g., long code-generation
+tasks requiring execution, or subjective dialogue evaluations
+(persona-chat)—annotators skip the entry to preserve annotation
+integrity.
+H.2 Agreement Scores
+Table 5 reports multi-rater agreement among the six annotators.
+The high Fleiss’ κ=0.84\kappa{=}0.84 reflects the largely objective nature of the
+benchmarks: for datasets with unambiguous answers
+(e.g., multiple-choice, numeric), annotators almost always concur.
+Disagreements arise primarily on tasks requiring non-trivial answer extraction
+(e.g., bird-sql, gorilla_func).
+Table 6 compares the majority-vote consensus with the
+LLM judge.
+The judge–consensus κ=0.84\kappa{=}0.84 matches the inter-expert Fleiss’
+κ=0.84\kappa{=}0.84, indicating the judge operates at human-level reliability,
+consistent with the findings of Zheng et al. (2023b) who report >>80%
+agreement between GPT-4 and human evaluators.
+H.3 Individual Annotator vs. LLM Judge
+Table 7 reports each annotator’s agreement with the
+judge, showing that the judge aligns comparably with every expert
+(κ\kappa range: 0.73–0.93).
+Appendix I Detailed Results on RouterWorld-Agentic
+I.1 Agentic Benchmark Details
+RW-Agentic evaluates routing across three interactive benchmarks: ALFWorld (household tasks), WebShop (web navigation), and WorkArena (enterprise workflows), totaling over 76,000 model–task interactions.
+The candidate pool comprises six models spanning 14B–235B parameters:
+Ministral-14B, Qwen3-Coder-30B, Devstral-123B, GPT-OSS-20B, GPT-OSS-120B, and Qwen3-235B.
+Each instance records the user query, the model’s step-by-step interaction trace, task success, number of steps, and cumulative episode latency.
+Table 8 summarizes per-model statistics.
+Unlike RW-Core where latency is dominated by single-turn inference, agentic latency reflects the full episode duration, a product of per-step inference cost and the number of interaction steps required.
+I.2 Performance Compression and Policy Collapse
+Under the 3-model pool, fully-observable methods cluster tightly with near-zero Acc@1-L variance (σ2=0.81\sigma^{2}{=}0.81), compared to σ2=29.5\sigma^{2}{=}29.5 in RW-Core.
+Expanding to 6 models does not alleviate this—among non-collapsed methods, variance remains low (σ2=4.35\sigma^{2}{=}4.35 for Acc@1-L in fully-observable), and the gap to the Oracle upper bound (70.65% Acc@1-L) remains substantial.
+Under partial observability, the compression worsens further, with multiple routers collapsing into degenerate single-model policies (Table 10).
+The root cause lies in the interaction between model planning capability and episode length.
+Models with stronger planning capabilities resolve tasks in fewer steps (Figure 15): Qwen3-235B requires a median of 18 steps on ALFWorld, while GPT-OSS-20B requires 50.
+Despite Qwen3-235B having the highest per-step inference latency (15.7s median episode latency), its superior planning yields lower total episode cost than weaker models that compensate with many cheap but inefficient steps (Figure 16).
+This inverts the conventional latency–accuracy trade-off: the largest model is simultaneously the most accurate and the most cost-efficient, leaving routers with no meaningful trade-off to exploit.
+Without counterfactual feedback, partially-observable routers greedily exploit this dynamic, collapsing into static “Route-To-Best” policies.
+In the 3-model setting, collapsed routers default to Qwen3-235B; in the 6-model pool, the pattern persists with routers favoring the dominant model.
+This collapse is rational given the reward structure—the strongest planner minimizes both error and accumulated latency—but it renders routing trivial.
+Breaking this plateau requires routing algorithms that reason about multi-step execution dynamics rather than treating agentic tasks as single-turn queries.
+Capturing non-linear planning–latency interactions demands large-scale rollout environments for exploration-guided training.
+By providing over 76,000 standardized agentic interactions across 6 models, RW-Agentic establishes the largest-scale environment to date for studying these routing bottlenecks in realistic agent deployments.
+I.3 Planning Capability and Step Efficiency
+Figure 15 shows the median number of interaction steps per model across all three benchmarks.
+The relationship between model capability and step efficiency is benchmark-dependent:
+on ALFWorld, GPT-OSS-20B requires a median of 50 steps while most other models cluster around 15–18;
+on WebShop, Qwen3-235B and Qwen3-Coder-30B are the most step-efficient (median 5 steps);
+on WorkArena, all models converge to 5–10 steps.
+These patterns confirm that planning capability—not raw inference speed—is the primary driver of episode cost in agentic settings.
+Figure 16 shows the resulting median episode latency.
+Despite having the highest per-token cost (18.8 ms ITL), Qwen3-235B achieves competitive total episode latency because its superior planning reduces the number of required steps.
+Conversely, GPT-OSS-20B has low per-token cost (4.1 ms ITL) but incurs the second-highest episode latency due to verbose, multi-step execution.
+I.4 Full Routing Results
+I.4.1 6-Model Pool
+Table 9 presents routing results with the full 6-model candidate pool (Ministral-14B, Qwen3-Coder-30B, Devstral-123B, GPT-OSS-20B, GPT-OSS-120B, Qwen3-235B).
+BARP achieves the highest Acc@1 under full observability (52.69%), MLP achieves the highest Acc@1-L (39.16%), Naive Bayes achieves the highest DCG (0.4512), and Hybrid-LLM achieves the highest L-DCG (0.4151).
+Several methods exhibit policy collapse under partial observability: BARP, Avenger, Graph-Router, and Hybrid-LLM all suffer sharp drops in Acc@1-L (below 23%), while methods like Naive Bayes and Emb-FT remain comparatively stable.
+I.4.2 3-Model Pool
+Table 10 presents results with the original 3-model pool (Qwen3-235B, GPT-OSS-20B, Nemotron-9B).
+Orange-shaded cells indicate collapsed routing policies that always select a single model; these are excluded from best/second-best comparisons.
+Appendix J Query Encoder Scaling
+We compare Qwen3-Embedding-0.6B (1024-dim) against
+Qwen3-Embedding-8B (4096-dim) across four methods that support
+both encoders. Table 11 reports the results under
+fully and partially-observable settings.
+Scaling the encoder from 0.6B to 8B (13×13\times parameters, 4×4\times
+embedding dimension) yields surprisingly modest gains. Under full
+observability, KNN and Avenger improve by less than 1 pp in L-DCG, and MLP
+gains only 1 pp. BaRP degrades sharply, likely
+because its lightweight decision head (64-dim) cannot effectively leverage
+the 4096-dim representations, leading to mode collapse.
+Under partial observability, the picture is mixed: MLP and BaRP benefit
+modestly from the larger encoder (+4+4 pp each), but KNN and Avenger show
+near-zero improvement. Notably, Avenger with 8B produces identical L-DCG
+to 0.6B (0.1490.149) under cold-start, which both collapse.
+These results suggest that routing quality is bottlenecked by the
+training signal, not encoder capacity. A 13×13\times parameter increase
+provides at most +1+1 pp L-DCG under full observability and +4+4 pp under
+partial observability, while warm-up initialization (Figure 4, see Appendix B)
+recovers +15+15–1818 pp with the same 0.6B encoder. Investing in better
+training data (e.g., diverse warm-up labels) is far more effective than
+scaling the encoder.
+Appendix K RouterWorld Prompt Details
+This section documents all prompts used in the RouterWorld data collection pipeline and routing methods.
+Figures 17–25 show the prompts used to roll out candidate models on core evaluation tasks.
+Figures 23–26 show the agent rollout prompts.
+Figures 27–32 present the LLM-as-Judge prompts for automated correctness annotation.
+Figure 33 shows the user query annotation prompt.
+Figures 34–35 present the generative router prompts used for SFT training and inference.
+K.1 Core Task Rollout Prompts
+Each benchmark category uses a standardized prompt template to query candidate models during data collection.
+K.2 Agentic Task Rollout Prompts
+For agentic benchmarks, each candidate model is deployed as an interactive agent producing valid actions in a structured format. Unlike core tasks where a single prompt–response pair suffices, agentic rollouts involve multi-turn interactions between the model and the environment. Notably, several candidate models required extensive prompt engineering (∼{\sim}2 hours per model) to reliably extract valid actions in the expected format, as models frequently produced verbose explanations or malformed action strings instead of the required structured output.
+K.3 LLM-as-Judge Prompts
+After collecting model responses, we use LLM-as-Judge prompts to automatically annotate correctness. Each task category has a dedicated judge prompt that outputs its verdict inside <a>...</a> tags.
+K.4 User Query Annotation Prompt
+To make the routing dataset realistic, we convert formal benchmark task descriptions into natural user queries. The agent pipeline variant additionally samples from 15 diverse rephrasing styles (e.g., “direct command”, “polite request”, “search keywords”, “Show me…”, “Help me pick…”) to increase linguistic diversity.
+K.5 Generative Router Prompts
+The generative routing approach uses the following prompt templates for both SFT training data construction and inference. The model zoo section is dynamically populated with candidate model names and their measured latency statistics (TTFT, inter-token latency). The expected output is a single model index wrapped in <answer>...</answer> tags.

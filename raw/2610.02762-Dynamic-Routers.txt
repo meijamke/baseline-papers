@@ -1,0 +1,659 @@
+Dynamic LLM Routers are Often Misguided
+Sam Wang
+Julia White
+Sahibzada Allahyar
+Dhruv Atreja
+Urchade Zaratiana
+Kelton Zhang
+Affiliation: Fastino Labs
+Email: {sam,jwhite,sahibzada,dhruv,uz,kelton}@fastino.ai
+Abstract
+Dynamic LLM routers promise to cut inference costs by sending each query to the cheapest model that can answer it correctly. We analyze six commercial routers across 14 settings on a diverse benchmark spanning eight task categories, finding that none of them outperforms a router that randomly selects between two well-chosen models at matched cost. Some underperform by more than 10 percentage points. We trace this gap to four patterns prevalent across routers: difficulty blindness, length reversal, semantic matching, and roster suboptimality. We show that the first three are what the standard objective rewards: cost–accuracy Pareto efficiency on realized costs favors escalating moderately hard queries over the hardest ones, shorter queries over longer ones, and routing by a query’s source over its difficulty. We also argue that the two assumptions that would justify large rosters, model granularity and model specialization, do not hold empirically. We propose an alternative evaluation methodology that does not reward these patterns, and as a proof of concept, we design a simple two-model router that avoids all four. Nevertheless, its gain over random routing is limited, because a well-chosen roster leaves little to route.
+1 Introduction
+The central premise of dynamic LLM routing is that the computational expense of inference should scale with query complexity, sending each query to the cheapest model capable of answering it correctly. While some routing architectures attempt to surpass standalone performance by exploiting model specializations (Liu et al., 2026; Tang et al., 2026), the primary goal of routing is cost reduction. We focus on the simplest of these cases: a router for single-turn, general-purpose user traffic that achieves near-frontier performance at a substantial discount.
+Despite the intuitive logic of dynamic routing, studies have consistently revealed that learned routers often fail to outperform simple baselines (Hu et al., 2024; Lu et al., 2026b; Li et al., 2026).
+Prior work has noted three of the four patterns we study: routers route without regard to query difficulty (Lu et al., 2026b) (difficulty blindness), collapse each domain onto a single model (Li et al., 2026) (semantic matching), and use rosters that are too large (Li et al., 2026) (roster suboptimality). We identify a fourth, length reversal: routers prefer to escalate queries with short answers, even though these tend to be easier.
+Our contribution is to explain these patterns. Three of the four are what the conventional evaluation objective rewards. The standard benchmarks (Hu et al., 2024; Lu et al., 2026a; Li et al., 2026) assess routers for Pareto efficiency on cost and accuracy. However, a router that maximizes this objective escalates a query when an expensive model is much more likely than the cheap one to answer it, and this gap is small on the hardest queries since both models likely fail. A Pareto-efficient router therefore has little reason to escalate the most difficult queries (difficulty blindness). In addition, when answer lengths vary, the same router prefers to escalate queries with shorter expected answers, because escalating them costs less (length reversal). If the evaluation dataset includes many diverse benchmarks of varying difficulty, a router can perform well on evaluations just by predicting the source identity (semantic matching). Answer length and source are also easier to estimate than difficulty, and under this objective they score just as well or better, so routers have little reason to route on difficulty at all. In its stead, we propose an alternative router evaluation methodology that does not reward these behaviors. We attribute the fourth pattern, roster suboptimality, to two assumptions, that intermediate models fill useful price points and that models specialize, and show that neither holds up empirically. We find that a roster of three (and, in most cases, just two) models closely approximates the best achievable accuracy of routers that send harder queries to strong models (§6).
+Finally, we show that a router can avoid all four patterns by directing difficult queries to the stronger model, but on our model set this offers no accuracy gain over random routing at matched cost, because a well-chosen roster leaves little to route.
+2 Related Work
+Dynamic routing.
+Many routers train a supervised predictor for a model’s answer quality or correctness (Ding et al., 2024; Lu et al., 2024; Chen et al., 2024; Feng et al., 2025; Zhuang et al., 2025; Varshney et al., 2026; Bao et al., 2026), while others route on human pairwise preferences (Ong et al., 2025). Semantic routers use BERT-style embedders to classify queries into clusters or categories, assigning each cluster to a single model (Jitkrittum et al., 2026; Zhang et al., 2025a; Zhang et al., 2025b; Liu et al., 2026).
+Router evaluation.
+RouterBench (Hu et al., 2024), LLMRouterBench (Li et al., 2026), RouterArena (Lu et al., 2026a), and TwinRouterBench (Yang et al., 2026) all evaluate routers by cost-accuracy Pareto efficiency using realized generation costs. We argue that this objective rewards difficulty blindness, length reversal, and semantic matching.
+Router patterns.
+RouterBench (Hu et al., 2024) found that none of its learned routers outperform a “zero router” that randomly interpolates between Pareto-efficient models, which is also the baseline we adopt. Lu et al. (2026b) find that routers learn coarse rather than query-specific signals, and Li et al. (2026) that routers do little better than sending each dataset to its best model and that larger rosters show diminishing returns. We find that these patterns persist in commercial routers.
+Difficulty and capability.
+Item response theory (IRT) describes pass rate as a function of a student (model)’s latent ability and an item (query)’s characteristics (Lord, 1952; Rasch, 1960; Birnbaum, 1968; Reckase, 2009). It has been used to estimate full-benchmark scores from a small subset of items (Polo et al., 2024; Kipnis et al., 2025), to place models on a single capability scale (Ho et al., 2025), and to predict pass rates for routing (Song et al., 2025). We use the Rasch (one-parameter) model to define model capabilities and query difficulties, and the multidimensional extension to test for specialization. Prior evidence suggests that LLM performance across benchmarks is low- or one-dimensional (Burnell et al., 2023; Ruan et al., 2024; Ilić and Gignac, 2024; Ho et al., 2025), and we likewise find specialization too weak to exploit at routing time. Finally, several papers predict difficulty or correctness from model activations (Lee et al., 2025; Cencerrado et al., 2025; Varshney et al., 2026; Ghasemabadi and Niu, 2025; Lugoloobi et al., 2026), and we build our own difficulty predictor on these methods.
+3 Setup
+Notation.
+Let ℳ\mathcal{M} be a model set, the set of models we evaluate, and let 𝒬\mathcal{Q} be a set of queries. For model i∈ℳi\in\mathcal{M} and query j∈𝒬j\in\mathcal{Q}, yi​j∈{0,1}y_{ij}\in\{0,1\} is whether the model answers correctly, and ci​jc_{ij} is the cost of generating its answer, including both input and output tokens. We define c¯i=1|𝒬|​∑jci​j\overline{c}_{i}=\frac{1}{|\mathcal{Q}|}\sum_{j}c_{ij} as the model’s mean cost per query. A router r:𝒬→ℛr:\mathcal{Q}\to\mathcal{R} assigns each query to a model in its roster ℛ⊆ℳ\mathcal{R}\subseteq\mathcal{M}, with accuracy 1|𝒬|​∑jyr⁡(j),j\frac{1}{|\mathcal{Q}|}\sum_{j}y_{r(j),j} and cost 1|𝒬|​∑jcr⁡(j),j\frac{1}{|\mathcal{Q}|}\sum_{j}c_{r(j),j}. A random router over two models {i,k}\{i,k\} selects ii with probability pp and kk otherwise, so its expected accuracy and cost are pp-weighted averages of the two models’ values, and varying pp traces a line segment between them. We define a query’s difficulty as dj=1−1|ℳ|​∑iyi​jd_{j}=1-\frac{1}{|\mathcal{M}|}\sum_{i}y_{ij}, the fraction of models that fail it. A model’s ability aia_{i} is its Artificial Analysis Intelligence Index score (Artificial Analysis, 2026), which we only use to order models. A query’s expected answer length is ℓj=1|ℳ|​∑ini​j\ell_{j}=\frac{1}{|\mathcal{M}|}\sum_{i}n_{ij}, where ni​jn_{ij} is the number of output tokens model ii generates for query jj. Every query belongs to a data source gjg_{j} (Table 2). We also fit a Rasch model with capability θi\theta_{i} per model and a difficulty per query. The fitted difficulties induce the same ordering as djd_{j}, so with a mild abuse of notation, we write djd_{j} for them as well. Capabilities θi\theta_{i} are fit from our outcomes and distinct from aia_{i}.
+Commercial routers.
+We analyze six existing commercial routers across 14 settings. We evaluate commercial rather than academic routers because they can be used off the shelf and presumably draw on the best available techniques. The developers include general platforms (OpenRouter, Microsoft Azure, and vLLM) and routing specialists (Not Diamond, Nadir, and Orca). For each router and query, we record the selected model then independently generate and evaluate its generation using default OpenRouter settings and costs, so all costs and accuracies are measured the same way. Appendix A describes each router, the input format, and several notable omissions because they are not direct comparisons.
+Datasets.
+Our data comprise 17 benchmarks across eight categories (Table 2), with 2,508 training samples and 800 evaluation samples. The categories are coding, instruction-following, knowledge, math, question-answering (QA), office, tool use, and Humanity’s Last Exam (HLE) (a challenging benchmark to assess the frontier of model capability), together spanning a wide sweep of LLM use cases. Each category has 100 evaluation samples and contributes equally to evaluation scores. All sources admit verifiable rewards except for GDPval, which provides detailed rubrics for LLM judges, and Humanity’s Last Exam, where the judge only has to compare the provided answer with the answer key.
+Models and evaluation.
+We generate and grade responses across 26 models (§A). We selected 20 of them in early June 2026 to cover the frontier at the time, and added six in mid-August as new models were released, giving us two snapshots of the model frontier. Unless stated otherwise, results use all 26 models. We use Gemini 3.7 Flash and Opus 5 (high) throughout this paper because the former is strong for its price point and the latter has the highest accuracy. To ensure that our observations are not limited to this time frame, we replicate findings on RouterBench (Hu et al., 2024) (11 models, 34,381 queries), SPROUT (Somerstep et al., 2025) (13 models, 44,241 queries), and LLMRouterBench (Li et al., 2026) (33 models, 3,185 queries), using queries where every model has a graded answer.
+4 Common Router Patterns
+A router should outperform any random routing scheme at matched costs, but we find that a simple router that randomly chooses between {Gemini 3.7 Flash, Opus 5 (high)} significantly outperforms every commercial router except for vLLM Semantic Router, which was fit on our training data (Table 1). Even when we restrict the random baseline’s roster to models each router had access to, no commercial router can outperform it, so this performance gap is not because we are using newer and more cost-efficient models.11
+1
+All routers include the GPT 5.6x series (released July 9, 2026), and some include Gemini 3.7 Flash (released August 13, 2026). For routers without Gemini 3.7 Flash, the random router over {GPT 5.6 Luna (high), GPT 5.6 Sol (xhigh)} is at least as strong (Table 6). We find that every commercial router that we evaluated exhibits several of the following four patterns:
+Difficulty blindness.
+Across all routers, routing choices correlate at most weakly with query difficulty, and we argue that the standard objective gives them little reason to. We measure the Goodman-Kruskal gamma (§B) between query difficulty djd_{j} and the chosen model’s ability aia_{i}, and find that no router exceeds γ=+0.20\gamma=+0.20.
+Length reversal.
+Queries with longer answers tend to be more difficult, with γ=+0.52\gamma=+0.52 between answer length and difficulty in our evaluation set, so a router responding to difficulty should send longer-answer queries to stronger models. However, γ\gamma between a query’s expected answer length ℓj\ell_{j} and the chosen model’s mean cost c¯i\overline{c}_{i} is significantly negative for five commercial router settings.
+Semantic matching.
+Queries within a source vary in difficulty, but most commercial routers send nearly all of a source to one model (Figure 15), which suggests that they are routing by source identity. We measure this in two ways: AMI (adjusted mutual information) between the source identity and routing choices (see §B), and mean within-source γ\gamma between query difficulty djd_{j} and the chosen model’s ability aia_{i}. vLLM SR, which routes by category, has the highest AMI. Orca achieves essentially zero AMI because it spreads each source over dozens of models.
+Roster suboptimality.
+A roster should contain the most cost-efficient models and nothing else, and it is suboptimal if it omits one of them or if it includes others, which only add ways to route wrongly. This suggests a simple test: if a router underperforms a random router over two well-chosen models, either its roster or its routing policy must be suboptimal, and most commercial routers fail this test (Table 1). Most rosters include many models that do not help, while Nadir’s omits frontier models, routing only among Claude models. Its cheaper tiers contain Haiku 4.5 and Sonnet 5, neither of which is on the frontier.22
+2
+At the time of access, Nadir offered Haiku 4.5, Sonnet 5, Opus 5, and Fable 5 for each tier. Any cost-saving configuration must use Haiku or Sonnet as the cheap tier, which are not on the Pareto frontier. Our configurations are the only cost-saving ones the platform allows.
+No router correlates with difficulty above γ=+0.20\gamma=+0.20, five settings exhibit significant length reversal, most are far more source-concentrated than difficulty-based routing produces (Table 7) while being blind to within-source difficulty, and most fail the roster test. The next two sections examine the origins of these patterns.
+5 Rethinking Pareto Efficiency
+The standard router evaluation methodology aims for Pareto efficiency on cost and accuracy. Many routers optimize for this objective directly with a rule of the form arg⁡maxi⁡q^i​j−λ⋅c^i​j\arg\max_{i}\hat{q}_{ij}-\lambda\cdot\hat{c}_{ij}, where q^i​j\hat{q}_{ij} is model ii’s predicted accuracy on query jj, c^i​j\hat{c}_{ij} is the predicted cost, and the cost penalty λ\lambda trades off between the two. When the predictions are accurate, this rule is Pareto-optimal for expected accuracy under an expected-cost budget (Jitkrittum et al., 2023; Dekoninck et al., 2025). Whether or not commercial routers use this rule, they are likely measured against the same objective. We show that this version of Pareto efficiency encourages some undesirable behaviors.
+5.1 Difficulty blindness
+If only 20% of queries can be escalated, the natural choice is the hardest 20%, but this is not Pareto efficient. Among 20% difficulty bands, escalating the 40–60th or 60–80th percentiles is Pareto-efficient but escalating the 80–100th is not, both on our evaluation set (Figure 2) and on other datasets (Figure 13). This is because Pareto efficiency focuses on the tradeoff between cost and accuracy, and the strong model surpasses the weak model the most on moderately difficult queries. On the easiest queries, the marginal gain is small because the weak model is likely to succeed, and on the most challenging queries, the gain is also small because both models are likely to fail. Under a Rasch model with capabilities θ1>θ2\theta_{1}>\theta_{2}, the gain from escalation is σ⁡(θ1−d)−σ⁡(θ2−d)\sigma(\theta_{1}-d)-\sigma(\theta_{2}-d), which peaks at d=(θ1+θ2)/2d=(\theta_{1}+\theta_{2})/2 and vanishes to 0 as d→±∞d\to\pm\infty.
+5.2 Length reversal
+Pareto efficiency also rewards escalating queries with shorter answers, as each answer contributes equally to accuracy but unequally to cost, and we see this when we escalate instead based on expected answer length (Figure 2b). On our evaluation dataset, we can achieve 59.5% accuracy at $1.03/1k queries by escalating the 0–20th length percentiles, just 1.6 pp below escalating the hardest 20% at 1.5% of the price, and outperform the hardest 20% in accuracy at 46% of the cost by escalating the 60–80th length percentiles. We call this behavior accuracy hacking, in which a router invokes the smarter model when it is cheapest to do so.
+This phenomenon explains why we sometimes observe length reversal among commercial routers. The CARROT design (Somerstep et al., 2025), in which a router predicts both the model’s answer quality and length, directly encourages this behavior by penalizing longer answers from expensive models. A router that uses CARROT with a high cost penalty λ\lambda will likely exhibit length reversal.
+5.3 Semantic matching
+Semantic matching can look attractive using realized per-query costs, where source routing outperforms random routing at the two cheapest budgets (Figure 3). But when we use uniform per-model costs, it either underperforms or ties, suggesting that much of semantic matching’s apparent advantage at these ranges was in accuracy hacking. Answer length tracks source closely, and source is easier to predict than difficulty, so source routing can look better on this metric than difficulty routing. Semantic matching is particularly brittle because the training dataset’s composition determines the router’s choices, which might generalize poorly. For example, if the math questions in the training set tend to be challenging, then a router learns to choose a strong model for all math questions, even trivial ones.
+5.4 A revised methodology
+A robust evaluation methodology should reward the routing behavior we want. Two of the three corrections follow from the analysis above, and the first depends on the following judgment. On a query no model can solve, the standard objective is indifferent between cheap and expensive models, since both fail. We take the position that users would prefer if the more capable model attempted it, and would query that model themselves if they knew the weaker model had been used. Partial credit could make this difference measurable, but assigning it is difficult, so we adopt our assumption as a design choice and treat correction 1 as optional for readers who disagree. We propose the following corrections for the patterns:
+1.
+Difficulty blindness: Escalation on the most difficult queries should be directly encouraged, not penalized. We achieve this by partitioning our evaluation set into a hard band H⊆𝒬H\subseteq\mathcal{Q} and an easy band E⊆𝒬E\subseteq\mathcal{Q}, where H​∪˙​E=𝒬H\,\dot{\cup}\,E=\mathcal{Q}, and optimizing for Pareto efficiency jointly on three metrics: high hard-band escalation rate, high easy-band accuracy, and low easy-band cost.
+2.
+Length reversal: A router chooses which model answers but not how long the answer is, so we charge each answer from model ii its mean cost c¯i\overline{c}_{i} rather than the realized cost ci​jc_{ij}, just as every answer contributes equally to accuracy.
+3.
+Semantic matching: When we predict a model’s pass rate, we should evaluate the predictor’s mean γ\gamma within any given data source, not over the entire dataset. Then, a predictor that assigns a single pass rate to each source cannot score well.
+Note that we do not assess a router by its accuracy or cost on the hard band since we want it to escalate difficult queries, even impossible ones, to stronger and more expensive models. The size and composition of the hard band is subjective, depending both on the models in the roster and the target price point of the router. In our case, we define the hard band as any query with at least a 50% failure rate (H={j:dj≥0.5}H=\{j:d_{j}\geq 0.5\}), which encompasses 26.2% of the evaluation set.
+6 Why Are Rosters Large?
+Most commercial routers we evaluate route among many models that are not on the cost-accuracy frontier. We believe two appealing but empirically unjustified assumptions explain why.
+6.1 Model granularity
+If we only route between a cheap and an expensive model, then a medium-difficulty query has two poor options: the cheap model, which risks a wrong answer, or the expensive model, which costs far more. We could resolve this with an intermediate model, allowing us to match each difficulty level to the appropriate price level. At the limit, we would have a large roster, where each model is matched to a narrow difficulty range.
+Empirically, however, few models appear on the cost-accuracy frontier in any model set, and even fewer are useful for routing (Figures 7 and 12). In the 26-model set, Gemini 3.7 Flash only trails Opus 5 (high) by 1.6 pp while maintaining a substantial 96% discount. Even when a router knows each query’s true difficulty and chooses its roster and thresholds on the evaluation set itself, which is the most favorable setting possible, a roster of two models is never more than 1 pp below the best roster of any size (Figure 4). Larger rosters are also more fragile, with more thresholds to tune from noisy difficulty estimates, so the small gains they show here, measured in-sample, may not generalize out of distribution.
+6.2 Model specialization
+Even if two models have the same overall capability, they may specialize in different areas. If so, a router should route on domain as well as difficulty, and the roster should include models with different specializations to cover different task types. We test this hypothesis using item response theory (IRT): if models do not specialize, then each can be described by a single capability θi\theta_{i} and each query by a difficulty djd_{j}, where model ii passes query jj with probability σ⁡(θi−dj)\sigma(\theta_{i}-d_{j}). This is the Rasch model and it fits our outcomes well (Figure 11). If models do specialize, then a model’s propensities pi∈ℝkp_{i}\in\mathbb{R}^{k} interact with a query’s features fj∈ℝkf_{j}\in\mathbb{R}^{k} beyond capability and difficulty alone, giving σ⁡(θi−dj+pi⋅fj)\sigma(\theta_{i}-d_{j}+p_{i}\cdot f_{j}) (as in Song et al., 2025, but with separate capability and difficulty parameters).
+To establish an upper bound on this approach, we fit the model parameters θi\theta_{i} and pip_{i} on the evaluation set directly. For a given query jj, the difficulty djd_{j} and features fjf_{j} are fit with one model’s outcome masked at a time, and we evaluate on the masked model’s outcome to prevent overfitting. We also estimate query features from Qwen3.5-27B (Qwen Team, 2026) activations, or using a combination of masked pass rates and activations. These settings are highly generous, since a deployed router can only route on query features.
+Specialization effects are weak even in these generous settings, where increasing kk from 0 to 8 reduces NLL only from 0.27±0.020.27\pm 0.02 to 0.24±0.020.24\pm 0.02 (Figure 6). This is unsurprising, since frontier models are trained as generalists and prior work found that LLM performance across benchmarks is well described by a single capability score (Ruan et al., 2024; Ilić and Gignac, 2024; Ho et al., 2025). Specialization can still matter when routing among frontier models (Tang et al., 2026), or on older, more heterogeneous model sets such as SPROUT, where source-based routing outperforms difficulty-based routing (Figure 14e–f). But in a roster of cheap and expensive models, differences in capability dominate.
+7 Avoiding These Patterns
+We build a proof-of-concept router to show that the four patterns are avoidable. We choose {Gemini 3.7 Flash, Opus 5 (high)} as our roster, the same model pair we used in our random baseline. To predict difficulty, we compare five methods on Qwen3.5-27B by within-source γ⁡(d^,d)\gamma(\hat{d},d) and select SharedTrunkNet (Varshney et al., 2026) (§C). A threshold on predicted difficulty determines the price point, with queries above the threshold routed to Opus 5 (high) and everything else to Gemini 3.7 Flash.
+On the easy band, both models in our roster solve nearly all queries, and all routed accuracies are within noise of random routing (Figure 5a). On the hard band, Opus 5 (high) leads Gemini 3.7 Flash by 7.2±7.67.2\pm 7.6 pp, which is within noise, so there is little room for accuracy gains through routing on this roster. Our router escalates hard-band queries more often than random ID, but the gap is mostly within noise OOD, suggesting that source exposure helps a router know when to escalate. Under the standard methodology, its accuracy is within noise of random routing at every budget (Table 5).
+When we replace Gemini 3.7 Flash with the much weaker gpt-oss-20b (low), both our router and the difficulty oracle underperform random routing at every budget, and the oracle does worst (Table 7), since the hardest queries tend to also be the longest. Under our revised methodology, difficulty-based routing on this roster significantly outperforms random routing at most budgets on the easy band (Figure 9).
+Our router avoids the four patterns (Table 1). Its source AMI is comparable to that of the commercial routers, but its within-source γ⁡(d,a)\gamma(d,a) is far higher, which indicates that it distinguishes queries within a source by difficulty. With a well-chosen roster, the primary advantage of routing is better-than-random escalation in distribution in the hard band, and the roster, not the router, determines nearly all of the accuracy.
+8 Discussion
+In this work, we identify four patterns prevalent across commercial LLM routers: difficulty blindness, length reversal, semantic matching, and roster suboptimality. As a proof of concept, we develop a simple router between two models which avoids them, although it offers little measurable performance gain. Even with perfect knowledge of query difficulty, rosters larger than two models gain at most 1 pp, and on a well-chosen pair, a router that avoids the other three patterns still performs within noise of random routing. When a commercial router underperforms random routing, its roster is therefore the more likely cause.
+Our analysis suggests that the problem of routing is a challenging one, without a reliable way of determining which queries to send to each model. Moreover, this challenge may become greater with future generations of models which are increasingly capable and optimized for long-horizon tasks. In that case, it may be even more difficult to predict based on the query alone whether the future cheap but (by today’s standards) extremely capable models will fail a task.
+Limitations
+Single-turn routing.
+We focus solely on single-turn routing, but this myopic approach applied per-turn can hurt performance since with KV caching, switching models is not free. We do not propose any solution to multi-turn routing; this paper focuses on single-turn routing and shows that, even in this simpler case, router designs are often suboptimal.
+Dataset composition.
+We attempted to make our training and evaluation datasets as diverse as possible, but we relied entirely on benchmarks because of their verifiability, and benchmark tasks may not resemble real user traffic. We only generate each outcome once, which can be noisy since model outcomes on a query vary between samples, and we did not test the stability of pass/fail outcomes over samples. Finally, our datasets only include English queries, although model capabilities can differ between languages (Shi et al., 2023; Ahuja et al., 2023; Singh et al., 2025; Kang et al., 2026). We leave these explorations to future work.
+Future models may specialize.
+We only observe weak specialization among the models we tested. However, the model development landscape may shift to focus on specialized or personalized models whose capabilities vary greatly by domain, in which case future routers might benefit from larger rosters.
+Weak difficulty predictions.
+We find it difficult to predict query difficulty, especially OOD, which limits the efficacy of routing. Although we do not claim to have found the optimal difficulty predictor, its OOD performance within a source does not improve with a tenfold increase in training data (Figure 10), which suggests the limit lies in how much a query reveals about its difficulty rather than in our method or data. In addition, this task may become more challenging as model capabilities improve and it becomes increasingly difficult to predict which challenging tasks are harder than others.
+References
+Ahuja et al. (2023)
+K. Ahuja, H. Diddee, R. Hada, M. Ochieng, K. Ramesh, P. Jain, A. Nambi, T. Ganu, S. Segal, M. Ahmed, K. Bali, and S. Sitaram
+MEGA: multilingual evaluation of generative AI.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing,  H. Bouamor, J. Pino, and K. Bali (Eds.),
+Singapore, pp. 4232–4267.
+External Links: Link,
+Document
+Cited by: Dataset composition..
+Artificial Analysis (2026)
+Artificial Analysis
+Artificial analysis intelligence index.
+Note: https://artificialanalysis.ai/evaluations/artificial-analysis-intelligence-indexAccessed: 2026-08-31
+Cited by: §3.
+Bao et al. (2026)
+Z. Bao, F. Tian, C. Zhang, Z. Chen, X. Ma, and Y. Shi
+OrcaRouter: a production-oriented llm router with hybrid offline-online learning.
+External Links: 2605.30736,
+Link
+Cited by: item 6,
+§2.
+Birnbaum (1968)
+A. Birnbaum
+Some latent trait models and their use in inferring an examinee’s ability.
+In Statistical Theories of Mental Test Scores,  F. M. Lord and M. R. Novick (Eds.),
+pp. 397–479.
+Cited by: §2.
+Burges et al. (2005)
+C. Burges, T. Shaked, E. Renshaw, A. Lazier, M. Deeds, N. Hamilton, and G. Hullender
+Learning to rank using gradient descent.
+In Proceedings of the 22nd International Conference on Machine Learning,
+ICML ’05, New York, NY, USA, pp. 89–96.
+External Links: ISBN 1595931805,
+Link,
+Document
+Cited by: item 3.
+Burnell et al. (2023)
+R. Burnell, H. Hao, A. R. A. Conway, and J. H. Orallo
+Revealing the structure of language model capabilities.
+External Links: 2306.10062,
+Link
+Cited by: §2.
+Cencerrado et al. (2025)
+I. V. M. Cencerrado, A. P. Masdemont, A. G. Hawthorne, D. D. Africa, and L. Pacchiardi
+No answer needed: predicting llm answer accuracy from question-only linear probes.
+External Links: 2509.10625,
+Link
+Cited by: item 2,
+Appendix C,
+§2.
+Center for AI Safety et al. (2026)
+Center for AI Safety, Scale AI, and HLE Contributors Consortium
+A benchmark of expert-level academic questions to assess AI capabilities.
+Nature 649, pp. 1139–1146.
+External Links: Document,
+2501.14249,
+Link
+Cited by: Table 2.
+Chen et al. (2021)
+M. Chen, J. Tworek, H. Jun, Q. Yuan, H. P. de Oliveira Pinto, J. Kaplan, H. Edwards, Y. Burda, N. Joseph, G. Brockman, A. Ray, R. Puri, G. Krueger, M. Petrov, H. Khlaaf, G. Sastry, P. Mishkin, B. Chan, S. Gray, N. Ryder, M. Pavlov, A. Power, L. Kaiser, M. Bavarian, C. Winter, P. Tillet, F. P. Such, D. Cummings, M. Plappert, F. Chantzis, E. Barnes, A. Herbert-Voss, W. H. Guss, A. Nichol, A. Paino, N. Tezak, J. Tang, I. Babuschkin, S. Balaji, S. Jain, W. Saunders, C. Hesse, A. N. Carr, J. Leike, J. Achiam, V. Misra, E. Morikawa, A. Radford, M. Knight, M. Brundage, M. Murati, K. Mayer, P. Welinder, B. McGrew, D. Amodei, S. McCandlish, I. Sutskever, and W. Zaremba
+Evaluating large language models trained on code.
+External Links: 2107.03374,
+Link
+Cited by: Table 2.
+Chen et al. (2024)
+S. Chen, W. Jiang, B. Lin, J. Kwok, and Y. Zhang
+RouterDC: query-based router by dual contrastive learning for assembling large language models.
+In The Thirty-eighth Annual Conference on Neural Information Processing Systems,
+External Links: Link
+Cited by: §2.
+Cobbe et al. (2021)
+K. Cobbe, V. Kosaraju, M. Bavarian, M. Chen, H. Jun, L. Kaiser, M. Plappert, J. Tworek, J. Hilton, R. Nakano, C. Hesse, and J. Schulman
+Training verifiers to solve math word problems.
+CoRR abs/2110.14168.
+External Links: Link,
+2110.14168
+Cited by: Table 2.
+Dekoninck et al. (2025)
+J. Dekoninck, M. Baader, and M. Vechev
+A unified approach to routing and cascading for LLMs.
+In Forty-second International Conference on Machine Learning,
+External Links: Link
+Cited by: §5.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Feng et al. (2025)
+T. Feng, Y. Shen, and J. You
+GraphRouter: a graph-based router for LLM selections.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Ghasemabadi and Niu (2025)
+A. Ghasemabadi and D. Niu
+Can llms predict their own failures? self-awareness via internal circuits.
+External Links: 2512.20578,
+Link
+Cited by: §2.
+Hendrycks et al. (2021a)
+D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song, and J. Steinhardt
+Measuring massive multitask language understanding.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 2.
+Hendrycks et al. (2021b)
+D. Hendrycks, C. Burns, S. Kadavath, A. Arora, S. Basart, E. Tang, D. Song, and J. Steinhardt
+Measuring mathematical problem solving with the MATH dataset.
+In Thirty-fifth Conference on Neural Information Processing Systems Datasets and Benchmarks Track (Round 2),
+External Links: Link
+Cited by: Table 2.
+Ho et al. (2025)
+A. Ho, J. Denain, D. Atanasov, S. Albanie, and R. Shah
+A rosetta stone for ai benchmarks.
+Note: Accessed: 2026-09-02
+External Links: Link
+Cited by: §2,
+§6.2.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-LLM routing system.
+In Agentic Markets Workshop at ICML 2024,
+External Links: Link
+Cited by: §1,
+§1,
+§2,
+§2,
+§3.
+Ilić and Gignac (2024)
+D. Ilić and G. E. Gignac
+Evidence of interrelated cognitive-like capabilities in large language models: indications of artificial general intelligence or achievement?.
+Intelligence 106, pp. 101858.
+External Links: ISSN 0160-2896,
+Document,
+Link
+Cited by: §2,
+§6.2.
+Jitkrittum et al. (2023)
+W. Jitkrittum, N. Gupta, A. K. Menon, H. Narasimhan, A. S. Rawat, and S. Kumar
+When does confidence-based cascade deferral suffice?.
+In Thirty-seventh Conference on Neural Information Processing Systems,
+External Links: Link
+Cited by: §5.
+Jitkrittum et al. (2026)
+W. Jitkrittum, H. Narasimhan, A. S. Rawat, J. Juneja, C. Wang, Z. Wang, A. Go, C. Lee, P. Shenoy, R. Panigrahy, A. K. Menon, and S. Kumar
+Universal model routing for efficient LLM inference.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Joshi et al. (2017)
+M. Joshi, E. Choi, D. Weld, and L. Zettlemoyer
+TriviaQA: a large scale distantly supervised challenge dataset for reading comprehension.
+In Proceedings of the 55th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),  R. Barzilay and M. Kan (Eds.),
+Vancouver, Canada, pp. 1601–1611.
+External Links: Link,
+Document
+Cited by: Table 2.
+Kang et al. (2026)
+D. Kang, S. Hwang, D. Kim, H. Kim, and G. Lee
+Why do multilingual reasoning gaps emerge in reasoning language models?.
+In Findings of the Association for Computational Linguistics: ACL 2026,  M. Liakata, V. P. Moreira, J. Zhang, and D. Jurgens (Eds.),
+San Diego, California, United States, pp. 31684–31716.
+External Links: Link,
+Document,
+ISBN 979-8-89176-395-1
+Cited by: Dataset composition..
+Kipnis et al. (2025)
+A. Kipnis, K. Voudouris, L. M. S. Buschoff, and E. Schulz
+Metabench - a sparse benchmark of reasoning and knowledge in large language models.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Kwiatkowski et al. (2019)
+T. Kwiatkowski, J. Palomaki, O. Redfield, M. Collins, A. Parikh, C. Alberti, D. Epstein, I. Polosukhin, J. Devlin, K. Lee, K. Toutanova, L. Jones, M. Kelcey, M. Chang, A. M. Dai, J. Uszkoreit, Q. Le, and S. Petrov
+Natural questions: a benchmark for question answering research.
+Transactions of the Association for Computational Linguistics 7, pp. 453–466.
+External Links: ISSN 2307-387X,
+Document,
+Link
+Cited by: Table 2.
+Lee et al. (2025)
+S. Lee, Q. Yin, C. T. Leong, J. Zhang, Y. Gong, S. Ni, M. Yang, and X. Shen
+Probing the difficulty perception mechanism of large language models.
+External Links: 2510.05969,
+Link
+Cited by: item 1,
+Appendix C,
+§2.
+Li et al. (2026)
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, Z. Wang, and S. Hu
+LLMRouterBench: a massive benchmark and unified framework for LLM routing.
+In Findings of the Association for Computational Linguistics: ACL 2026,  M. Liakata, V. P. Moreira, J. Zhang, and D. Jurgens (Eds.),
+San Diego, California, United States, pp. 37733–37754.
+External Links: Link,
+Document,
+ISBN 979-8-89176-395-1
+Cited by: §1,
+§1,
+§2,
+§2,
+§3.
+Lightman et al. (2024)
+H. Lightman, V. Kosaraju, Y. Burda, H. Edwards, B. Baker, T. Lee, J. Leike, J. Schulman, I. Sutskever, and K. Cobbe
+Let’s verify step by step.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 2.
+Liu et al. (2026)
+X. Liu, H. Chen, S. Lu, Y. Ovadia, G. Wen, H. Wu, Z. Tan, J. Zhang, S. Zedan, Y. Kerido, L. Weiss, H. Zhang, B. Yu, A. Balum, N. Limoy, A. Samara, B. Fan, B. Salisbury, R. Cook, Z. Wang, Q. Pan, R. Khan, A. Goswami, H. H. Zhang, S. Wang, Z. Tang, F. Han, Z. Hassan, J. Zheng, A. Changrani, X. Liu, and B. He
+VLLM semantic router: signal driven decision routing for mixture-of-modality models.
+External Links: 2603.04444,
+Link
+Cited by: §1,
+§2.
+Lord (1952)
+F. M. Lord
+A theory of test scores.
+Psychometric Monograph (7).
+Cited by: §2.
+Lu et al. (2024)
+K. Lu, H. Yuan, R. Lin, J. Lin, Z. Yuan, C. Zhou, and J. Zhou
+Routing to the expert: efficient reward-guided ensemble of large language models.
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers),  K. Duh, H. Gomez, and S. Bethard (Eds.),
+Mexico City, Mexico, pp. 1964–1974.
+External Links: Link,
+Document
+Cited by: §2.
+Lu et al. (2026a)
+Y. Lu, R. Liu, J. Yuan, X. Cui, S. Zhang, H. Liu, and J. Xing
+RouterArena: an open platform for comprehensive comparison of LLM routers.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§2.
+Lu et al. (2026b)
+Y. Lu, Q. Zhang, S. Zhang, Z. Yu, Z. Wang, H. Chen, and J. Xing
+The routing plateau: understanding and breaking the accuracy limits of llm routers.
+External Links: 2606.07587,
+Link
+Cited by: §1,
+§2.
+Lugoloobi et al. (2026)
+W. Lugoloobi, T. Foster, W. Bankes, and C. Russell
+LLMs encode their failures: predicting success from pre-generation activations.
+In Workshop on Latent & Implicit Thinking – Going Beyond CoT Reasoning,
+External Links: Link
+Cited by: §2.
+Ma et al. (2024)
+Z. Ma, B. Zhang, J. Zhang, J. Yu, X. Zhang, X. Zhang, S. Luo, X. Wang, and J. Tang
+SpreadsheetBench: towards challenging real world spreadsheet manipulation.
+In The Thirty-Eighth Conference on Neural Information Processing Systems Datasets and Benchmarks Track,
+External Links: Link
+Cited by: Table 2.
+Muennighoff et al. (2024)
+N. Muennighoff, Q. Liu, A. R. Zebaze, Q. Zheng, B. Hui, T. Y. Zhuo, S. Singh, X. Tang, L. V. Werra, and S. Longpre
+OctoPack: instruction tuning code large language models.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 2.
+Odena et al. (2021)
+A. Odena, C. Sutton, D. M. Dohan, E. Jiang, H. Michalewski, J. Austin, M. P. Bosma, M. Nye, M. Terry, and Q. V. Le
+Program synthesis with large language models.
+In arXiv preprint,
+External Links: 2108.07732,
+Link
+Cited by: Table 2.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Osés Grijalba et al. (2024)
+J. Osés Grijalba, L. A. Ureña-López, E. Martínez Cámara, and J. Camacho-Collados
+Question answering over tabular data with DataBench: a large-scale empirical evaluation of LLMs.
+In Proceedings of the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024),  N. Calzolari, M. Kan, V. Hoste, A. Lenci, S. Sakti, and N. Xue (Eds.),
+Torino, Italia, pp. 13471–13488.
+External Links: Link
+Cited by: Table 2.
+Patil et al. (2025)
+S. G. Patil, H. Mao, F. Yan, C. C. Ji, V. Suresh, I. Stoica, and J. E. Gonzalez
+The berkeley function calling leaderboard (BFCL): from tool use to agentic evaluation of large language models.
+In Proceedings of the 42nd International Conference on Machine Learning,
+ICML’25.
+Cited by: Table 2.
+Patwardhan et al. (2026)
+T. Patwardhan, R. Dias, E. Proehl, G. Kim, M. Wang, O. Watkins, S. P. Fishman, M. Aljubeh, P. Thacker, L. Fauconnet, N. S. Kim, S. Miserendino, G. Chabot, D. Li, P. Chao, M. Sharman, A. Barr, A. Glaese, and J. Tworek
+GDPval: evaluating AI model performance on real-world economically valuable tasks.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 2.
+Polo et al. (2024)
+F. M. Polo, L. Weber, L. Choshen, Y. Sun, G. Xu, and M. Yurochkin
+TinyBenchmarks: evaluating LLMs with fewer examples.
+In Forty-first International Conference on Machine Learning,
+External Links: Link
+Cited by: §2.
+Qwen Team (2026)
+Qwen Team
+Qwen3.5: towards native multimodal agents.
+External Links: Link
+Cited by: §6.2.
+Rasch (1960)
+G. Rasch
+Probabilistic models for some intelligence and attainment tests.
+Danmarks Paedagogiske Institut, Copenhagen.
+Cited by: §2.
+Reckase (2009)
+M. D. Reckase
+Multidimensional item response theory.
+Statistics for Social and Behavioral Sciences,  Springer, New York, NY.
+External Links: Document
+Cited by: §2.
+Rein et al. (2024)
+D. Rein, B. L. Hou, A. C. Stickland, J. Petty, R. Y. Pang, J. Dirani, J. Michael, and S. R. Bowman
+GPQA: a graduate-level google-proof Q&A benchmark.
+In First Conference on Language Modeling,
+External Links: Link
+Cited by: Table 2.
+Ruan et al. (2024)
+Y. Ruan, C. J. Maddison, and T. Hashimoto
+Observational scaling laws and the predictability of language model performance.
+In The Thirty-eighth Annual Conference on Neural Information Processing Systems,
+External Links: Link
+Cited by: §2,
+§6.2.
+Shi et al. (2023)
+F. Shi, M. Suzgun, M. Freitag, X. Wang, S. Srivats, S. Vosoughi, H. W. Chung, Y. Tay, S. Ruder, D. Zhou, D. Das, and J. Wei
+Language models are multilingual chain-of-thought reasoners.
+In The Eleventh International Conference on Learning Representations,
+External Links: Link
+Cited by: Dataset composition..
+Singh et al. (2025)
+S. Singh, A. Romanou, C. Fourrier, D. I. Adelani, J. G. Ngui, D. Vila-Suero, P. Limkonchotiwat, K. Marchisio, W. Q. Leong, Y. Susanto, R. Ng, S. Longpre, S. Ruder, W. Ko, A. Bosselut, A. Oh, A. Martins, L. Choshen, D. Ippolito, E. Ferrante, M. Fadaee, B. Ermis, and S. Hooker
+Global MMLU: understanding and addressing cultural and linguistic biases in multilingual evaluation.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),  W. Che, J. Nabende, E. Shutova, and M. T. Pilehvar (Eds.),
+Vienna, Austria, pp. 18761–18799.
+External Links: Link,
+Document,
+ISBN 979-8-89176-251-0
+Cited by: Dataset composition..
+Somerstep et al. (2025)
+S. Somerstep, F. M. Polo, A. F. M. de Oliveira, P. Mangal, M. Silva, O. Bhardwaj, M. Yurochkin, and S. Maity
+CARROT: a cost aware rate optimal router.
+External Links: 2502.03261,
+Link
+Cited by: §3,
+§5.2.
+Song et al. (2025)
+W. Song, Z. Huang, C. Cheng, W. Gao, B. Xu, G. Zhao, F. Wang, and R. Wu
+IRT-router: effective and interpretable multi-LLM routing via item response theory.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),  W. Che, J. Nabende, E. Shutova, and M. T. Pilehvar (Eds.),
+Vienna, Austria, pp. 15629–15644.
+External Links: Link,
+Document,
+ISBN 979-8-89176-251-0
+Cited by: §2,
+§6.2.
+Tang et al. (2026)
+Y. Tang, E. Cetin, J. Xu, Q. Sun, S. Nielsen, V. Richard, H. Goda, I. Tymchenko, N. Nguyen, H. Lee, M. Ashiga, S. Kotyan, S. Kuroki, and T. Clanuwat
+Sakana fugu technical report.
+External Links: 2606.21228,
+Link
+Cited by: §A.3,
+§1,
+§6.2.
+Varshney et al. (2026)
+T. Varshney, A. Surla, M. Xu, G. V. Krishnan, M. Jeblick, D. Austin, N. Vaidya, and D. Onofrio
+LLM router: rethinking routing with prefill activations.
+External Links: 2603.20895,
+Link
+Cited by: item 4,
+item 5,
+Appendix C,
+Appendix C,
+§2,
+§2,
+§7.
+Wang et al. (2024)
+Y. Wang, X. Ma, G. Zhang, Y. Ni, A. Chandra, S. Guo, W. Ren, A. Arulraj, X. He, Z. Jiang, T. Li, M. Ku, K. Wang, A. Zhuang, R. Fan, X. Yue, and W. Chen
+MMLU-pro: a more robust and challenging multi-task language understanding benchmark.
+In Proceedings of the 38th International Conference on Neural Information Processing Systems,
+NeurIPS ’24, Red Hook, NY, USA.
+External Links: ISBN 9798331314385
+Cited by: Table 2.
+Yang et al. (2026)
+P. Yang, W. Chen, T. Yang, P. Feng, J. Xing, W. Guo, Y. Yao, Y. Han, H. Li, X. Wang, Z. WANG, J. Xiao, A. Yang, L. Ai, E. Yang, and T. SHI
+TwinRouterBench: fast static and live dynamic evaluation for realistic agentic LLM routing.
+In RLEval: Methods and Reinforcement Learning Environments for Evaluating AI Agents,
+External Links: Link
+Cited by: §2.
+Yao et al. (2025)
+S. Yao, N. Shinn, P. Razavi, and K. R. Narasimhan
+τ\tau-Bench: a benchmark for tool-agent-user interaction in real-world domains.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 2.
+Zhang et al. (2025a)
+Y. Zhang, H. Li, J. Chen, H. Zhang, P. Ye, L. Bai, and S. Hu
+Beyond gpt-5: making llms cheaper and better via performance-efficiency optimized routing.
+In Proceedings of the 2025 7th International Conference on Distributed Artificial Intelligence,
+DAI ’25, New York, NY, USA, pp. 122–129.
+External Links: ISBN 9798400722752,
+Link,
+Document
+Cited by: §2.
+Zhang et al. (2025b)
+Y. Zhang, H. Li, C. Wang, L. Chen, Q. Zhang, P. Ye, S. Feng, D. Wang, Z. Wang, X. Wang, J. Xu, L. Bai, W. Ouyang, and S. Hu
+The avengers: a simple recipe for uniting smaller language models to challenge proprietary giants.
+External Links: 2505.19797,
+Link
+Cited by: §2.
+Zhou et al. (2023)
+J. Zhou, T. Lu, S. Mishra, S. Brahma, S. Basu, Y. Luan, D. Zhou, and L. Hou
+Instruction-following evaluation for large language models.
+External Links: 2311.07911,
+Link
+Cited by: Table 2.
+Zhuang et al. (2025)
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran
+EmbedLLM: learning compact representations of large language models.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Zhuo et al. (2025)
+T. Y. Zhuo, V. M. Chien, J. Chim, H. Hu, W. Yu, R. Widyasari, I. N. B. Yusuf, H. Zhan, J. He, I. Paul, S. Brunner, C. Gong, J. Hoang, A. R. Zebaze, X. Hong, W. Li, J. Kaddour, M. Xu, Z. Zhang, P. Yadav, N. Jain, A. Gu, Z. Cheng, J. Liu, Q. Liu, Z. Wang, D. Lo, B. Hui, N. Muennighoff, D. Fried, X. Du, H. de Vries, and L. V. Werra
+BigCodeBench: benchmarking code generation with diverse function calls and complex instructions.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 2.
+Appendix A Setup
+A.1 Dataset
+Table 2 lists the sources for our dataset, grouped into eight diverse categories. We generate each model’s response using the provider-default temperature. All benchmarks have verifiable rewards except for GDPval, which comprises just 3.8% of the evaluation set, and Humanity’s Last Exam, where the judge only has to compare the final answer with the answer key. For GDPval, we use the provided rubric, counting any response with a score of at least 0.5 as a pass. For Humanity’s Last Exam, each model answers in an agentic loop with web search using the Tavily API and a sandboxed Python interpreter, for up to 15 tool calls. We block any search results from huggingface.co, lastexam.ai, and github.com, which may contain answers. Both of these datasets are judged using Opus 4.8.
+A.2 Model set
+Our first model set, selected based on the frontier in June 2026, comprises:
+1.
+Claude Haiku 4.5
+2.
+Claude Sonnet 4.6
+3.
+Claude Opus 4.8
+4.
+GPT 5.4
+5.
+GPT 5.4 Mini
+6.
+GPT 5.5
+7.
+GPT 5.5 (medium)
+8.
+gpt-oss-20b (low)
+9.
+gpt-oss-120b
+10.
+DeepSeek V3
+11.
+DeepSeek V4 Flash
+12.
+DeepSeek V4 Flash (thinking)
+13.
+DeepSeek V4 Pro
+14.
+DeepSeek V4 Pro (thinking)
+15.
+GLM-5.1
+16.
+GLM-5.2
+17.
+GLM-5.2 (high)
+18.
+Gemini 3.1 Flash
+19.
+Gemini 3.1 Flash (low)
+20.
+Gemini 3.1 Pro
+Our second model set, revised in August 2026, incorporates six new model releases:
+1.
+DeepSeek V4 Flash 07-31 (thinking)
+2.
+GPT 5.6 Luna (high)
+3.
+Gemini 3.7 Flash
+4.
+Grok 4.6 (high)
+5.
+GPT 5.6 Sol (xhigh)
+6.
+Claude Opus 5 (high)
+Note that we omitted Claude Fable 5 because it is substantially more expensive than any of the models in our list.
+A.3 Commercial routers
+We evaluate the following commercial routers:
+1.
+OpenRouter: Classifies the incoming query and routes based on which models are called most frequently for such tasks by OpenRouter users in the past seven days. We consider the medium, high, and xhigh cost bands. We evaluate both openrouter/auto and openrouter/auto-beta, where the latter is an early-access track with “new routing behaviors.”
+2.
+Azure Model Router: Analyzes the query and selects a model by “[estimating] which model in the pool delivers the best result for [the] specific prompt.” We assess the balanced and quality settings.
+3.
+Not Diamond: Similar to Azure Model Router, choosing a model based on cost and estimated performance. It offers cost and quality settings, and we evaluate both.
+4.
+vLLM Semantic Router: Uses a fine-tuned ModernBERT model to assign each query to a user-defined category, and selects the model with the highest observed accuracy on that category. We define categories using the eight categories (not data sources) in our data, and we feed in all our training data from our 26-model set.
+5.
+Nadir Router: Routes based on cost and estimated performance using customizable model configurations for three tiers: simple, medium, and complex. The medium tier is optional, so the router functions as a two- or three-tier escalation ladder, making it the closest analog to our routing policies for comparison. We assess two versions: two-tier with Claude Haiku 4.5 and Opus 5, and three-tier with Claude Haiku 4.5, Sonnet 5, and Opus 5.
+6.
+OrcaRouter: A multi-armed bandit router described in Bao et al. (2026). Its adaptive mode uses an online LinUCB algorithm to “[converge] on the best option from real production traffic, weighing quality, cost, latency, and reliability.” The adaptive mode requires a warm-up phase, so we initially send 1,000 training samples before the evaluation samples so the router has time to converge first.
+Among these, the OpenRouter routers, vLLM Semantic Router, and Nadir are not perfect comparisons with our router. The OpenRouter router families choose the most popular model for each task type, meaning they route by popularity instead of predicted quality. The vLLM Semantic Router only focuses on accuracy and offers no cost-saving mechanism. Nadir does not choose its own roster. At the time of access, Nadir only offered Haiku 4.5, Sonnet 5, Opus 5, and Fable 5 as available models for each tier, and the user must configure the ladder. We used {Haiku 4.5, Opus 5} and {Haiku 4.5, Sonnet 5, Opus 5} because these are the configurations whose costs fall in the same range as the other commercial routers. {Sonnet 5, Opus 5} would be more expensive, and Fable 5 more expensive than Opus 5.
+Router calling.
+We accessed each router between August 25–26, 2026. Every router, including our own, received the same input: the query text as a single user message without tool schemas, since the routing endpoints reject or ignore them. For each commercial router’s output, we extract the chosen model and generate our own completion using OpenRouter, grading our generated output and storing the cost. This process ensures consistency across all evaluated routers. For models outside our model set, we estimate the per-model mean cost c¯i\overline{c}_{i} from 100 queries stratified by source rather than from the full evaluation set.
+The Azure content filter rejected three queries across IFEval, MMLU, and MMLU-Pro, so we compute its scores and our baseline comparison across the remaining 797 queries. Orca routed 37 queries to models not available on OpenRouter. For seven of these (5 for gpt-5-search-api and 2 for gpt-3.5-turbo-1106), we successfully called them using the OpenAI API. The remaining 30 (gpt-5-chat-latest, gpt-5.1-chat-latest, gpt-5.2-chat-latest, gemini-robotics-er-1.6-preview, qwen3-max-preview) are deprecated across both platforms, and we score the router on the remaining 770. Given that these models are deprecated, it is unlikely that they would have improved Orca’s routing performance.
+Omitted routers.
+The Cursor, Factory, and Entelligence routers are all designed to select models per-turn within multi-turn coding agent sessions, whereas our routers make per-query decisions over general traffic. The Ramp Router does not route per query. Merge Gateway focuses on live cost, throughput, and latency conditions, rather than per-query predicted success rates. Sakana Fugu (Tang et al., 2026) predicts answer success but does not expose the routing decision, making it difficult to accurately compare its underlying model costs with our router. Its Sakana Fugu Ultra counterpart is an orchestrator that handles more than just routing. AWS Bedrock Intelligent Prompt Routing uses a customizable two-tier scheme, but the only available models are outdated (Claude 3.5, Llama 3.x, and Amazon Nova series).
+A.4 Router training
+ID and OOD fits.
+We train the difficulty predictor in two ways. In the in-distribution (ID) setting, we fit one predictor using the full training set, which covers the same eight categories as the evaluation set. In the out-of-distribution (OOD) setting, we fit eight predictors, each on the training data from seven categories, and score each evaluation query with the predictor that never saw that category. The OOD scores are therefore the concatenation of eight separately fit models, and we apply a single threshold across all of them, making this setting doubly conservative: not only are we evaluating OOD, but also the eight fits are not calibrated relative to each other, so a threshold tuned for one can over- or under-escalate on the other. The threshold is chosen so the router’s cost on the evaluation set equals the stated price point, which depends on whether we use realized or per-model mean costs. Note that this uses evaluation costs but not evaluation outcomes.
+Appendix B Definitions
+Goodman-Kruskal’s gamma.
+For two ordinal variables, consider every pair of queries that differs on both. A pair is concordant if the two variables order the pair the same way, and discordant otherwise. γ\gamma is the number of concordant minus discordant pairs divided by their sum. Pairs tied on either variable are excluded. By comparison, Spearman’s ρ\rho treats tied values as sharing a rank, so when the dependent variable takes on fewer discrete values (as in the case of our router, with only two models in the roster), the maximum achievable value is 3​r​(1−r)\sqrt{3r(1-r)}, where rr is the escalation rate. At 10% escalation rate, a perfect two-model router achieves only ρ≈0.52\rho\approx 0.52 but γ=1\gamma=1.
+Source AMI.
+Source adjusted mutual information (AMI) measures how much of the uncertainty in the router’s choice is explained by the query’s source. We arrange the router’s choices as a table of counts, with one row per source and one column per chosen model. Let ns​in_{si} be the number of queries from source ss sent to model ii, ns=∑ins​in_{s}=\sum_{i}n_{si}, ni=∑sns​in_{i}=\sum_{s}n_{si}, and n=∑s,ins​in=\sum_{s,i}n_{si}. The entropy HH of the chosen models and the mutual information II between source and chosen model are
+H\displaystyle H
+=−∑ininlognin,\displaystyle=-\sum_{i}\frac{n_{i}}{n}\log\frac{n_{i}}{n},
+I\displaystyle I
+=∑s∑ins​in​log⁡n​ns​ins​ni,\displaystyle=\sum_{s}\sum_{i}\frac{n_{si}}{n}\log\frac{n\,n_{si}}{n_{s}\,n_{i}},
+where terms with ns​i=0n_{si}=0 are zero. Since 0≤I≤H0\leq I\leq H, the AMI is given by
+I−𝔼⁡(I)H−𝔼⁡(I),\frac{I-\mathbb{E}(I)}{H-\mathbb{E}(I)},
+where 𝔼⁡(I)\mathbb{E}(I) is the expected mutual information if the queries were shuffled at random between models while keeping every source’s size and every model’s count fixed. This way, the AMI is 0 in expectation if knowing the source tells us nothing about the router’s picks, and 1 if the source fully determines the model.
+Appendix C Router Design
+We explore a range of methods for predicting query difficulty, using Qwen3.5-27B as the base model since the Qwen family of models is known to be competitive at predicting difficulty (Cencerrado et al., 2025; Lee et al., 2025; Varshney et al., 2026). We choose the 27B variant because a full 27B prefill is more costly than a smaller probe, but still a fraction of the inference cost of any model in the roster. We encode each query using Qwen’s chat template. We analyze a range of methods using final-token activations to estimate query difficulty:
+1.
+Linear probe: Train a single linear head on a layer’s activations to predict the failure rate (Lee et al., 2025);
+2.
+Difference-of-means probe: Compute the mean-correct minus mean-incorrect activation direction for each model, and average the projections (Cencerrado et al., 2025);
+3.
+Linear RankNet: Fit a linear scoring direction using source-balanced pairs of questions whose failure rates differ by at least 0.3 and optimize the pairwise logistic ranking loss (Burges et al., 2005);
+4.
+PCA logistic probes: For each model, select an upper-half layer using Fisher separation, reduce it to 100 principal components, and fit a correctness classifier, outputting the average over all model pass probabilities (Varshney et al., 2026);
+5.
+SharedTrunkNet: Concatenate all model-specific PCA-100 representations and train a neural network across ten seeds, averaging the best five ensembles (Varshney et al., 2026).
+PCA logistic and SharedTrunkNet are tied within noise on each metric. Since we cannot distinguish between these two methods on our data, we defer to the reasoning in Varshney et al. (2026), which argues for SharedTrunkNet because it shares information across targets, calibrates scores on a comparable scale, and computes correctness probabilities in a single forward pass.
+Interestingly, the highest achievable global γ⁡(d^,d)\gamma(\hat{d},d) is substantially lower OOD than ID, whereas the per-source correlation suffers less. This observation suggests that the primary benefit of seeing a source in training is learning its average difficulty, since the probe’s ability to order queries within a source generalizes relatively well.
+Appendix D Supplementary Tables
+This section contains supplementary tables to the main text.
+Appendix E Supplementary Figures
+This section contains supplementary figures to the main text.
+Appendix F Model Ability Scores
+In Tables 1 and 7, a model’s ability aa is its score on the Artificial Analysis Intelligence Index (AAII) version 4.1.1. Since γ\gamma only depends on how models are ordered, a small error in one score only matters if it changes the order of two models that a router actually uses.
+For every chosen model, we find the AAII listing that best matches the reasoning effort. Table 8 lists the 26 models from our model set. As discussed in Appendix A, we store each commercial router’s chosen model on each query and call the model on OpenRouter using our generation configuration to ensure fairness. For some models, we send no effort setting and get the provider’s default, and we try to infer the default from the model’s output length. For example, GPT-5.5 with no setting writes about as much as when we ask for medium effort (1,323 vs 1,311 tokens on average), so we give it the medium score. Table 9 lists the other 76 models that commercial routers picked. For these, we do not have output-length evidence, so when the model ID does not name an effort, we use the default effort listed on AA.
+We match AAII scores for each model using the first available option:
+1.
+Exact: AA scores this model at the same effort.
+2.
+Only published effort: AA only includes one score for the model across effort levels, so we use that score.
+3.
+Default effort: The model ID does not name an effort, so we use the default AA effort.
+4.
+Interpolated: AA does not list the model at our chosen effort level, so we take the midpoint of the effort levels just above and below it.
+5.
+Converted from v4.3.2: AA only provides v4.3.2 scores, and we convert to a v4.1.1 score using v4.1.1=−2.21+1.72⋅v4.3.2\text{v4.1.1}=-2.21+1.72\cdot\text{v4.3.2}, which we fit on 26 models that both versions score.
+6.
+Converted from v4.1: We follow the same procedure as for v4.3.2, converting via v4.1.1=v4.1+1.00\text{v4.1.1}=\text{v4.1}+1.00, which is the average gap across nine models that both versions score.
+7.
+Stand-in: AA does not score the model, so we use the closest model with a score.
+8.
+Rank only: Only applies to Mistral NeMo, which has no AA score in any version. Our capability estimates for it indicate that it is the weakest model chosen by Not Diamond, so we give it a score of 4, below that of every other model.
+Although the AAII scores are not exact, the imperfect matches cannot explain the gap in γ⁡(d,a)\gamma(d,a) between commercial routers and our router (Table 1). Of the routed queries, 55% go to a model with an exact AA match and another 31% go to a model scored at AA’s default or only published effort. To test how much these scores matter, we perturb every inexactly matched model’s score by an independent random amount of up to ±5\pm 5 points and recompute γ\gamma over 1,000 draws. Across all routers, the reported values span −0.16-0.16 to +0.18+0.18, and across all 1,000 draws they span −0.19-0.19 to +0.19+0.19. Even under the most favorable ordering of each router’s models, no commercial router exceeds γ=+0.27\gamma=+0.27, well below the +0.40+0.40 of our router OOD and +0.81+0.81 ID at $10/1k queries.

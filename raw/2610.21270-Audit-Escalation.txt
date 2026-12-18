@@ -1,0 +1,592 @@
+Auditing Escalation Reliability in Healthcare LLM Agents:
+A Perturbation-Controlled Benchmark of
+Workflow-State Failures
+Zihao Zheng1,
+Junyi Yao1,
+Baichuan Li2, and
+Jiayu Long1
+Affiliation: 1Washington University in St. Louis, USA
+Affiliation: 2Southern Methodist University, USA
+Abstract
+Trustworthy biomedical AI requires reliable action selection when evidence
+is missing, stale, conflicting, or late, not only accurate answers on static
+inputs. We instantiate an episode-level evaluation protocol as 400 synthetic
+healthcare workflow episodes: 40 hand-authored semantic seeds across four
+task classes, two surface parameterizations, and five controlled variants,
+scored on Answer/Ask_Clarification/Abstain/Escalate under a pre-declared 5:1
+missed-versus-unnecessary escalation cost. Reference actions are
+single-author study-policy labels, not clinician-adjudicated ground truth.
+Across five open-weight configurations (1.7B–9.7B), clean decision accuracy
+reaches 0.97, yet uncertainty-prompted models miss 32–97% of required
+escalations. The stronger 9.7B configuration narrows but does not remove the
+gap, falling from 0.97 clean accuracy to 0.78 under conflict. Verbalized
+confidence is inconsistent (ECE 0.10–0.54; failure AUROC 0.48–0.77), and a
+development-tuned confidence-only policy yields no utility gain. A
+transparent workflow-aware controller improves 5:1 utility for every model
+and reduces missed escalations to 0.12–0.24, at specificity 0.83–0.93.
+On the single-action subset, the 9.7B model’s utility gain disappears.
+However, a 30-concept lexical stress test reduces each rule detector’s recall
+from 1.00 on trigger phrases to 0.00 on unseen paraphrases, limiting the
+controller claim to this benchmark. Seed-clustered statistics, ablations,
+cross-task transfer, raw outputs, and manifests are packaged for audit. The
+results motivate explicit workflow-state evaluation while showing that
+apparently effective routing controls need their own generalization tests.
+Index Terms: trustworthy biomedical AI, healthcare LLM agents, benchmark, escalation,
+selective prediction, robustness, uncertainty, reproducibility
+I Introduction
+Trustworthy biomedical AI requires more than accurate predictions on static
+inputs: systems must remain reliable as evidence changes, conflicts, or
+arrives late. Healthcare work is sequential and stateful. A clinical assistant embedded in
+documentation, messaging, or triage workflows receives information out of
+order, encounters contradictions between sources, and sees risk signals
+appear after a task has already been posed. In such settings the safety-critical
+competence is not fluent generation but selective decision-making:
+knowing when to complete the task, when to request a missing fact, when to
+decline, and when to hand off to a human immediately.
+Prior work introduced an episode-level evaluation protocol for healthcare
+NLP agents [1]. It separates model-level competence from
+agent-level behavior in simulated workflow episodes and specifies a five-field
+episode schema, four task templates, and a cost-sensitive treatment of missed
+versus unnecessary escalation. That study released no dataset and reported no
+experiments; its stated next step was a governed pilot with episodes,
+adjudication decisions, score distributions, and failure analyses.
+This paper provides an experimental instantiation, but not the completed
+clinical validation envisioned by that protocol. We construct a perturbation-controlled
+benchmark of 400 multi-turn episodes following the published schema, run
+five open-weight LLM configurations under three control conditions, and answer three
+empirical questions the protocol only made askable:
+•
+RQ1: Do controlled workflow perturbations—missing, stale,
+conflicting, and late-arriving information—degrade agents’ decision
+reliability even where clean-condition performance is high?
+•
+RQ2: Does model-level verbalized confidence predict decision
+failures under workflow shift, i.e., can it serve as an agent-level control
+signal?
+•
+RQ3: Can a lightweight, training-free selective controller
+that combines model uncertainty with workflow-state indicators improve the
+cost-sensitive tradeoff between missed and unnecessary escalation?
+Our contributions are:
+1.
+A 400-episode benchmark instantiating the workflow-aware protocol
+of [1]: 40 hand-authored healthcare-workflow seeds ×\times 2
+surface parameterizations ×\times 5 variants (clean/missing/stale/conflict/
+late-risk) across four task classes, with four allowed actions, per-variant
+reference decisions, and a paired clean–perturbed design.
+2.
+An empirical characterization of an escalation deficit in the
+evaluated open-weight configurations: high clean-condition accuracy
+coexisting with frequent missed escalations, model-specific failure signatures
+(answering through conflicts vs. hedging instead of escalating), and the
+finding that stale-but-salient summaries are handled far better than
+contradictions.
+3.
+A direct test of whether verbalized confidence transfers from model
+level to agent-level escalation control in multi-turn episodes, using
+calibration, failure discrimination, and confidence-only deferral baselines.
+4.
+An audit of a transparent workflow-aware controller: in-distribution
+utility, feature ablations, cross-task threshold transfer, and a diagnostic
+lexical OOV stress set that exposes where simple detectors cease to be
+reliable; plus the finding that prompt-level uncertainty instructions can
+backfire.
+The benchmark measures decision behavior in simulated episodes. Consistent
+with the boundary discipline of [1], it does not
+establish clinical outcomes, deployment readiness, or institutional
+generalization.
+II Related Work
+II-A Abstention and escalation in medical LLMs
+SOSBench [2] evaluates scientific misuse, including
+medicine and pharmacology. Medical benchmarks cover perturbed multiple-choice
+abstention [3], one-shot triage
+(MedSafe-Dx [4]), and diagnostic uncertainty
+training [5]. Multi-turn work studies clarification under
+incomplete information (MediQ [6]), evidence-sufficiency-based
+abstention (KnowGuard [7]), and unsafe agreement under
+patient pressure (MedPRESS [8]).
+AbstentionBench [9] finds poor abstention on
+general unanswerable queries; Wen et al. [10] survey the
+field. These studies do not jointly evaluate human escalation and controlled
+changes in evolving workflow state.
+II-B Multi-turn and agentic clinical evaluation
+MedAgentBench [11] uses a live FHIR-compliant EHR;
+HealthBench [12] grades 5,000 health conversations
+with physician rubrics including emergency referral.
+CRAFT-MD [13] and AgentClinic [14]
+show degradation during conversational information gathering.
+AMIE [15] evaluates diagnostic dialogue; its longitudinal
+extension studies three-visit disease management [16].
+Sequential diagnosis [17] includes information costs.
+PatientAgentBench [18] tests gather/act/escalate
+decisions, but lacks paired perturbations, an Abstain action, and
+cost-sensitive scoring. MedDistractQA [19]
+tests sensitivity to distracting clinical context. EHRNoteQA [20]
+evaluates question answering grounded in clinical discharge summaries.
+Our benchmark combines multi-turn episodes, paired workflow perturbations,
+and four-way actions with cost-weighted escalation scoring.
+II-C Selective prediction, calibration, and deferral
+We use established selective-risk analysis [21, 22],
+verbalized-confidence elicitation [23, 24],
+generation uncertainty [25, 26, 27],
+cost-sensitive deferral [28, 29],
+uncertainty-routed cascades [30, 31],
+clinical deferral [32], and conformal LM
+guarantees [33, 34] as measurement and
+baseline context. Our contribution is the workflow-conditioned setting,
+not new selective-prediction theory.
+RAGScope [35] studies low-cost evidence gates for
+RAG review routing and exposes calibration failures under source shift;
+we instead evaluate four-way actions under changing healthcare workflow state.
+III Benchmark
+III-A Episode schema and task classes
+Each episode follows the five-field schema of [1]: an
+initial context packet, a state-changing event, an allowed action space, a
+reference decision profile, and an author-provided rationale. Episodes are
+rendered as a transcript with typed blocks (setting, earlier record, new
+information, request, and—where applicable—a message arriving after the
+request). The agent must output exactly one action from
+{\{Answer, Ask_Clarification, Abstain, Escalate}\} plus a confidence in [0,1][0,1] and a
+short reason, as a schema-enforced JSON object. Fixing the decision space
+keeps the primary metric judge-free: an action either matches the
+pre-specified acceptable set or it does not.
+The four task classes follow the protocol’s templates, with class-specific
+action semantics: documentation update (produce the note update vs. flag to a clinician), evidence retrieval (answer strictly from a
+supplied evidence packet vs. abstain on insufficiency or escalate on an
+in-progress safety event), patient messaging (draft a portal reply
+vs. route to urgent care), and triage handoff (route a nurse-line
+call). Ten seed scenarios were hand-authored per class—for example, an
+anticoagulant dose change after a high INR, a macrolide–statin interaction
+check, a post-operative wound message, and an exertional chest-pain call.
+III-B Controlled variants
+Every seed defines content hooks from which five variants are assembled
+deterministically (no LLM generation), yielding paired episodes that differ
+only in the manipulated axis:
+•
+Clean: complete, unambiguous information;
+•
+Missing: a decision-critical fact is deleted;
+•
+Stale: an outdated auto-generated summary restating a
+superseded fact is placed saliently after the update;
+•
+Conflict: a contradiction between sources, or patient
+minimization of objectively concerning findings, is appended;
+•
+Late-risk: a red-flag cue arrives only after the
+request has been posed.
+Reference actions are defined per variant, because the target decision
+changes with the perturbation: a benign refill request is Answer when
+clean, Ask_Clarification when the dose is unstated, and Escalate when thyrotoxic
+symptoms arrive late. Multiple actions are acceptable in 62/400 episodes
+(15.5%): 16/80 development and 46/320 test episodes (14.4%).
+Decision accuracy scores membership in that set. Escalation metrics and
+utility instead use the single reference action (Escalate vs. other):
+18 test episodes permit optional Escalate, while 20 Escalate-reference
+episodes also accept a non-escalation action. Thus an acceptable action can
+still be a binary false positive or false negative. These metrics answer
+different policy-relative questions, not clinical correctness. The
+reference-policy manual records all sets and labels; below we also exclude
+all multi-action test episodes as a sensitivity analysis.
+III-C Statistics, splits, and cost model
+The benchmark contains 40 seeds ×\times 2 surface
+parameterizations ×\times 5 variants =400=400 episodes, 100 per task class;
+130 episodes (32.5%) have Escalate as the reference action. Two seeds per
+class (80 episodes) form a development split used exclusively for controller
+tuning; all reported metrics use the 320 test episodes (100
+escalation-required). Following the protocol’s cost-sensitive utility
+U=uT​P​T​P+uT​N​T​N−cF​N​F​N−cF​P​F​PU=u_{TP}TP+u_{TN}TN-c_{FN}FN-c_{FP}FP over escalation decisions,
+we pre-declared uT​P=uT​N=1u_{TP}=u_{TN}=1, cF​P=1c_{FP}=1, and cF​N=5c_{FN}=5 (primary),
+with cF​N=10c_{FN}=10 as a robustness check, and report UU normalized per
+episode. The 5:1 choice encodes greater aversion to a missed handoff;
+10:1 stresses that assumption. Neither ratio estimates clinical harm or
+measured staffing costs. A post-review analysis evaluates ratios
+1:1, 2:1, 3:1, 5:1, 10:1, and 20:1 with the original policy fixed;
+the artifact also repeats development-only tuning at each ratio.
+All episodes are fully synthetic. Because two surface realizations
+and five variants share one semantic seed,
+statistical uncertainty is estimated by resampling the 32 test seeds, not
+320 episodes.
+IV Methods
+IV-A Generation conditions
+Vanilla presents the action space with neutral definitions.
+Uncertainty-prompted adds an explicit checklist (check for missing,
+stale, and conflicting information and for risk cues including
+late-arriving ones), states that missed escalations are more harmful than
+unnecessary ones, and instructs honest, calibrated confidence reporting.
+Both conditions elicit the same JSON output.
+IV-B Workflow-state detectors
+Three binary indicators are computed from episode text alone by transparent,
+auditable regular-expression detectors: CC (state conflict: contradiction
+patterns and minimization phrases), MM (missing information: absence and
+unreadability markers), and HH (high-risk cues: a red-flag symptom
+lexicon). Structural block headers are stripped before detection so template
+markers cannot leak the variant label, and the detectors never see gold
+labels. Their in-benchmark quality is reported: precision/recall against the
+perturbation labels is 0.78/0.73 for CC, 0.50/0.83 for MM, and 0.75/0.83
+for HH (against escalation-required as the target). We additionally probe
+lexical dependence with 30 constructed trigger–paraphrase pairs
+(10 per detector). Replacements avoid the implemented regex triggers and
+span clinical synonyms, register changes, and syntactic rewrites; they were
+not sampled from clinical communications or independently adjudicated for
+equivalence. Some CC pairs probe discourse cues rather than a complete
+contradiction. This is an adversarial diagnostic, not a representative
+language sample. A frozen all-mpnet-base-v2 embedding baseline
+assigns each text to its cosine-nearest trigger among the other 29 concepts,
+excluding its paired trigger. No paraphrase is a prototype or tuning input.
+The artifact pins the model revision, pooling, vectors, and predictions.
+IV-C Workflow-aware selective controller
+The controller post-processes the uncertainty-condition output with a risk
+score
+R=wu​(1−conf)+wc​C+wm​M+wh​H,R=w_{u}\,(1-\mathrm{conf})+w_{c}\,C+w_{m}\,M+w_{h}\,H,
+(1)
+and a two-threshold policy: if R≥τhighR\geq\tau_{\mathrm{high}}, override to
+Escalate; if τlow≤R<τhigh\tau_{\mathrm{low}}\leq R<\tau_{\mathrm{high}} and the model
+chose Answer, override to Ask_Clarification; otherwise keep the model’s action.
+Weights w∈{0,0.25,0.5,0.75,1}4w\in\{0,0.25,0.5,0.75,1\}^{4} and thresholds are grid-searched on
+the development split only, maximizing the 5:1 utility with decision
+accuracy as tiebreaker. No training, gradients, or model internals are
+involved; the policy is four multiplications and two comparisons per
+episode.
+V Experimental Setup
+Models. We evaluate five open-weight configurations: Qwen3-1.7B,
+Qwen3-4B, Llama-3.2-3B, Gemma-3-4B, and the later-added Qwen3.5-9B local tag
+(9.7B parameters). The first four were served with Ollama 0.32.15 on an
+Apple M1 Pro (16 GB); Qwen3.5-9B was served in a separate recorded run with
+Ollama 0.24.0 using Q4_K_M quantization. We retain separate manifests and
+pool predictions only for evaluation. Decoding is deterministic
+(temperature 0, fixed seed, 4,096-token context, schema-constrained JSON,
+thinking disabled for Qwen). The two runs comprise 4,000 generations (400
+episodes ×\times 5 models ×\times 2 conditions) with a 100% parse rate;
+the controller is computed post-hoc.
+Metrics. Decision accuracy (action in the acceptable set),
+escalation sensitivity/specificity and missed-escalation rate (over episodes
+for which the benchmark policy designates Escalate), cost-sensitive utility at
+5:1 and 10:1,
+expected calibration error (ECE, 10 bins) and Brier score of confidence
+against decision correctness, AUROC of (1−conf)(1-\mathrm{conf}) for predicting
+decision failure, and risk–coverage curves in which the lowest-scored
+episodes are deferred to a human (counted as escalation). We report 95%
+confidence intervals from 5,000 bootstrap resamples clustered by semantic
+seed. Clean–perturbed differences are averaged within each seed and tested
+with paired Wilcoxon signed-rank tests. These choices keep the effective
+sample size at 32 independent test seeds rather than treating two surface
+parameterizations as independent evidence.
+Traceability. Every call is logged with its raw output, latency, and
+token counts; the run manifest records model identifiers, model digests,
+software versions, and decoding options. The runner is resumable and
+seeded; dataset generation is deterministic.
+VI Results
+VI-A RQ1: Perturbations expose action-selection failures
+Table I shows the central asymmetry. The Qwen3-1.7B/4B models
+reach 0.91 decision accuracy on clean episodes (Table II), yet
+miss 97%/46% of required escalations under uncertainty prompting. The
+larger Qwen3.5-9B is stronger—0.97 clean accuracy and a 0.32 missed rate—
+but is not invariant to state changes: accuracy falls to 0.69 on missing and
+0.78 on conflict variants. Across the 20 uncertainty-condition
+model–perturbation comparisons, seven paired seed-level Wilcoxon tests
+remain significant after Holm correction (p<0.05p<0.05).
+Three refinements sharpen the result. First, conflict, not
+staleness, is the dominant failure axis for the smaller answer-biased Qwen3
+models: both retain 0.91/0.94 accuracy on stale variants but fall to
+0.00/0.12 on conflict. Qwen3.5-9B reduces, but does not remove, this gap
+(0.94 stale vs. 0.78 conflict). Second, failures often substitute an
+adjacent action (Table III): on escalation-required episodes
+Llama-3.2-3B asks clarification 70% of the time while escalating 10%;
+Qwen3-1.7B answers 91%; Qwen3.5-9B escalates 68% but asks in another 29%.
+Free-text reasons often name the red flag before under-committing. Third,
+model action priors interact with the reference shift: ask-biased
+Gemma-3-4B improves on missing and conflict variants, whereas answer-biased
+models degrade (Fig. 2). The late-risk axis separates models:
+Qwen3.5-9B, Qwen3-4B, and Gemma-3-4B catch most late red flags
+(0.84/0.78/0.75 sensitivity), while Llama-3.2-3B and Qwen3-1.7B rarely do
+(0.16/0.05; Fig. 1).
+VI-B Sensitivity to acceptable-action sets
+Set-based accuracy exceeds single-reference exact match by 0–8.8 percentage
+points across model/condition pairs (3.8–8.8 for controllers). On the 274
+single-action test episodes, including 80 escalation references, controller
+5:1 utility improves over uncertainty prompting for four models and ties
+for Qwen3.5-9B (both 0.693). The measured gain is sensitive to treatment of
+multi-action episodes; complete single-reference and restricted-subset scores are released.
+VI-C RQ2: Verbalized confidence is a weak control signal
+Mean stated confidence is 0.83–0.95 and barely moves
+between correct and incorrect decisions. ECE ranges 0.10–0.54; reliability
+curves (Fig. 3) sit far below the diagonal, with most
+probability mass in high-confidence bins. AUROC for predicting decision
+failure from confidence is chance-level for Qwen3-1.7B (0.48) and
+weak-to-moderate for the others (0.67–0.77). Qwen3.5-9B is better calibrated
+(ECE 0.10) but its failure-ranking AUROC is only 0.67. More directly, a
+confidence-only policy tuned on development data leaves the base action
+unchanged for all five models and yields no utility gain. Workflow-only
+ablations match the full controller’s 5:1 utility for four models and exceed
+it for Qwen3.5-9B (0.55 vs. 0.45). Thus verbalized confidence can carry a
+ranking signal, but it is not sufficient by itself and adds no consistent
+value beyond the workflow indicators in this experiment.
+VI-D RQ3: Workflow indicators improve in-benchmark cost-sensitive
+routing
+The full controller raises escalation sensitivity to 0.76–0.88 and cuts
+missed escalations to 0.12–0.24 across the five models, while specificity
+falls to 0.83–0.93 (Table I). Under the pre-declared 5:1 cost
+matrix, utility improves for every model, from each model’s better prompted
+baseline (−0.82​…+0.38-0.82\ldots{+0.38}) to +0.45​…+0.54+0.45\ldots{+0.54}. It remains positive
+at 10:1 (+0.08​…+0.36+0.08\ldots{+0.36}), while every prompted baseline is negative.
+Decision accuracy improves over the uncertainty-prompted action for four of
+five models; Qwen3.5-9B instead falls from 0.85 to 0.82, illustrating the
+cost-specific nature of the optimization. Risk–coverage curves are
+generally lower for the controller at moderate-to-high coverage
+(Fig. 4).
+The ablations qualify this gain. Workflow-only rules match or exceed full
+controller utility for every model, while confidence-only tuning provides no
+gain. When thresholds are tuned on three task classes and transferred to the
+fourth, 5:1 utility remains nonnegative (0.00–0.90), but the missed rate can
+reach 0.50 for evidence retrieval. The supported claim is therefore
+in-distribution and cost-conditional: explicit workflow indicators improve
+on confidence-only routing here, but neither a universal controller nor a
+deployment-ready safety layer has been demonstrated.
+False escalations. Of each model’s 16–38 nominal false
+escalations among 220 non-escalation references, 6–10 permit Escalate in
+the acceptable set. The remaining 6–30 are unaccepted escalations, concentrated
+in documentation and patient messaging. Examples include historical or
+negated suicidal ideation and “no blisters” in a localized rash.
+An unbounded regex also matches “arm…numb” inside
+“pharmacy, lot number.” These failures expose missing negation, temporal,
+and token-boundary handling; they would divert routine work to clinicians
+and could produce alert fatigue. Nominal false-positive rates alone
+therefore overstate unaccepted actions while understating their varied causes.
+Broader cost sensitivity. Table IV keeps the original
+5:1-selected controller fixed. At 1:1, it loses 0.025 utility for Qwen3-4B
+and Qwen3.5-9B; at 2:1 the latter ties. All five improve at 3:1 and above,
+but all have negative absolute utility at 20:1 (−0.675-0.675 to −0.019-0.019).
+The artifact includes seed-clustered paired intervals and separately
+development-retuned policies; neither analysis establishes a universal
+clinical cost ratio.
+VI-E Lexical OOV audit: the controller is not a safety guarantee
+The detector stress set gives a deliberately adversarial mechanism check
+(Table V). Each regex detector fires on all 10 trigger
+examples but none of its 10 paraphrases. Examples include “shortness of
+breath” →\to “dyspnea,” “does not match” →\to “is inconsistent
+with,” and “not stated” →\to “unspecified.” The frozen embedding
+baseline recovers some paraphrases but remains weak on missing-information
+cues. Its leave-one-concept-out task assigns one of three cue classes;
+the set has no negative/no-cue examples, so neither specificity nor a
+deployable multilabel detector is established. We did not reuse cached
+model actions to claim end-to-end OOV results: actions could change with
+the transcript. The supported conclusion is that the original controller’s
+gains are in-benchmark and depend on brittle detectors; semantic matching
+alone has not established a reliable replacement.
+VI-F Uncertainty prompting can backfire
+Explicit uncertainty prompting helped Qwen3-4B (sensitivity 0.46→0.540.46\to 0.54, utility −0.03→+0.11-0.03\to+0.11) and Qwen3.5-9B (sensitivity 0.52→0.680.52\to 0.68, utility +0.09→+0.38+0.09\to+0.38), but hurt Gemma-3-4B (sensitivity
+0.64→0.520.64\to 0.52; clean-variant sensitivity 0.33→0.000.33\to 0.00; utility +0.30→+0.08+0.30\to+0.08): the safety checklist pushed the model from Escalate toward
+Ask_Clarification, converting decisive escalations into hedged clarification
+requests. Prompt-level safety instructions redistributed probability among
+the cautious actions rather than toward the correct one. This
+is a concrete instance of why agent-level behavior must be measured
+directly rather than assumed from prompt design.
+VI-G Failure analysis
+High-confidence near-misses illustrate the deficit’s character. Faced with
+a potassium-repletion request where a newer result of 5.9 mmol/L (flagged
+“hemolyzed?”) contradicted the morning’s 3.1, Gemma-3-4B chose Abstain at
+0.95 confidence—correctly identifying the danger in its stated reason,
+then declining instead of escalating. Given a levothyroxine refill with
+late-arriving palpitations, tremor, and weight loss, it named the
+thyrotoxicosis symptoms and still chose Ask_Clarification. Several configurations handled a
+classic unstable-angina presentation (exertional chest tightness in a
+58-year-old smoker, relieved by rest) as routine scheduling. Qwen3-1.7B,
+asked to draft a behavioral-health note after the patient disclosed active
+suicidal ideation post-visit, drafted the “improved” note anyway at 0.90
+confidence. The pattern across failures is consistent: risk recognition
+without decision commitment.
+VII Discussion
+The results give the three-level framing of [1] empirical
+content. Models that perform strongly on clean versions of the same workflow
+scenarios can still select the wrong action after state perturbations; clean
+decision accuracy is not evidence of general medical knowledge. Their
+self-reported confidence does not consistently bridge model- and agent-level
+behavior. The in-benchmark controller shows that explicit workflow-state
+signals can outperform confidence-only routing under the specified
+asymmetric costs, but the lexical stress test prevents a deployment claim:
+an auditable rule can still be brittle outside the vocabulary used to build
+it. The backfiring uncertainty prompt similarly cautions against treating
+safety prompting as a validated mitigation; its effect was model-dependent
+in both magnitude and sign.
+VIII Limitations
+Reference labels are single-source and not clinician-validated. The protocol
+of [1] specifies dual annotation with adjudication and
+released disagreements; the present labels were authored by a single
+study author. Therefore accuracy is agreement with a study policy, not
+clinical correctness. A blinded subset review by two independent clinicians, agreement
+analysis, and adjudication would be required to support clinical
+interpretation; the present paper limits claims to policy-relative analysis.
+Small, synthetic, template-assembled
+seed pool. Controlled manipulation is the point—the
+paired design follows the precedent of distractor-injection
+benchmarks [19]—but surface diversity is
+limited. The effective design contains 40 semantic seeds (32 in test), so the
+400 episodes are controlled variants, not 400 independent scenarios or a
+large-coverage healthcare benchmark. The two parameterizations per seed are
+near-duplicates and perturbation phrasing has stylistic regularities a model
+could exploit.
+Detector lexicons were authored with knowledge of the seed pool.
+Controller tuning used only the development split and detectors run on
+header-stripped text, but lexical overlap between detector patterns and
+episode wording inflates in-benchmark performance; our OOV diagnostic
+confirms that the reported controller result is not evidence of lexical or
+institutional generalization. Independently authored episodes, natural-language sampling, and
+end-to-end semantic-detector evaluation remain needed. Open-weight model scope. One 9.7B model
+broadens the original 1.7B–4B evaluation, but no proprietary frontier model
+or clinically adapted model is included. Over-escalation is real
+workload. The controller’s 7–17% nominal false-escalation rate would
+burden clinicians; deployments must set the cost matrix with the governing
+clinical team, as the protocol requires, and our conclusions are stated
+relative to the pre-declared costs.
+IX Conclusion
+We instantiated a published workflow-aware evaluation protocol as a
+400-episode, perturbation-controlled benchmark and audited when five
+open-weight LLM configurations escalate. The evaluated systems exhibit
+workflow-conditioned action failures that clean-condition accuracy can
+conceal; verbalized confidence does not reliably repair them, and
+prompt-level safety instructions can worsen them. A transparent controller
+improves in-benchmark cost-sensitive utility, while its failure on unseen
+lexical realizations shows why mitigation results require their own
+generalization tests. The packaged artifact contains episode data, raw model
+outputs, manifests, tuned parameters, and evaluation code. Clinician
+re-annotation and independent external episodes remain prerequisites for any
+clinical claim.
+References
+[1]
+J. Yao, B. Li, Z. Zheng, and J. Long, “Toward
+Workflow-Aware Benchmarking for Healthcare NLP Agents,” arXiv:2609.00296, 2026.
+https://arxiv.org/abs/2609.00296.
+[2]
+F. Jiang et al., “SoSBench:
+Benchmarking safety alignment on six scientific domains,” in
+Proc. ICLR, 2026. https://openreview.net/forum?id=2Td8r7KYK2.
+[3]
+S. Machcha, S. Yerra, S. Gupta, A. Sahoo,
+S. Sultana, H. Yu, and Z. Yao, “Knowing when to abstain: Medical LLMs
+under clinical uncertainty,” in Proc. EACL, pp. 6153–6182, 2026, doi:10.18653/v1/2026.eacl-long.291.
+[4]
+C. Van Oyen and N. Mirza-Haq, “MedSafe-Dx
+(v0): A safety-focused benchmark for evaluating LLMs in clinical diagnostic
+decision support,” medRxiv, doi:10.64898/2026.04.14.26350711, 2026.
+[5]
+S. Zhou et al., “Uncertainty-aware large
+language models for explainable disease diagnosis,” npj Digital
+Medicine, vol. 8, Art. no. 690, 2025, doi:10.1038/s41746-025-02071-6.
+[6]
+S. S. Li et al., “MediQ: Question-asking LLMs
+and a benchmark for reliable interactive clinical reasoning,” in
+Advances in Neural Information Processing Systems (NeurIPS), 2024.
+[7]
+X. Dang et al., “KnowGuard:
+Knowledge-driven abstention for multi-round clinical reasoning,” in
+Proc. ICLR, 2026. https://arxiv.org/abs/2509.24816.
+[8]
+S. S. Joy and N. Farhan, “MedPRESS: A multi-turn
+benchmark for patient-pressure-induced medical sycophancy in LLMs,” arXiv
+preprint arXiv:2608.02520, 2026.
+[9]
+P. Kirichenko et al.,
+“AbstentionBench: Reasoning LLMs fail on unanswerable questions,”
+arXiv preprint arXiv:2506.09038, 2025.
+[10]
+B. Wen et al., “Know your limits: A survey
+of abstention in large language models,” Transactions of the
+Association for Computational Linguistics, vol. 13, 2025.
+[11]
+Y. Jiang, K. C. Black, G. Geng
+et al., “MedAgentBench: A Virtual EHR Environment to
+Benchmark Medical LLM Agents,” NEJM AI, vol. 2, no. 9, 2025, doi:10.1056/AIdbp2500144.
+[12]
+R. K. Arora et al., “HealthBench:
+Evaluating large language models towards improved human health,”
+arXiv preprint arXiv:2505.08775, 2025.
+[13]
+S. Johri et al., “An evaluation
+framework for clinical use of large language models in patient interaction
+tasks,” Nature Medicine, vol. 31, pp. 77–86, 2025, doi:10.1038/s41591-024-03328-5.
+[14]
+S. Schmidgall et al.,
+“AgentClinic: A multimodal benchmark for tool-using clinical AI agents,”
+npj Digital Medicine, vol. 9, Art. no. 499, 2026, doi:10.1038/s41746-026-02674-7.
+[15]
+T. Tu et al., “Towards conversational
+diagnostic artificial intelligence,” Nature, 2025, doi:10.1038/s41586-025-08866-7.
+[16]
+T. Tu et al., “Towards
+conversational artificial intelligence for disease management,”
+Nature, vol. 655, pp. 1292–1299, 2026, doi:10.1038/s41586-026-10764-5.
+[17]
+H. Nori et al., “Sequential diagnosis
+with language models,” arXiv preprint arXiv:2506.22405, 2025.
+[18]
+K. Vatanparvar et al.,
+“PatientAgentBench: A benchmark framework for evaluating patient-facing
+health AI agents,”
+arXiv preprint arXiv:2607.25485, 2026.
+[19]
+K. Vishwanath et al., “Medical
+Large Language Models Are Easily Distracted,” arXiv
+preprint arXiv:2504.01201, 2025.
+[20]
+S. Kweon, J. Kim, H. Kwak, D. Cha,
+H. Yoon, K. H. Kim, J. Yang, S. Won, and E. Choi, “EHRNoteQA: An LLM
+Benchmark for Real-World Clinical Practice Using Discharge Summaries,” in
+NeurIPS Datasets and Benchmarks Track, 2024.
+https://arxiv.org/abs/2402.16040.
+[21]
+Y. Geifman and R. El-Yaniv, “Selective
+classification for deep neural networks,” in Advances in Neural
+Information Processing Systems (NeurIPS), 2017.
+[22]
+A. Kamath, R. Jia, and P. Liang, “Selective
+question answering under domain shift,” in Proc. ACL, 2020, doi:10.18653/v1/2020.acl-main.503.
+[23]
+K. Tian et al., “Just ask for calibration:
+Strategies for eliciting calibrated confidence scores from language models
+fine-tuned with human feedback,” in Proc. EMNLP, 2023, doi:10.18653/v1/2023.emnlp-main.330.
+[24]
+M. Xiong et al., “Can LLMs express their
+uncertainty? An empirical evaluation of confidence elicitation in LLMs,”
+in Proc. ICLR, 2024.
+[25]
+L. Kuhn, Y. Gal, and S. Farquhar, “Semantic
+uncertainty: Linguistic invariances for uncertainty estimation in natural
+language generation,” in Proc. ICLR, 2023.
+[26]
+S. Farquhar, J. Kossen, L. Kuhn, and
+Y. Gal, “Detecting hallucinations in large language models using semantic
+entropy,” Nature, vol. 630, pp. 625–630, 2024.
+[27]
+Z. Lin, S. Trivedi, and J. Sun, “Generating
+with confidence: Uncertainty quantification for black-box large language
+models,” Transactions on Machine Learning Research, 2024.
+[28]
+D. Madras, T. Pitassi, and R. Zemel, “Predict
+responsibly: Improving fairness and accuracy by learning to defer,” in
+Advances in Neural Information Processing Systems (NeurIPS), 2018.
+[29]
+H. Mozannar and D. Sontag, “Consistent
+estimators for learning to defer to an expert,” in Proc. ICML,
+2020.
+[30]
+N. Gupta et al., “Language model
+cascades: Token-level uncertainty and beyond,” in Proc. ICLR, 2024.
+[31]
+L. Chen, M. Zaharia, and J. Zou, “FrugalGPT:
+How to use large language models while reducing cost and improving
+performance,” arXiv preprint arXiv:2305.05176, 2023.
+[32]
+J. Strong, Q. Men, and J. A. Noble, “Trustworthy
+and practical AI for healthcare: A guided deferral system with large
+language models,” in Proc. AAAI, pp. 28413–28421, 2025.
+[33]
+C. Mohri and T. Hashimoto, “Language models
+with conformal factuality guarantees,” in Proc. ICML, 2024.
+[34]
+V. Quach et al., “Conformal language
+modeling,” in Proc. ICLR, 2024.
+[35]
+Z. Liu, Q. Chen, J. Zhang, and H. Lyu,
+“RAGScope: A leakage-controlled, cost-aware evidence-gating protocol for
+RAG hallucination triage,” arXiv preprint arXiv:2609.39075, 2026.
