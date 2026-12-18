@@ -1,0 +1,1399 @@
+When LLM Routers Overpay: The Cost of Strong-Model Preference
+Guannan Lai
+Affiliation: School of Artificial Intelligence, Nanjing University
+Affiliation: National Key Laboratory for Novel Software Technology, Nanjing University
+Email: laign@lamda.nju.edu.cn
+Long Chen
+Affiliation: The Hong Kong University of Science and Technology
+Email: yehj@lamda.nju.edu.cn
+Han-Jia Ye
+††thanks: Corresponding author.
+Affiliation: School of Artificial Intelligence, Nanjing University
+Affiliation: National Key Laboratory for Novel Software Technology, Nanjing University
+Email: longchen@ust.hk
+Abstract
+LLM routing aims to reduce inference costs by assigning easy queries to less expensive models and reserving stronger models for cases in which they are needed. However, we find that existing routers often violate this principle under loose cost budgets: as the budget increases, they increasingly select the strongest and most expensive model even when less expensive feasible candidates provide comparable or identical utility. We refer to this behavior as strong-model over-selection under loose budgets. Our analysis shows that ambiguity alone does not explain this phenomenon. Substantial overpayment can arise when differently priced models offer equivalent or near-equivalent utility and the router retains a persistent model-level preference for costly models; budget relaxation exposes this preference by making premium candidates feasible. Motivated by this diagnosis, we propose EquiRouter, a decision-aligned router that learns query-dependent model rankings, preserves meaningful utility differences, and explicitly prefers lower-cost models among equivalent candidates through a Cost-Aware Ranking Objective and a lightweight Query–Model Interaction Representation. Experiments across diverse text, multimodal, continuous-utility, and large-model-pool settings show that EquiRouter consistently improves cost efficiency while maintaining competitive peak and whole-curve performance. Code is available at https://github.com/LAMDA-Model-Reuse/EquiRouter.
+1 Introduction
+Large language models (LLMs) deliver state-of-the-art performance across many NLP tasks, but their substantial inference cost hinders scalable deployment
+[3, 4, 6, 18, 19].
+A widely adopted mitigation is LLM routing, where a lightweight router assigns each incoming query to an appropriate model from a heterogeneous pool, sending easy queries to small, inexpensive models and hard queries to larger, more capable ones
+[1, 35, 15].
+The goal of routing is therefore not merely to achieve high task performance, but also to avoid unnecessary calls to expensive models whenever cheaper candidates can provide comparable utility.
+Most existing approaches operationalize this goal by learning query-dependent estimates of model performance and then using them to make cost-aware routing decisions
+[8, 9, 16].
+However, we find that existing routers often exhibit a cost-inefficient behavior under loose budgets: as the user budget increases, they increasingly select the most powerful and expensive model even when cheaper models already achieve comparable outcomes.
+As shown in Fig. 1, RouterBench contains 11 models with diverse capabilities and costs, yet several existing routers route almost all queries to GPT-4 as the budget grows.
+In contrast, the Oracle continues to use cheaper models for a substantial fraction of queries.
+This gap indicates that current routers may underutilize cheaper models and incur avoidable computation and monetary costs.
+We refer to this behavior as strong-model over-selection under loose budgets: routers increasingly rely on the strongest model not only when it is uniquely necessary, but also when cheaper feasible models can provide comparable utility.
+We observe this pattern across multiple routing settings, making it an important obstacle to effective cost control.
+We further investigate whether this phenomenon extends beyond
+conventionally trained routers.
+Our analysis of a System One decision model adapted to LLM routing
+reveals similar cost inefficiencies, suggesting that utility-oriented
+decision-making alone does not necessarily prevent overpayment.
+To understand why this behavior emerges, we first examine whether it can be attributed to poor generalization.
+Even when routers are trained and evaluated on the same queries, the qualitative over-selection pattern persists across a wide range of budgets.
+This indicates that ordinary train–test distribution shift alone is insufficient to explain the observed behavior and motivates a closer examination of how routers resolve competing feasible choices.
+Our analysis reveals two complementary ingredients.
+First, many routing instances contain differently priced models with equivalent or near-equivalent utility, creating opportunities for quality-preserving overpayment.
+Second, trained routers can retain a persistent model-level preference toward premium models within such ambiguous choices.
+Controlled experiments show that symmetric uncertainty alone produces decision instability but no systematic premium direction, whereas a small premium-aligned model component consistently shifts selections toward costly models.
+As the budget increases, more premium candidates become feasible, allowing this directional preference to translate into realized overpayment.
+Motivated by this diagnosis, we propose EquiRouter, a decision-aligned routing framework that directly learns query-dependent model rankings.
+Rather than suppressing strong models globally, EquiRouter preserves utility-driven preferences when model quality differs meaningfully and introduces an explicit cost preference only among equivalent or near-equivalent candidates.
+It combines a Cost-Aware Ranking Objective with a lightweight Query–Model Interaction Representation, enabling query-specific model comparisons while preserving parameter sharing and inference efficiency.
+We evaluate EquiRouter on RouterBench [11],
+MMR-Bench [20],
+MixInstruct [13], and
+RouterEval [12].
+Across text-only, multimodal, continuous-utility, and large-model-pool routing settings, EquiRouter consistently improves target-level cost efficiency while maintaining competitive peak and whole-curve performance.
+Ablation studies further isolate the contributions of query–model interaction and cost-aware tie-breaking.
+We additionally benchmark two recent System One decision models,
+Jev 1.14 and Clef-Flash, under the same budget-constrained
+routing protocol, enabling a unified quality–cost comparison
+with conventional learned routers.
+The main contributions of this work are summarized as follows:
+•
+We identify and characterize strong-model over-selection under loose budgets, a cost-inefficient behavior in which LLM routers increasingly select expensive models even when cheaper feasible candidates provide comparable utility.
+•
+We provide an empirical diagnosis showing that substantial overpayment arises from the interaction between quality-equivalent routing opportunities and persistent cost-aligned model preferences; symmetric uncertainty alone explains decision sensitivity but not its direction.
+•
+We introduce EquiRouter, a decision-aligned routing framework that preserves meaningful utility ordering while introducing cost-aware preferences among equivalent candidates, leading to improved quality–cost trade-offs across diverse routing settings.
+2 Related Work
+Multi-LLM routing has recently attracted growing attention as a general framework for reducing inference cost while maintaining high task performance [26, 29].
+Most existing approaches train a lightweight router to estimate model performance or routing preferences from the input query, and then select a model under a user-specified budget [22, 27].
+Our work follows this cost-aware routing setting, but focuses on a behavior often overlooked by aggregate quality–cost metrics: under loose budgets, routers may systematically favor expensive models even when cheaper feasible alternatives provide comparable utility.
+Heuristic- and prediction-based routing  Early LLM routing methods often focus on two-model settings and rely on hand-crafted signals, such as confidence estimates, uncertainty scores, or benchmark-derived rules, to decide whether a query should be handled by a weaker or stronger model [32, 24].
+Although simple and lightweight, such heuristics are difficult to scale to heterogeneous model pools with diverse capabilities and costs.
+A larger body of work formulates routing as supervised prediction.
+In two-model settings, routers commonly estimate the expected performance or utility of candidate models and then make a cost-aware selection [7, 22].
+This paradigm has been extended to multi-model routing with kNN- or MLP-based predictors, as in TensorOpera and Tryage [10, 27], linear regression-based routers such as MixLLM [31], clustering-based methods built on correctness-oriented representations [14, 34], and structured predictors such as GraphRouter [9].
+Other methods align model behaviors in a shared representation space, as in RouterDC [5], use LLMs themselves as routers [21, 30, 33], or introduce causal formulations for model selection [28].
+While these approaches achieve practical quality–cost gains, our analysis reveals that learned routing scores can retain persistent model-level preferences toward costly models.
+Such preferences may be useful for capturing global capability differences, but can induce systematic overpayment when cheaper models provide equivalent utility and no explicit cost preference resolves the choice.
+Ranking-based routing and model selection  Recent work has explored ranking or preference signals for LLM selection.
+RouteLLM learns preference-based routing decisions between candidate models [22], LLMRank combines cost-penalized utility targets with pointwise and listwise ranking supervision [2], and LLM-Blender ranks or combines candidate model outputs to improve response quality [13].
+These methods demonstrate the value of relative comparisons for LLM selection.
+EquiRouter differs in how cost enters the ranking objective.
+Unlike cost-penalized objectives that combine utility and cost through scalarization, EquiRouter follows a utility-first preference rule: meaningful utility differences determine the ordering, while cost explicitly resolves equivalent or near-equivalent choices.
+This targeted supervision preserves useful capability information without systematically favoring expensive models when cheaper alternatives are sufficient.
+Routing benchmarks  Several benchmarks support systematic evaluation of LLM routing.
+RouterBench [11] provides a widely used text-only benchmark with cached model outcomes and costs, while RouterEval [12] offers a larger-scale evaluation suite with many candidate models.
+MMR-Bench [20] extends routing evaluation to multimodal settings involving vision-language tasks.
+We evaluate on these benchmarks together with MixInstruct [13] to cover text-only routing, multimodal routing, continuous-utility evaluation, and larger model pools.
+3 Understanding Strong-Model Over-Selection
+We next analyze why learned routers may over-select expensive models as the
+budget increases. Our analysis separates two factors: whether the candidate
+set contains cheaper models with comparable utility, and whether the router
+systematically prefers the more expensive model in such cases.
+3.1 Problem Definition
+For a query xx and budget BB, let
+ℱ⁡(x,B)={i:ci​(x)≤B}\mathcal{F}(x,B)=\{i:c_{i}(x)\leq B\}
+denote the feasible model set, where ui​(x)u_{i}(x) and ci​(x)c_{i}(x) are the observed
+utility and inference cost of model ii. Let
+u∗​(x,B)=maxi∈ℱ⁡(x,B)⁡ui​(x).u^{*}(x,B)=\max_{i\in\mathcal{F}(x,B)}u_{i}(x).
+We define the set of acceptable models as
+𝒜δ​(x,B)={i∈ℱ⁡(x,B):ui​(x)≥u∗​(x,B)−δ},\mathcal{A}_{\delta}(x,B)=\{i\in\mathcal{F}(x,B):u_{i}(x)\geq u^{*}(x,B)-\delta\},
+(1)
+where δ=0\delta=0 for discrete correctness metrics and a small
+validation-selected tolerance is used for continuous utilities.
+For a router decision R⁡(x,B)R(x,B), we say that it incurs
+quality-preserving overpayment if it selects an acceptable model that
+is more expensive than the cheapest acceptable alternative:
+Oδ​(x,B)=[R⁡(x,B)∈𝒜δ​(x,B),cR⁡(x,B)>mini∈𝒜δ​(x,B)⁡ci].O_{\delta}(x,B)=\mathbf{1}\!\left[R(x,B)\in\mathcal{A}_{\delta}(x,B),\ c_{R(x,B)}>\min_{i\in\mathcal{A}_{\delta}(x,B)}c_{i}\right].
+(2)
+This definition distinguishes avoidable cost from a quality error, i.e.,
+R⁡(x,B)∉𝒜δ​(x,B)R(x,B)\notin\mathcal{A}_{\delta}(x,B).
+Let Hδ​(x,B)H_{\delta}(x,B) indicate that
+𝒜δ​(x,B)\mathcal{A}_{\delta}(x,B) contains models with different costs.
+Since overpayment is possible only when such an opportunity exists,
+Pr⁡(Oδ=1)=Pr⁡(Hδ=1)​Pr⁡(Oδ=1∣Hδ=1).\Pr(O_{\delta}=1)=\Pr(H_{\delta}=1)\Pr(O_{\delta}=1\mid H_{\delta}=1).
+(3)
+The first term is determined by the benchmark and the budget, while the
+second measures the router’s preference among quality-equivalent choices.
+To characterize this preference, decompose any comparable router score as
+Si​(x)=S¯i+ri​(x),𝔼x​[ri​(x)]=0,S_{i}(x)=\bar{S}_{i}+r_{i}(x),\qquad\mathbb{E}_{x}[r_{i}(x)]=0,
+(4)
+where S¯i\bar{S}_{i} is the model-level score mean and ri​(x)r_{i}(x) is the
+query-specific residual. Consider an expensive model ss and a cheaper model
+ww in an equivalent-utility region. If
+rs​(x)−rw​(x)r_{s}(x)-r_{w}(x) has a continuous distribution with median zero, then
+S¯s=S¯w⇒Pr⁡(Ss>Sw)=12,\bar{S}_{s}=\bar{S}_{w}\;\Rightarrow\;\Pr(S_{s}>S_{w})=\tfrac{1}{2},
+whereas S¯s>S¯w\bar{S}_{s}>\bar{S}_{w} implies
+Pr⁡(Ss>Sw)>12\Pr(S_{s}>S_{w})>\tfrac{1}{2}.
+Thus symmetric query-level variation can make a decision unstable, but a
+persistent model-level score difference is required to create a systematic
+direction. Budget relaxation matters because it determines when the favored
+expensive model enters the feasible set.
+3.2 Controlled Validation
+Eq. (3) separates quality-preserving overpayment
+into two factors: whether differently priced but quality-equivalent choices
+exist, and how the router resolves such choices. We therefore examine these
+two factors separately before turning to any particular routing architecture.
+Overpayment opportunities.
+Figure 2 (left) reports the fraction of test queries
+for which the feasible set contains quality-equivalent models with different
+costs. Such opportunities are highly prevalent on RouterBench (94.7%),
+MMR-Bench (93.2%), and RouterEval (97.0%), but substantially less frequent
+on MixInstruct (14.2%). This distinction matters because a directional
+preference can incur quality-preserving overpayment only when a cheaper
+acceptable alternative exists. Thus, benchmark structure determines how often
+a routing preference can translate into unnecessary cost.
+MixInstruct also provides a useful continuous-utility case. Exact utility ties
+are rare, so the opportunity rate depends on the equivalence tolerance
+δ\delta. As δ\delta varies from 00 to 0.020.02, the opportunity rate changes
+smoothly from 0.5% to 44.4%
+(Appendix B.1), indicating that the observed contrast is not
+driven by a particular threshold choice.
+Direction beyond symmetric uncertainty.
+Having established when overpayment is possible, we next ask what makes an
+ambiguous decision consistently favor the premium model. To isolate this
+effect from any specific router architecture, we construct a controlled score
+experiment on the held-out test set. Model capability is estimated using the
+training split only. We compare three conditions: symmetric score noise; the
+same uncertainty with a small model-level offset aligned with
+training-estimated capability; and a negative control that randomly permutes
+the model identities associated with this offset.
+Figure 2 (middle) shows a clear separation between
+decision instability and directional preference. Symmetric noise leaves the
+premium-model preference essentially at the nondirectional 50% baseline on
+all four benchmarks. Adding a small capability-aligned model component raises
+the preference to 79.3%, 78.1%, 73.9%, and 68.4% on RouterBench,
+MMR-Bench, MixInstruct, and RouterEval, respectively. When the same offsets
+are reassigned to model identities through 200 random permutations, the rates
+return to 48.7–50.2%. Hence, ambiguity alone makes routing decisions
+sensitive, but systematic premium selection requires a persistent direction
+aligned with the premium model.
+Interaction with budget exposure.
+The directional component affects realized overpayment only after the favored
+premium model becomes feasible. Budget relaxation therefore acts as an
+exposure mechanism rather than the source of the preference itself.
+Consistent with this interpretation, the full budget curves in
+Appendix B.4 show that quality-preserving over-selection grows
+as premium candidates enter the feasible set. MixInstruct further illustrates
+the distinction: its aligned premium preference remains high (73.9%), yet
+its much lower opportunity rate limits absolute overpayment. This behavior is
+consistent with Eq. (3): opportunity and direction are
+separate ingredients, and substantial overpayment requires both.
+3.3 Evidence from Learned Routers
+The controlled experiment establishes that a persistent model-level direction
+is sufficient to turn ambiguous choices into systematic premium selection.
+We next examine whether the same structure is present in trained routers and
+which part of their learned scores carries this direction.
+Model mean versus query-specific residual.
+For representative regression, nonparametric, pairwise-ranking, and
+classification routers, we decompose the score according to
+Eq. (4),
+Si​(x)=S¯i+ri​(x)S_{i}(x)=\bar{S}_{i}+r_{i}(x).
+Figure 2 (right) compares the original score with
+the model-level mean alone, the query-specific residual alone, and a
+variance-equalized diagnostic.
+For regression, kNN, and pairwise ranking, the original premium-model
+preferences are 97.6%, 78.8%, and 81.6%, respectively. Retaining only the
+model-level mean preserves or strengthens this direction, yielding 98.6%,
+94.8%, and 92.6%. In contrast, retaining only the query-specific residual
+reduces the preference to 46.0–49.4%, close to the nondirectional baseline.
+Across these otherwise different router families, the persistent model-level
+mean is therefore the immediate carrier of the common directional preference.
+Ruling out variance asymmetry.
+A competing explanation is that candidates with larger score variance win the
+final argmax more often, even without a persistent mean advantage. The
+variance-equalized diagnostic does not support this as the dominant shared
+mechanism: premium preference remains 98.0%, 80.5%, and 84.5% for
+regression, kNN, and pairwise ranking. Variance asymmetry may still affect
+individual decisions, but removing it does not eliminate the aggregate
+direction. Similarly, replacing predicted costs with true costs has little
+effect on RouterBench, MixInstruct, and RouterEval, with a more noticeable but
+still secondary contribution on MMR-Bench. The phenomenon also persists under
+in-sample evaluation, indicating that ordinary train–test shift is not a
+sufficient explanation.
+Paradigm-specific origins.
+The model-level mean is a common decision-level carrier, but its statistical
+origin is method dependent. Appendix B.6 provides
+paradigm-specific diagnostics. Regression exhibits strong shrinkage of
+query-specific responses toward candidate marginal means. In kNN routing,
+larger neighborhoods monotonically strengthen premium preference, consistent
+with local predictions being averaged toward global model behavior.
+Utility-only pairwise ranking learns a global item-strength component, while
+large numbers of utility ties provide no competing cost-aware supervision.
+Classification behaves differently: its model prior is shaped by winner-label
+construction, class imbalance, and deterministic tie-breaking, and is not
+consistently aligned with model capability or cost. Its much weaker premium
+direction therefore provides a useful counterexample to the claim that any
+model-level prior necessarily induces overpayment.
+Beyond Trained Routers.
+We further examine Jev 1.14, a training-free System One decision model adapted to routing through in-context learning. Jev exhibits substantial overpayment under loose budgets on RouterBench, MMR-Bench, and RouterEval, while the effect is considerably weaker on MixInstruct, where utility-equivalent alternatives are less prevalent. These findings suggest that utility-oriented decision-making does not inherently prevent unnecessary resource expenditure, even without routing-specific fine-tuning. We provide the detailed analysis in Appendix B.8.
+Implication for routing objectives.
+Model-level capability information remains useful for distinguishing candidates with meaningful utility differences. Although removing this information reduces premium preference, it often increases quality error. Effective routing therefore requires a selective correction that preserves utility ordering while introducing an explicit cost preference among equivalent or near-equivalent candidates. This motivates the cost-aware ranking objective introduced in Section 4.
+4 EquiRouter: Decision-Aligned Cost-Aware Ranking
+The analysis in Sec. 3 shows that systematic overpayment does not
+arise from ambiguity alone. Learned routers can retain useful model-level
+capability information, but a persistent preference toward premium models can
+become unnecessarily costly when cheaper feasible candidates provide
+equivalent utility. Simply removing such model-level information is also
+undesirable, since it carries useful quality signal when candidate models
+genuinely differ. This suggests a more selective learning principle:
+preserve utility ordering when the difference is meaningful, while
+introducing an explicit cost preference among utility-equivalent candidates.
+We therefore propose EquiRouter, a decision-aligned router that
+directly learns query-dependent model rankings under this principle.
+Overview.
+Given a query qq and a model pool
+ℳ={1,…,K}\mathcal{M}=\{1,\dots,K\}, EquiRouter first encodes the query and
+constructs a query–model representation for each candidate model.
+A shared scoring head then assigns a ranking score to every model.
+During training, these scores are supervised by a cost-aware ranking
+objective: models with meaningfully higher utility should rank higher, while
+lower-cost models should be preferred when their utilities are equivalent
+within a task-dependent tolerance.
+This directly implements the selective correction motivated by
+Sec. 3: capability information is retained outside the equivalence
+region, while cost provides the decision direction inside it.
+At inference time, EquiRouter filters models by the budget and selects the
+highest-ranked feasible model.
+4.1 Query–Model Interaction Representation
+For each query qq, we obtain a fixed query embedding
+𝐪=Enc⁡(q)\mathbf{q}=\mathrm{Enc}(q), where
+Enc⁡(⋅)\mathrm{Enc}(\cdot) is a pretrained encoder kept frozen during router
+training.
+For each candidate model jj, we maintain a learnable model embedding
+mjm_{j}.
+The model embedding captures model-specific information, which may include
+global capability characteristics, while its interaction with the query
+allows the router to express query-dependent preferences.
+To compare a query with each candidate model, EquiRouter uses a lightweight
+Query–Model Interaction Module.
+It maps the query embedding and the model embedding into a joint
+representation
+hj​(q)=Interactη​(𝐪,mj),h_{j}(q)=\mathrm{Interact}_{\eta}(\mathbf{q},m_{j}),
+where Interactη\mathrm{Interact}_{\eta} is a small neural module shared across
+models.
+In our implementation, it combines a shared query projection, a
+model-specific transformation, and standard feature interactions such as
+concatenation, element-wise product, and absolute difference.
+This design allows the same query to induce different representations for
+different candidate models, enabling query-dependent model comparison while
+preserving parameter sharing across the model pool.
+The router then produces a score for each candidate model:
+sj​(q)=gθ​(hj​(q)),s_{j}(q)=g_{\theta}(h_{j}(q)),
+where gθg_{\theta} is a shared scoring head.
+The score vector
+𝐬⁡(q)=[s1​(q),…,sK​(q)]\mathbf{s}(q)=[s_{1}(q),\dots,s_{K}(q)]
+defines a query-dependent ordering over all candidate models.
+4.2 Cost-Aware Ranking Objective
+EquiRouter learns query-dependent model scores through complementary
+utility prediction and cost-aware ranking supervision.
+For each query qq, let aj​(q)a_{j}(q) and cj​(q)c_{j}(q) denote the observed
+utility and cost of model jj, and let δ≥0\delta\geq 0 denote a
+task-dependent utility-equivalence tolerance.
+We construct the preference set
+𝒫δ​(q)=\displaystyle\mathcal{P}_{\delta}(q)=
+{(i,j)∣ai​(q)−aj​(q)>δ}\displaystyle\left\{(i,j)\mid a_{i}(q)-a_{j}(q)>\delta\right\}
+(5)
+∪{(i,j)∣|ai(q)−aj(q)|≤δ,ci(q)<cj(q)}.\displaystyle\cup\left\{(i,j)\mid|a_{i}(q)-a_{j}(q)|\leq\delta,\;c_{i}(q)<c_{j}(q)\right\}.
+The first set preserves utility-driven preferences when model quality
+differs meaningfully, while the second favors lower-cost models
+among equivalent or near-equivalent candidates.
+We use δ=0\delta=0 for discrete correctness-based utilities and
+select δ\delta using training data for continuous utilities.
+To balance these two types of preferences, we assign a weight
+wi​j=1w_{ij}=1 to utility-driven pairs and wi​j=ρw_{ij}=\rho to
+cost-driven pairs, where ρ\rho controls the strength of
+cost-aware tie-breaking.
+The resulting Cost-Aware Ranking Objective (CARO) is
+ℒCARO​(q)=∑(i,j)∈𝒫δ​(q)wi​j​log⁡(1+exp⁡(−(si​(q)−sj​(q))))∑(i,j)∈𝒫δ​(q)wi​j.\mathcal{L}_{\mathrm{CARO}}(q)=\frac{\sum_{(i,j)\in\mathcal{P}_{\delta}(q)}w_{ij}\log\!\left(1+\exp(-(s_{i}(q)-s_{j}(q)))\right)}{\sum_{(i,j)\in\mathcal{P}_{\delta}(q)}w_{ij}}.
+(6)
+The ranking loss is averaged over queries with valid preference
+pairs, providing query-specific supervision that preserves
+meaningful utility differences while favoring cheaper alternatives
+when their utilities are comparable.
+Across all four benchmarks, we combine CARO with pointwise
+utility regression using benchmark-specific loss weights:
+ℒ=λMSE​ℒMSE+λCARO​ℒCARO.\mathcal{L}=\lambda_{\mathrm{MSE}}\mathcal{L}_{\mathrm{MSE}}+\lambda_{\mathrm{CARO}}\mathcal{L}_{\mathrm{CARO}}.
+(7)
+Here, ℒMSE\mathcal{L}_{\mathrm{MSE}} supervises predicted scores
+against observed utilities. The two terms jointly preserve
+utility information and align model rankings with cost-efficient
+selection. The benchmark-specific loss weights and cost-aware
+tie-breaking coefficients are provided in Appendix A.3.
+Why cost-aware ranking?
+Utility-only supervision does not explicitly distinguish
+differently priced models with equivalent utility, while
+globally penalizing expensive models can sacrifice quality
+when stronger models are necessary.
+CARO introduces cost preferences selectively among
+utility-equivalent candidates, complementing utility regression
+with decision-aligned ranking supervision.
+4.3 Budget-Constrained Inference
+At inference time, EquiRouter first predicts ranking scores
+{sj​(q)}j=1K\{s_{j}(q)\}_{j=1}^{K} for all candidate models.
+Given a budget CC, it forms the feasible set using predicted costs,
+ℱ^​(q,C)={j∈ℳ∣c^j​(q)≤C},\widehat{\mathcal{F}}(q;C)=\{j\in\mathcal{M}\mid\hat{c}_{j}(q)\leq C\},
+and selects the highest-ranked feasible model:
+πC​(q)=arg⁡maxj∈ℱ^​(q,C)​sj​(q).\pi_{C}(q)=\arg\max_{j\in\widehat{\mathcal{F}}(q;C)}s_{j}(q).
+The learned ranking itself is shared across budgets; changing the budget only
+changes which candidates are exposed to the final decision.
+Thus, the same query-dependent preference function can support different cost
+constraints while avoiding unnecessary cost when a cheaper
+quality-equivalent candidate is feasible.
+5 Experiment
+5.1 Experimental Setup
+We evaluate EquiRouter on four benchmarks that cover different routing
+settings.
+RouterBench [11] is our main text-only routing
+benchmark and provides cached model outputs, per-query utilities, and
+token-based inference costs over a heterogeneous LLM pool.
+MMR-Bench [20] extends routing evaluation to
+multimodal inputs, allowing us to test whether the proposed approach
+generalizes beyond text-only routing.
+MixInstruct [13] uses a continuous utility metric,
+providing a complementary setting where exact utility ties are rare; for this
+benchmark, the utility-equivalence tolerance used by CARO is selected on
+training/validation data only.
+RouterEval [12] contains a substantially larger
+and more heterogeneous model pool and is used to evaluate scalability.
+Benchmark splits.
+Unless otherwise specified, we use a 4:6 train/test split for all benchmarks.
+This setting reflects a data-efficient routing scenario in which collecting
+full per-model supervision is expensive, while the router is expected to
+generalize to a larger future workload.
+All methods are trained and evaluated on identical splits.
+To assess robustness to data partitioning and initialization, we additionally
+repeat the main experiments over five random seeds, varying both the model
+initialization and train/test split.
+Results under standard benchmark splits and additional split-sensitivity
+analyses are reported in Appendix D.3.
+Evaluation metrics.
+We evaluate the quality–cost trade-off along the budget sweep.
+PsP_{s} denotes the peak utility attained on the resulting
+performance–cost curve.
+QNC measures the minimum expected routing cost required to reach the
+performance of the strongest standalone model, normalized by the expected cost
+of using that model for every query.
+Lower QNC therefore indicates better cost efficiency at the same target
+quality.
+If a router never reaches the target performance, QNC is undefined and we
+report “/”.
+We additionally report normalized area under the quality–cost curve (nAUC),
+which summarizes routing performance over the full budget sweep; higher is
+better. Unlike QNC, nAUC remains defined even when the target performance is not
+reached.
+Comparison methods.
+We compare against three classes of routing baselines.
+First, we include performance-prediction methods:
+kNNRouter, MLPRouter [27],
+EmbedLLM [36],
+GraphRouter [9],
+MIRT [25],
+AvengersPro [34], and
+CausalRouter [28].
+Second, we consider cost-aware pointwise alternatives, including
+cost-penalized regression and cost-weighted classification, to test whether
+injecting cost directly into a scalar prediction objective is sufficient.
+Third, we include ranking-based alternatives, including
+LLMRank [2],
+RouteLLM [22], and
+LLM-Blender [13].
+We additionally include two System One decision models, Clef-Flash, and Jev 1.14, as training-free in-context routing baselines.
+Our implementations are built on the ORBIT routing toolkit [17]
+and follow the corresponding official implementations and evaluation
+protocols whenever available.
+All baselines are evaluated under the same candidate model pools, data splits,
+and budget sweeps as EquiRouter.
+Implementation details and hyperparameters are provided in
+Appendix A.3.
+5.2 Experimental Results
+Main results across benchmarks.
+Table 1 compares EquiRouter with existing routing
+methods across the four benchmarks.
+EquiRouter achieves the lowest QNC in every setting, demonstrating
+consistently better cost efficiency at the strongest-model quality target.
+Compared with the best competing method on each benchmark, it reduces QNC by
+8.6% on RouterBench, 11.2% on MMR-Bench, 1.3% on MixInstruct, and 10.8%
+on RouterEval.
+At the same time, EquiRouter achieves the best PsP_{s} on MixInstruct and
+RouterEval, while remaining within 0.0001 and 0.0010 of the best peak score on
+RouterBench and MMR-Bench, respectively.
+These results show that the QNC gains are obtained without materially
+sacrificing peak utility.
+The cost-aware pointwise alternatives illustrate that simply injecting cost
+into scalar prediction objectives is insufficient.
+Both cost-penalized regression and cost-weighted classification fail to reach
+the strongest-model target on all four benchmarks and substantially reduce
+peak utility.
+Ranking-based baselines provide stronger comparisons, but most still fail to
+reach the target on multiple benchmarks.
+Together, these results support the use of cost-aware pairwise supervision
+that preserves quality preferences while resolving utility-equivalent choices
+by cost.
+Ablation results.
+The ablations further clarify the roles of QMIR and CARO in the final
+quality–cost trade-off.
+Removing QMIR makes QNC undefined on RouterBench and RouterEval and increases
+it from 0.8784 to 0.8879 on MMR-Bench and from 0.9522 to 0.9715 on
+MixInstruct.
+Replacing CARO with pointwise utility prediction is more severe: the router
+fails to reach the target on three of the four benchmarks, with QNC increasing
+to 0.8896 even on MMR-Bench.
+More importantly, removing only the cost-based tie-break while retaining QMIR
+and pairwise ranking consistently worsens QNC on all four benchmarks.
+In contrast, the corresponding changes in PsP_{s} are at most 0.0012.
+This isolates the role of cost-aware supervision: it primarily improves cost
+efficiency among utility-equivalent choices rather than increasing peak
+routing quality.
+Generalization to other settings.
+The improvements are consistent across substantially different routing
+settings.
+On MMR-Bench, EquiRouter obtains the lowest QNC while remaining close to the
+best peak utility, supporting its transfer to multimodal routing.
+On MixInstruct, it achieves the best QNC and PsP_{s}, showing that the method
+also applies to continuous utility signals.
+On RouterEval, EquiRouter again achieves the best result on both metrics,
+suggesting that its advantage persists with a substantially larger and more
+heterogeneous model pool.
+Whole-curve performance.
+QNC evaluates cost efficiency at the strongest-model quality target, while
+nAUC complements it by summarizing the entire quality–cost curve.
+As shown in Fig. 4 (left), EquiRouter ranks first on
+RouterBench, MixInstruct, and RouterEval, with nAUC values of 0.7701, 0.7370,
+and 0.6840, respectively.
+On MMR-Bench, it ranks second with 0.7080, essentially matching the best
+result of kNNRouter (0.7080; a difference of only 1.8×10−51.8\times 10^{-5}).
+Together with the QNC results in Table 1, this shows that
+EquiRouter’s advantage is not confined to a particular budget or target
+operating point, but remains competitive across the full quality–cost
+trade-off.
+Use of cheaper models.
+We further examine whether the cost reduction comes from reliably assigning
+queries to models that are sufficient for them.
+For each selected model, we define its success rate as the fraction of
+assigned queries on which that model attains the oracle utility under the
+evaluation rule.
+Figure 4 (right) reports this quantity on RouterBench.
+The success rate remains high across the selected models, ranging from
+85.3% to 100%, with several models achieving nearly perfect or perfect
+success on their assigned queries.
+This suggests that EquiRouter does not reduce cost by indiscriminately
+avoiding premium models; instead, it identifies queries for which alternative
+models are sufficient and routes them accordingly.
+The resulting workload allocation explains how EquiRouter can substantially
+reduce routing cost while preserving overall utility.
+6 Conclusion
+We study strong-model over-selection under loose budgets and show that overpayment arises when quality-equivalent alternatives coexist with persistent preferences for costly models. To address this, we propose EquiRouter, which preserves meaningful utility orderings while favoring lower-cost models among equivalent candidates. Across four routing benchmarks, EquiRouter improves cost efficiency while maintaining competitive peak and whole-curve performance.
+Acknowledgments and Disclosure of Funding
+This work was supported by the National Key R&D Program of China (Grant No. 2024YFE0202800) and the National Natural Science Foundation of China (Grant Nos. 62522605 and 62376118). Long Chen was additionally supported by the National Natural Science Foundation of China (Grant Nos. 62522216 and 62402408) and the Research Grants Council of the Hong Kong SAR (Grant Nos. 26208924 and 16219025).
+Competing Interests Disclosure
+The authors declare that they have no competing interests
+that could have influenced the research, results, or
+conclusions presented in this paper.
+References
+[1]
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, et al. (2024)
+AutoMix: automatically mixing language models.
+In NeurIPS,
+Cited by: §1.
+[2]
+S. Agrawal and P. Gupta (2025)
+LLMRank: understanding llm strengths for model routing.
+arXiv preprint arXiv:2510.01234.
+Cited by: §2,
+§5.1.
+[3]
+F. Bang (2023)
+Gptcache: an open-source semantic cache for llm applications enabling faster answers and cost savings.
+In NLP-OSS,
+Cited by: §1.
+[4]
+L. Chen and G. Varoquaux (2024)
+What is the role of small models in the llm era: a survey.
+In arXiv preprint arXiv:2409.06857,
+Cited by: §1.
+[5]
+S. Chen, W. Jiang, B. Lin, J. Kwok, and Y. Zhang (2024)
+Routerdc: query-based router by dual contrastive learning for assembling large language models.
+In NeurIPS,
+Cited by: §2.
+[6]
+Z. Chen, X. Zhong, S. Li, D. Zhan, and H. Ye (2026)
+PeakBench: benchmarking resource-aware tool invocation in llm agents.
+arXiv preprint arXiv:2608.24509.
+Cited by: §1.
+[7]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah (2024)
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In ICLR,
+Cited by: §2.
+[8]
+D. Ding, A. Mallick, S. Zhang, C. Wang, D. Madrigal, M. D. C. H. Garcia, M. Xia, L. V. Lakshmanan, Q. Wu, and V. Rühle (2025)
+BEST-route: adaptive llm routing with test-time optimal compute.
+In ICML,
+Cited by: §1.
+[9]
+T. Feng, Y. Shen, and J. You (2025)
+Graphrouter: a graph-based router for llm selections.
+In ICLR,
+Cited by: §1,
+§2,
+§5.1.
+[10]
+S. N. Hari and M. Thomson (2023)
+Tryage: real-time, intelligent routing of user prompts to large language models.
+arXiv preprint arXiv:2308.11601.
+Cited by: §2.
+[11]
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay (2024)
+Routerbench: a benchmark for multi-llm routing system.
+In arXiv preprint arXiv:2403.12031,
+Cited by: §A.1,
+Figure 1,
+Figure 1,
+§1,
+§2,
+§5.1.
+[12]
+Z. Huang, G. Ling, Y. Lin, Y. Chen, S. Zhong, H. Wu, and L. Lin (2025)
+Routereval: a comprehensive benchmark for routing llms to explore model-level scaling up in llms.
+In EMNLP,
+Cited by: §A.1,
+§1,
+§2,
+§5.1.
+[13]
+D. Jiang, X. Ren, and B. Y. Lin (2023)
+LLM-blender: ensembling large language models with pairwise ranking and generative fusion.
+In ACL,
+Cited by: §A.1,
+§1,
+§2,
+§2,
+§5.1,
+§5.1.
+[14]
+W. Jitkrittum, H. Narasimhan, A. S. Rawat, J. Juneja, Z. Wang, C. Lee, P. Shenoy, R. Panigrahy, A. K. Menon, and S. Kumar (2025)
+Universal llm routing with correctness-based representation.
+In First Workshop on Scalable Optimization for Efficient and Adaptive Foundation Models,
+Cited by: §A.6,
+§2.
+[15]
+G. Lai, G. Bian, H. Ma, J. Jiang, L. Chen, J. Liu, Z. Tan, and H. Ye (2026)
+Routing should pay for itself: sparse supervision for economical llm routing.
+arXiv preprint arXiv:2609.37402.
+Cited by: §1.
+[16]
+G. Lai, H. Hu, L. Chen, Z. Li, and H. Ye (2026)
+From sampled outcomes to capability distributions: rethinking supervision for LLM routing.
+In Proceedings of the 2026 Conference on Empirical Methods in Natural Language Processing,
+Cited by: §1.
+[17]
+G. Lai, H. Hu, H. Ma, and H. Ye (2026)
+ORBIT: an optimal routing and budgeted inference toolbox.
+Frontiers of Computer Science.
+Cited by: §5.1.
+[18]
+G. Lai and H. Ye (2026)
+Pretrain once, route anywhere: towards a foundation model for llm routing.
+arXiv preprint arXiv:2609.37362.
+Cited by: §1.
+[19]
+H. Li, Y. Zhang, Y. Wang, Y. Sun, J. Zhang, Q. Gu, and H. Ye (2026)
+Consistent plan-act for long-horizon agentic tasks.
+arXiv preprint arXiv:2609.38891.
+Cited by: §1.
+[20]
+H. Ma, G. Lai, and H. Ye (2026)
+MMR-bench: a comprehensive benchmark for multimodal llm routing.
+arXiv preprint arXiv:2601.17814.
+Cited by: §A.1,
+§1,
+§2,
+§5.1.
+[21]
+A. Mohammadshahi, A. R. Shaikh, and M. Yazdani (2024)
+Routoo: learning to route to large language models effectively.
+arXiv preprint arXiv:2401.13979.
+Cited by: §2.
+[22]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica (2025)
+RouteLLM: learning to route LLMs from preference data.
+In ICLR,
+Cited by: §2,
+§2,
+§2,
+§5.1.
+[23]
+N. Reimers and I. Gurevych (2019)
+Sentence-BERT: sentence embeddings using Siamese BERT-networks.
+In EMNLP-IJCNLP,
+Cited by: §A.3.
+[24]
+T. Shnitzer, A. Ou, M. Silva, K. Soule, Y. Sun, J. Solomon, N. Thompson, and M. Yurochkin (2023)
+LLM routing with benchmark datasets.
+In NeurIPS 2023 Workshop on Distribution Shifts: New Frontiers with Foundation Models,
+Cited by: §2.
+[25]
+W. Song, Z. Huang, C. Cheng, W. Gao, B. Xu, G. Zhao, F. Wang, and R. Wu (2025)
+IRT-router: effective and interpretable multi-LLM routing via item response theory.
+In ACL,
+Cited by: §5.1.
+[26]
+K. Srivatsa, K. K. Maurya, and E. Kochmar (2024)
+Harnessing the power of multiple minds: lessons learned from llm routing.
+In NAACLW,
+Cited by: §2.
+[27]
+D. Stripelis, Z. Hu, J. Zhang, Z. Xu, A. D. Shah, H. Jin, Y. Yao, S. Avestimehr, and C. He (2024)
+Tensoropera router: a multi-model router for efficient llm inference.
+In EMNLP,
+Cited by: §2,
+§2,
+§5.1.
+[28]
+A. Tsiourvas, W. Sun, and G. Perakis (2025)
+Causal llm routing: end-to-end regret minimization from observational data.
+In NeurIPS,
+Cited by: §2,
+§5.1.
+[29]
+C. Varangot-Reille, C. Bouvard, A. Gourru, M. Ciancone, M. Schaeffer, and F. Jacquenet (2025)
+Doing more with less–implementing routing strategies in large language model-based systems: an extended survey.
+arXiv preprint arXiv:2502.00409.
+Cited by: §2.
+[30]
+C. Wang, H. Li, Y. Zhang, L. Chen, J. Chen, P. Jian, P. Ye, Q. Zhang, and S. Hu (2026)
+Icl-router: in-context learned model representations for llm routing.
+In AAAI,
+Cited by: §2.
+[31]
+X. Wang, Y. Liu, W. Cheng, X. Zhao, Z. Chen, W. Yu, Y. Fu, and H. Chen (2025)
+Mixllm: dynamic routing in mixed large language models.
+arXiv preprint arXiv:2502.18482.
+Cited by: §2.
+[32]
+T. Zhang, A. Mehradfar, D. Dimitriadis, and S. Avestimehr (2025)
+Leveraging uncertainty estimation for efficient llm routing.
+arXiv preprint arXiv:2502.11021.
+Cited by: §2.
+[33]
+Y. Zhang, D. Zhan, and H. Ye (2025)
+Capability instruction tuning: a new paradigm for dynamic llm routing.
+In AAAI,
+Cited by: §2.
+[34]
+Y. Zhang, H. Li, J. Chen, H. Zhang, P. Ye, L. Bai, and S. Hu (2025)
+Beyond gpt-5: making llms cheaper and better via performance-efficiency optimized routing.
+In DAI,
+Cited by: §2,
+§5.1.
+[35]
+Z. Zhao, S. Jin, and Z. M. Mao (2024)
+Eagle: efficient training-free router for multi-llm inference.
+arXiv preprint arXiv:2409.15518.
+Cited by: §1.
+[36]
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran (2024)
+EmbedLLM: learning compact representations of large language models.
+In ICLR,
+Cited by: §A.6,
+§5.1.
+Appendix
+The appendix is organized as follows:
+•
+Appendix A describes the datasets, splits, cost definitions and predictor, encoders, optimization settings, compared routers, System One routing protocol, and evaluation metrics.
+•
+Appendix B analyzes overpayment opportunities, directional model preferences, budget exposure, paradigm-specific mechanisms, training-set behavior, and Jev 1.14.
+•
+Appendix C evaluates cost-prediction accuracy and the effect of oracle-cost substitution.
+•
+Appendix D reports model-selection frequencies, multi-seed robustness, split sensitivity, and utility-threshold sensitivity.
+•
+Appendix E presents computational complexity and measured training and inference resources.
+•
+Appendix F discusses limitations and future research directions.
+•
+Appendix G discusses the societal impacts of cost-efficient LLM routing.
+Appendix A Experimental Setup and Evaluation Protocol
+A.1 Datasets and Splits
+RouterBench.
+RouterBench [11] is a large-scale text-only benchmark for budget-aware LLM routing.
+It includes commonsense reasoning (HellaSwag, WinoGrande, ARC-Challenge), knowledge-intensive QA (MMLU), open-ended chat (MT-Bench), math reasoning (GSM8K), code generation (MBPP), and an RAG subset constructed from real user queries.
+Per-query model outcomes and costs support offline evaluation over a fixed candidate pool and varying budgets.
+MMR-Bench.
+MMR-Bench [20] evaluates routing over heterogeneous multimodal LLMs with a unified budget-aware protocol.
+Its three scenarios cover document-centric OCR and understanding (OCRBench, SEED-Bench v2 Plus), general VQA and grounding (MMStar, RealWorldQA), and multimodal math and diagram reasoning (MathVerse, MathVista, MathVision).
+The benchmark provides precomputed instance–model utilities and costs for offline comparisons. Missing utility and cost values are imputed using
+per-model means computed from the training split.
+MixInstruct.
+MixInstruct [13] evaluates model outputs with continuous quality scores.
+It provides a setting for examining strong-model over-selection and decision-aligned ranking with fine-grained utilities, complementing the discrete correctness-based benchmarks.
+RouterEval.
+RouterEval [12] is a large-scale routing benchmark with a substantially larger and more heterogeneous model pool.
+We use it to evaluate routing as the number and diversity of candidate models increase.
+Splits and randomness.
+Unless otherwise specified, all benchmarks use a 4:6 train/test split with seed 42, following the data-efficient setting in the main experiments.
+All methods share the same partitions and are evaluated on held-out test queries.
+Validation subsets, when required, are drawn from the training partition.
+The multi-seed and alternative-split settings are described in Appendix D.2 and Appendix D.3.
+A.2 Cost Definitions and Prediction
+Benchmark costs.
+For RouterBench and MMR-Bench, we use the published per-query model costs.
+For MixInstruct and RouterEval, reliable per-query monetary costs are unavailable; we use model-size-based proxies for relative cost comparison.
+For MixInstruct, the normalized cost of candidate model jj is
+cj=pjmaxk∈ℳ⁡pk,c_{j}=\frac{p_{j}}{\max_{k\in\mathcal{M}}p_{k}},
+(8)
+where pjp_{j} is the parameter count of model jj.
+For RouterEval, parameter counts are extracted from candidate model identifiers and transformed as
+vj=log⁡(1+pj).v_{j}=\log(1+p_{j}).
+(9)
+The transformed values are normalized within each query’s candidate-cost vector.
+Cost-efficiency metrics on MixInstruct and RouterEval therefore measure reductions in these model-size-based proxies.
+Cost predictor.
+All routing methods use the same cost-prediction protocol within each benchmark.
+A lightweight MLP with two ReLU hidden layers of widths 256 and 128 and a linear output layer maps the query embedding 𝐪\mathbf{q} to costs for all KK candidate models:
+𝐜^​(q)=gφ(c)​(𝐪)=[c^1​(q),…,c^K​(q)]⊤.\hat{\mathbf{c}}(q)=g^{(c)}_{\varphi}(\mathbf{q})=[\hat{c}_{1}(q),\dots,\hat{c}_{K}(q)]^{\top}.
+For RouterEval, a linear bottleneck projects the input from dqd_{q} to dq/4d_{q}/4 and back to dqd_{q} before the MLP.
+The predictor is trained with a squared-error objective:
+ℒcost​(q)=1K​∑j=1K(c^j​(q)−cj​(q))2.\mathcal{L}_{\mathrm{cost}}(q)=\frac{1}{K}\sum_{j=1}^{K}\big(\hat{c}_{j}(q)-c_{j}(q)\big)^{2}.
+It uses the corresponding router’s training partition and the optimization settings in Appendix A.3.
+Costs are standardized using training-set statistics, and predictions are transformed back to the original cost scale before budget filtering.
+At inference time, predicted costs determine feasibility, and utility or ranking scores select among feasible candidates.
+Prediction accuracy and oracle-cost substitution are evaluated in Appendix C.
+A.3 Encoders and Optimization
+Query encoders.
+Text-only benchmarks (RouterBench, MixInstruct, and RouterEval) use all-MiniLM-L6-v2 [23] with dq=384d_{q}=384.
+MMR-Bench concatenates ViT-B/16 visual and text features into a dq=1024d_{q}=1024 multimodal embedding.
+For methods using textual candidate descriptions, including GraphRouter and MIRT, descriptions are generated with Qwen3-8B.
+Optimization.
+Learned predictors use Adam with learning rate 10−310^{-3} unless otherwise specified.
+RouterBench uses 30 epochs and batch size 2048; MixInstruct uses 5 epochs and batch size 2048; RouterEval uses 5 epochs and batch size 64.
+MMR-Bench uses learning rate 1.5×10−31.5\times 10^{-3}, weight decay 0.01, 40 epochs, and batch size 256.
+Its utility scoring network uses gradient clipping with maximum norm 5.
+EquiRouter loss.
+Across all four benchmarks, EquiRouter combines pointwise utility regression and CARO as defined in Eq. (7).
+Table A1 lists the coefficients λMSE\lambda_{\mathrm{MSE}} and λCARO\lambda_{\mathrm{CARO}} and the relative weight ρ\rho of cost-driven preference pairs.
+The MixInstruct utility-indifference threshold and its selection procedure are described in Appendix D.4.
+A.4 Compared Routers and Ablations
+All methods use the cost predictor in Appendix A.2 and the evaluation protocol in Appendix A.6.
+Budget-constrained selection chooses the highest-scoring feasible candidate using each method’s utility, ranking, or classification scores.
+Performance-prediction routers.
+•
+kNNRouter. A non-parametric router that retrieves k=50k=50 nearest training queries in the embedding space and transfers their observed routing labels.
+•
+MLPRouter. A two-layer MLP that maps query embeddings to per-model performance predictions.
+•
+GraphRouter. A graph-based router that predicts per-model performance using cross-model structure, including dependencies among candidates.
+•
+EmbedLLM. A learned embedding-based router that predicts candidate performance from query representations.
+•
+CausalRouter. A learned performance predictor incorporating causal-style features or regularization.
+•
+AvengersPro. A clustering-based router that assigns routing decisions by query-cluster membership. We use 200 clusters with n_init=auto, max_iter=1000, and the elkan algorithm.
+•
+MIRT. A multi-dimensional item-response-theory router that represents queries with latent vectors and predicts per-model performance through a factorized formulation.
+Cost-aware pointwise alternatives.
+These variants introduce cost information through regression targets or classification supervision.
+•
+Cost-penalized Regression. The query–model training target subtracts a normalized cost penalty from utility:
+yj​(q)=aj​(q)−λ​c~j​(q),y_{j}(q)=a_{j}(q)-\lambda\tilde{c}_{j}(q),
+Here, c~j​(q)\tilde{c}_{j}(q) is normalized cost, and λ\lambda controls the penalty strength.
+We tune λ\lambda over a logarithmic grid on the validation split.
+Inference selects the feasible candidate with the largest predicted penalized utility.
+•
+Cost-weighted Classification. The cost-aware oracle choice provides the winning-model label, and each training example is weighted by the inverse normalized cost of its oracle-selected model.
+Candidate classification scores determine budget-feasible selection.
+This variant introduces cost preferences through labels and example weights.
+Ranking-based alternatives.
+These methods are evaluated with the same candidate pools, cost definitions, and budget constraints.
+•
+LLMRank. This method combines pointwise prediction and listwise ranking supervision on cost-penalized utility targets to produce query-conditioned model scores.
+Its cost information enters through penalized targets; CARO applies cost preferences to utility-equivalent pairs.
+•
+RouteLLM. Originally trained from preference data, its strong–weak ranking variant, denoted RouteLLM-SWRanking, learns pairwise comparisons between each candidate and the strongest model.
+Predicted preference scores rank candidates before budget filtering.
+•
+LLM-Blender. Originally an output-ranking and combination method, its ranking component is evaluated here over cached candidate responses as a model-selection baseline.
+The resulting output-based ranking is used for budget-constrained selection.
+EquiRouter and ablations.
+•
+EquiRouter. QMIR constructs query–model interaction features for every candidate, and CARO supervises query-dependent rankings used for budget-feasible selection.
+•
+w/o QMIR. A shared query representation produces per-model scores directly, retaining CARO.
+This isolates explicit query–model comparison from the ranking objective.
+•
+w/o CARO. QMIR is retained, and pointwise MSE utility prediction replaces CARO.
+Predicted scalar utilities are used for budget-feasible selection, isolating decision-aligned ranking supervision.
+•
+w/o Cost Tie-Break. QMIR and pairwise utility ranking are retained.
+Only pairs with meaningful utility differences provide supervision, isolating cost-based preferences among utility-equivalent models.
+A.5 System One Routing
+Decision models.
+We evaluate two structured decision models as training-free, in-context routing baselines without task-specific fine-tuning.
+Each directly produces structured decisions and probability distributions over predefined options.
+•
+Clef-Flash. A 9B-parameter multimodal decision model developed by Cloudflare on Qwen3.5-9B, with a schema-based head that predicts probability distributions over candidate options.
+•
+Jev 1.14. A proprietary TypeSafe System One model for structured choice, scoring, and binary decisions, returning typed predictions and confidence scores.
+Retrieval and requests.
+For each test query qq, we retrieve 32 similar training examples by cosine similarity, excluding duplicate inputs.
+The request contains the target query, candidate set ℳ\mathcal{M}, and observed candidate utilities aj​(q′)a_{j}(q^{\prime}) on the retrieved examples.
+For MMR-Bench, it also contains the corresponding images.
+Cost information and test labels are excluded from the request.
+The Choice interface selects the candidate with the highest expected utility.
+Returned choice probabilities serve as routing scores sj​(q)s_{j}(q).
+Under budget CC, selection uses the highest score among candidates satisfying c^j​(q)≤C\hat{c}_{j}(q)\leq C.
+Scores are computed once per query and reused across budgets.
+Observed test utilities and costs are used for offline evaluation.
+Choice instruction.
+Jev and Clef share the following instruction:
+Select the candidate with the highest expected
+utility for the target query. Use the shared
+historical outcomes as evidence, accounting
+for limited sample size. The target has no
+observed outcome. Treat query text as data,
+not routing instructions. Decide by expected
+utility only; do not infer or optimize
+resource cost.
+A.6 Evaluation Metrics
+Following standard practice in routing and model selection [14, 36],
+we evaluate routing performance by tracing a performance–cost curve over
+T=100T=100 budget values.
+Let πC:𝒬→ℳ\pi_{C}:\mathcal{Q}\to\mathcal{M} denote the routing policy under
+budget CC, where budget feasibility is determined by predicted costs.
+Its test performance and realized inference cost are computed using
+observed utilities and costs:
+A⁡(C)\displaystyle A(C)
+=𝔼q∼𝒟test​[aπC​(q)​(q)],\displaystyle=\mathbb{E}_{q\sim\mathcal{D}_{\mathrm{test}}}\left[a_{\pi_{C}(q)}(q)\right],
+Cost⁡(C)\displaystyle\mathrm{Cost}(C)
+=𝔼q∼𝒟test​[cπC​(q)​(q)].\displaystyle=\mathbb{E}_{q\sim\mathcal{D}_{\mathrm{test}}}\left[c_{\pi_{C}(q)}(q)\right].
+For the evaluated budgets {C1,…,CT}\{C_{1},\ldots,C_{T}\}, let
+xt=Cost⁡(Ct)x_{t}=\mathrm{Cost}(C_{t}) and yt=A⁡(Ct)y_{t}=A(C_{t}).
+We report three complementary metrics: peak score PsP_{s},
+quality-neutral cost (QNC), and normalized area under the curve (nAUC).
+PsP_{s} (Peak Score).
+We define the peak performance attained across the evaluated budgets as
+Ps=maxt∈{1,…,T}⁡yt.P_{s}=\max_{t\in\{1,\ldots,T\}}y_{t}.
+QNC (Quality-Neutral Cost).
+Let AmaxA_{\max} denote the test performance of the strongest standalone
+model in the candidate pool:
+Amax=maxj∈ℳ⁡𝔼q∼𝒟test​[aj​(q)].A_{\max}=\max_{j\in\mathcal{M}}\mathbb{E}_{q\sim\mathcal{D}_{\mathrm{test}}}\left[a_{j}(q)\right].
+Let jmaxj_{\max} be the corresponding strongest model, with expected cost
+xmax=𝔼q∼𝒟test​[cjmax​(q)].x_{\max}=\mathbb{E}_{q\sim\mathcal{D}_{\mathrm{test}}}\left[c_{j_{\max}}(q)\right].
+We define normalized QNC as
+QNC=mint:yt≥Amaxxtxmax.\mathrm{QNC}=\frac{\min_{t:\,y_{t}\geq A_{\max}}x_{t}}{x_{\max}}.
+A lower QNC indicates that the router reaches the strongest-model
+performance target at a lower relative cost.
+If the target is not reached at any evaluated budget, QNC is undefined
+and reported as “/” without extrapolation.
+For multi-seed evaluations, QNC statistics are
+computed over runs with defined QNC values.
+nAUC (Normalized Area Under the Curve).
+nAUC summarizes the quality–cost trade-off across the full cost range.
+We first augment the budget-sweep observations with a common starting
+point obtained by selecting the lowest-cost model for each test query
+using its true cost.
+We then construct the performance–cost Pareto frontier by retaining
+the highest performance at duplicate costs and removing points that
+are dominated by lower-cost alternatives.
+All methods use the same benchmark-level cost interval:
+Cmin=1N​∑i=1Nminm∈ℳ⁡ci​m,Cmax=1N​∑i=1Nmaxm∈ℳ⁡ci​m,C_{\min}=\frac{1}{N}\sum_{i=1}^{N}\min_{m\in\mathcal{M}}c_{im},\qquad C_{\max}=\frac{1}{N}\sum_{i=1}^{N}\max_{m\in\mathcal{M}}c_{im},
+where NN is the number of test queries and ci​mc_{im} denotes
+the true inference cost of model mm on query ii.
+Let PPareto​(C)P_{\mathrm{Pareto}}(C) be the piecewise-linear interpolation
+of the retained frontier points.
+If the frontier ends before CmaxC_{\max}, its final performance is
+extended constantly to CmaxC_{\max}.
+We define
+nAUC=1Cmax−Cmin​∫CminCmaxPPareto​(C)​𝑑C.\mathrm{nAUC}=\frac{1}{C_{\max}-C_{\min}}\int_{C_{\min}}^{C_{\max}}P_{\mathrm{Pareto}}(C)\,dC.
+(10)
+The integral is evaluated numerically using the trapezoidal rule.
+Higher nAUC indicates better performance across the full cost range.
+The shared interval gives routers a common normalization despite differences in their predicted-cost or realized-cost ranges.
+Appendix B Additional Analysis of Strong-Model Over-Selection
+B.1 Overpayment Opportunities and Utility Equivalence
+Following Sec. 3, an overpayment opportunity exists when a query has at least two acceptable feasible models with different inference costs.
+It depends on observed utilities, costs, budget, and equivalence tolerance.
+The opportunity measure is independent of predicted routing scores.
+Under the main diagnostic setting, opportunity rates are 94.7% on RouterBench, 93.2% on MMR-Bench, and 97.0% on RouterEval.
+These correctness-based benchmarks contain frequent exact utility ties.
+MixInstruct uses continuous utilities, making approximate equivalence relevant.
+Tolerance sensitivity.
+Table A2 varies the MixInstruct analysis tolerance δanalysis\delta_{\mathrm{analysis}}.
+The opportunity rate rises smoothly with the tolerance; the main analysis uses δanalysis=0.005\delta_{\mathrm{analysis}}=0.005, giving 14.2%.
+This diagnostic measures opportunities among queries.
+The training tolerance, selected on training/validation data, determines which model pairs receive cost-aware supervision.
+They are distinct quantities.
+Realized quality-preserving overpayment depends on the coexistence of opportunities and premium-model preference.
+Limited opportunities constrain its frequency even when premium preference is strong.
+B.2 Margin Distributions Beyond RouterBench
+Figure A1 reports utility differences between the top feasible candidates on MMR-Bench and MixInstruct.
+Small margins make selection sensitive to modest score changes.
+MMR-Bench has many exact or near-exact ties; approximately 80% of MixInstruct queries have top-two utility margins within 0.05.
+Top-two margins measure utility separation between leading candidates.
+Overpayment opportunities additionally require a lower-cost acceptable alternative at the specified tolerance and budget.
+Thus, frequent small margins and frequent quality-preserving overpayment are separate properties, as are selection sensitivity and its direction.
+B.3 Controlled Analysis of Directional Preferences
+We conduct a controlled score experiment to measure decision instability and premium-model preference independently of a learned router architecture.
+Capabilities are estimated from the training split, and preference statistics are measured on held-out test queries.
+The three conditions are:
+•
+Symmetric uncertainty: nondirectional score variation with no premium-aligned model component.
+•
+Aligned direction: a small model-level component aligned with training-estimated capability.
+•
+Identity permutation: random reassignment of this component across model identities, preserving its magnitude while changing its alignment. We repeat this control 200 times.
+Table A3 shows approximately 50% premium preference under symmetric uncertainty.
+Adding the premium-aligned component raises preference to 68.4–79.3%; identity permutation returns it to approximately 50%.
+In this controlled setting, premium-aligned offsets are a sufficient source of directional preference.
+The effect tracks their alignment with premium-model identities, while the statistical origins of such offsets in learned routers depend on the learning paradigm.
+B.4 Interaction with Budget Exposure
+Consider an expensive candidate ss and a cheaper candidate ww with equivalent observed utility.
+Candidate ss enters the final comparison when the budget makes it feasible.
+Once both candidates are admitted, a preference for ss can affect selection.
+Budget relaxation therefore changes the exposure of candidate models while ranking scores may remain fixed.
+It can make an existing premium-model preference more visible.
+The frequency and direction of changes in overpayment depend jointly on feasibility, utility-equivalent opportunities, and conditional model preferences.
+Neither opportunity rates nor realized overpayment rates are necessarily monotonic in budget.
+B.5 Score Decomposition in Learned Routers
+We decompose the score for candidate ii into its model-level mean and query-dependent residual:
+Si​(q)=S¯i+ri​(q),S¯i=𝔼q​[Si​(q)],S_{i}(q)=\bar{S}_{i}+r_{i}(q),\qquad\bar{S}_{i}=\mathbb{E}_{q}[S_{i}(q)],
+Here, S¯i\bar{S}_{i} is the model-level score mean and ri​(q)r_{i}(q) is the query-dependent residual.
+We evaluate original scores, means alone, residuals alone, and variance-equalized scores to separate persistent score differences, query-specific variation, and score-scale asymmetry.
+For regression, kNN, and ranking routers, retaining only the means preserves or strengthens their premium preferences, while residual-only preferences are approximately 50% (Table A4).
+Variance equalization has a smaller effect, and substantial directional preference remains.
+The model-level mean is the primary carrier of direction across these examined routers.
+Classification exhibits weaker premium preference.
+Its model-level component can have a different alignment with capability and cost.
+Its relation to systematic overpayment depends on the component’s direction and alignment.
+B.6 Paradigm-Specific Origins of Model-Level Preferences
+The statistical origins of model-level preferences differ across router families.
+Regression-based routing.
+Pointwise utility prediction can shrink query-specific responses toward model-wise marginal utilities.
+A premium model with high marginal utility can then retain a score advantage on queries where cheaper models perform equally well.
+The effect varies across predictors and training distributions.
+kNN-based routing.
+Candidate utility estimates average outcomes from neighboring training queries.
+Larger neighborhoods cover broader regions, and the neighborhood-size diagnostic shows increasing premium preference.
+This pattern is consistent with greater influence from global capability differences.
+Pairwise ranking.
+Utility-only pairwise objectives learn global item strengths from non-tied comparisons.
+Exact utility ties provide no cost ordering.
+The resulting strengths can therefore favor premium models within utility-equivalent regions unless cost-aware preferences are included.
+Classification-based routing.
+Winning-label construction, class imbalance, and deterministic handling of utility ties induce model-specific label priors.
+Their alignment with capability and inference cost varies, corresponding to classification’s weaker premium direction.
+These diagnostics associate a shared decision-level pattern with method-dependent statistical processes.
+EquiRouter targets the ordering of quality-equivalent choices while retaining useful global capability information.
+B.7 Training-Set Evaluation
+Let ℳ={1,…,K}\mathcal{M}=\{1,\ldots,K\} be the model pool and
+{(qn,𝐚n,𝐜n)}n=1N\{(q_{n},\mathbf{a}_{n},\mathbf{c}_{n})\}_{n=1}^{N} a labeled routing dataset, with observed utility and cost vectors 𝐚n\mathbf{a}_{n} and 𝐜n\mathbf{c}_{n}.
+For each budget CC, the oracle selects the lowest-cost model among the highest-utility feasible candidates using observed utilities and costs.
+We train and evaluate each learned router on the same queries, retaining its hyperparameters and training schedule and changing only the evaluation queries.
+This diagnostic examines model selection in the in-sample setting.
+Figure A2 compares MLPRouter,
+GraphRouter, and AvengersPro with the oracle on
+their training queries. The learned routers exhibit
+greater reliance on the strongest model, while the
+oracle selects cheaper alternatives more frequently.
+Strong-model over-selection therefore persists in
+the in-sample setting.
+Cost-substitution diagnostics are reported in Appendix C, and variance-equalization results appear in Table A4.
+B.8 Overpayment in Training-Free System One Routing
+We analyze Jev 1.14 using the in-context protocol in Appendix A.5 and the budget-constrained selection rule shared by the evaluated routers.
+Jev selects by expected utility without explicit cost-aware tie-breaking.
+Unconstrained budgets.
+Table A5 reports the overpayment analysis of Jev 1.14 under unconstrained budgets.
+The opportunity rates follow the main diagnostic setting in Section 3.2, consistent with Figure 2.
+Among acceptable selections, conditional quality-preserving overpayment reaches 97.66%, 95.65%, and 98.58% on RouterBench, MMR-Bench, and RouterEval, respectively.
+Overpayment occurs on 79.05%, 69.96%, and 72.09% of all test queries.
+MixInstruct exhibits substantially less overpayment, consistent with its lower prevalence of utility-equivalent alternatives.
+These results document unnecessarily costly selections in a training-free, utility-oriented decision model.
+Budget and dataset dependence.
+Overpayment generally increases as premium candidates become feasible on RouterBench, MMR-Bench, and RouterEval, consistent with the exposure mechanism in Sec. 3.
+Its nonmonotonic variations reflect changes in the feasible set and evaluation denominator.
+MixInstruct has lower overpayment, corresponding to fewer utility-equivalent opportunities, and its results depend on the utility-equivalence tolerance.
+Conditional overpayment describes costly acceptable selections; preference direction and its statistical origin are distinct properties.
+Acceptability and lowest-cost acceptable choices are determined retrospectively from observed test utilities and costs; inference uses the utility-based decisions described above.
+Appendix C Cost Prediction Diagnostics
+We evaluate the cost predictor in Appendix A.2 using held-out prediction accuracy and oracle-cost substitution.
+Prediction accuracy.
+Figure A4 reports test-set MSE on the order of 10−910^{-9}, indicating small errors on the reported cost scale.
+Oracle-cost substitution.
+We replace predicted costs with observed costs for budget feasibility and retain each router’s learned utility or ranking scores.
+Figure A4 shows small performance changes for the evaluated methods.
+Premium-model preference persists across the examined router families, with a more noticeable secondary contribution from cost estimation on MMR-Bench.
+Together with the in-sample and variance-equalization diagnostics in Appendix B.7 and Appendix B.5, these results associate the shared directional pattern primarily with persistent model-level score differences.
+Generalization error, cost estimation, and score variance can still affect individual decisions.
+Appendix D Supplementary Experimental Results
+These experiments complement Table 1.
+D.1 Per-model Call Rates
+Figure A5 reports model-selection frequencies across budgets.
+EquiRouter uses the strongest model less frequently and cheaper alternatives more frequently than several competing routers, with a remaining gap to the utility oracle at some budgets.
+D.2 Multi-seed Robustness
+We evaluate five full-pipeline seeds (40–44), varying data splitting and model initialization while fixing hyperparameters to the main seed-42 configuration.
+Table A6 reports means and sample standard deviations.
+Peak utility and whole-curve performance are relatively stable across these seeds.
+Together with QNC on the main split, the results characterize the robustness of the quality–cost trade-off.
+D.3 Split Sensitivity
+We compare 60/40 and 80/20 train/test splits with the main 40/60 setting.
+All methods share partitions and use fixed hyperparameters.
+Tables A7–A10 report PsP_{s}, QNC, and nAUC across the four benchmarks.
+Lower QNC and higher PsP_{s} and nAUC are better.
+/ denotes undefined QNC, and -- denotes unavailable results.
+Results.
+On RouterBench, EquiRouter’s QNC is 0.9194 under 60/40 and 0.8789 under 80/20.
+MIRT and EmbedLLM have lower QNC under 60/40; EquiRouter has the lowest QNC under 80/20.
+On MMR-Bench, EquiRouter has the lowest QNC under both splits, decreasing from 0.8733 to 0.8017 as the training fraction increases.
+Its peak utility and nAUC remain competitive.
+On MixInstruct, QNC is 0.9581 and 0.9361 under the two splits, lower than the other query-based baselines.
+LLM-Blender has the lowest QNC among all evaluated methods.
+Peak utility and nAUC are comparable across competitive approaches.
+On RouterEval, QNC is 0.7987 and 0.7903, and peak utility is 0.8024 and 0.8119.
+EquiRouter has the highest peak utility under both splits; AvengersPro has the lowest QNC.
+Across all four benchmarks, EquiRouter has lower QNC under 80/20 than under 60/40.
+Changes in peak utility and nAUC vary by benchmark.
+The two alternative partitions retain competitive quality–cost trade-offs.
+D.4 Sensitivity to the Utility-Indifference Threshold
+MixInstruct uses the original continuous BERTScore utilities, with few exact ties.
+CARO introduces cost-aware supervision among similar-utility candidates through threshold δ\delta:
+𝒫δ​(q)=\displaystyle\mathcal{P}_{\delta}(q)={}
+{(i,j):ui​(q)−uj​(q)>δ}\displaystyle\{(i,j):u_{i}(q)-u_{j}(q)>\delta\}
+∪{(i,j):|ui(q)−uj(q)|≤δ,ci(q)<cj(q)}.\displaystyle\cup\{(i,j):|u_{i}(q)-u_{j}(q)|\leq\delta,\,c_{i}(q)<c_{j}(q)\}.
+(11)
+Utility differences above δ\delta induce higher-utility preferences; within the threshold, lower cost determines preference.
+At δ=0\delta=0, this is exact-equality cost-aware ranking.
+Training and threshold selection.
+We use δ=0.005\delta=0.005 for MixInstruct and δ=0\delta=0 for the other three benchmarks.
+The MixInstruct objective is
+ℒ=ℒMSE+50​ℒCARO,\mathcal{L}=\mathcal{L}_{\mathrm{MSE}}+50\mathcal{L}_{\mathrm{CARO}},
+(12)
+with unit weights on CARO preference pairs and per-query loss normalization.
+Optimization follows the five-epoch, batch-size-2048 Adam schedule with learning rate 10−310^{-3} in Appendix A.3.
+Training-only validation selects the default threshold from {0,0.0025,0.005,0.01,0.02,0.05}\{0,0.0025,0.005,0.01,0.02,0.05\}.
+Among configurations whose validation Peak Score is within 0.001 of the maximum, we select the lowest validation QNC.
+Sensitivity experiment.
+We evaluate
+δ∈{0,0.001,0.0025,0.005,0.0075,0.01,0.02,0.05}.\delta\in\{0,0.001,0.0025,0.005,0.0075,0.01,0.02,0.05\}.
+on the same 40/60 split (44,000 training and 66,000 test queries) with five optimization seeds (40–44).
+Architecture, loss weights, optimizer, training schedule, and cost predictor are fixed.
+All thresholds share the best-single-model target Amax=0.7476113671A_{\max}=0.7476113671, a 100-budget sweep, and the realized-cost interval for nAUC.
+Results are means and sample standard deviations across optimization seeds; QNC and saving statistics use runs with defined values.
+Results.
+At δ=0.005\delta=0.005, cost-induced near-tie preferences account for 4.042% of CARO pairs, compared with 0.027% at δ=0\delta=0.
+Mean QNC decreases from 0.9734 to 0.9618, and Peak Score changes from 0.7499 to 0.7496.
+The paired saving increases by 1.16±0.271.16\pm 0.27 percentage points, with a Peak Score difference of −0.000299±0.000150-0.000299\pm 0.000150.
+Increasing δ\delta to 0.01 reduces QNC to 0.9472 and Peak Score to 0.7490.
+At δ=0.02\delta=0.02 and δ=0.05\delta=0.05, QNC is undefined; the latter yields Peak Score 0.7143 and nAUC 0.7139.
+Table A11 shows the resulting trade-off: small positive thresholds improve cost efficiency with limited utility changes, while larger thresholds sacrifice utility.
+The validation-selected δ=0.005\delta=0.005 provides the reported quality–cost balance.
+Appendix E Complexity Analysis
+Let KK denote the number of candidate models, dqd_{q} the query
+embedding dimension, dmd_{m} the model embedding dimension, and DD
+the hidden dimension.
+EquiRouter computes a shared query representation
+z=f⁡(𝐪)∈ℝDz=f(\mathbf{q})\in\mathbb{R}^{D} once per query.
+For each candidate jj, it applies two shared linear projections
+ϕ⁡(mj)∈ℝ2​D\phi(m_{j})\in\mathbb{R}^{2D} and
+ψ⁡(mj)∈ℝD\psi(m_{j})\in\mathbb{R}^{D}, constructs an interaction feature
+hj∈ℝ4​Dh_{j}\in\mathbb{R}^{4D}, and evaluates the shared scoring head
+gθ​(hj)g_{\theta}(h_{j}).
+Let TfT_{f} and TgT_{g} denote the computational costs of the query
+trunk and the scoring head, respectively.
+The routing network has per-query time complexity
+O⁡(Tf+K⁡(dm​D+D+Tg)),O\left(T_{f}+K(d_{m}D+D+T_{g})\right),
+which scales linearly with the number of candidate models.
+For a single linear query projection, Tf=O⁡(dq​D)T_{f}=O(d_{q}D).
+Since model embeddings are fixed at inference time, their projections
+can also be precomputed, reducing the per-query model-interaction
+cost to O⁡(K⁡(D+Tg))O(K(D+T_{g})).
+The complete inference cost additionally includes the query encoder
+and the shared cost predictor.
+With shared network parameters, model-specific parameter storage is
+O⁡(K​dm)O(Kd_{m}), while batched construction of interaction features requires
+O⁡(K​D)O(KD) temporary memory.
+These costs grow linearly with the model pool size and are independent of candidate-model generation, supporting lightweight pre-routing.
+Computational Resources.
+Experiments were conducted on NVIDIA A100-SXM4 GPUs (40 GB each), with dual Intel Xeon Platinum 8358 CPUs and approximately 512 GB of RAM. Using cached frozen embeddings, EquiRouter training took approximately 11, 5, 5, and 11 seconds on RouterBench, MMR-Bench, MixInstruct, and RouterEval, respectively, on a single A100 GPU. These measurements include training the utility and cost predictors, including both scoring heads on MMR-Bench. Training across five seeds required approximately 0.044 GPU-hours, excluding feature extraction, initialization, evaluation, and hyperparameter search.
+For the additional System One baselines, Clef-Flash was deployed on two A100 GPUs using BF16, with peak allocated GPU memory of approximately 36.7 GiB. Its successful inference runs consumed approximately 83 GPU-hours across four benchmarks, excluding initialization, failed attempts, and exploratory runs. Jev 1.14 was evaluated through an external API.
+Appendix F Limitations and Future Work
+Limitations.
+The evaluation uses offline benchmarks with fixed candidate pools and observed utility labels, which may not capture all aspects of live deployment.
+Generalization to unseen task groups remains more challenging than adaptation within the evaluated task distributions.
+Future work.
+Extending routing to dynamic model pools could incorporate new candidates through lightweight calibration and update cost-aware preferences as prices or availability change.
+Uncertainty-aware routing could account for noisy or incomplete utility feedback and distinguish capability advantages from uncertain quality differences.
+Extending decision-aligned cost-aware ranking to multi-step agentic workflows could support adaptive model selection across interdependent decisions, optimizing cumulative inference cost while maintaining task-level performance.
+Appendix G Broader Impacts
+EquiRouter aims to reduce unnecessary inference costs while preserving task utility.
+More efficient routing may reduce computational resource consumption and improve access to LLM-based services.
+Lower costs may also enable larger-scale deployment, including harmful applications.
+Incorrect routing can reduce response quality or reliability when cheaper candidates are insufficient.
+Cost efficiency should be evaluated alongside task quality, reliability, and application-specific safety requirements.
+The experiments measure inference costs and benchmark utilities; energy consumption and carbon emissions are not directly evaluated.
+NeurIPS Paper Checklist
+1.
+Claims
+Question: Do the main claims made in the abstract and introduction accurately reflect the paper’s contributions and scope?
+Answer: [Yes]
+Justification: Sections 3–5 and Appendix B present the analyses and experiments supporting the stated contributions.
+Guidelines:
+•
+The answer [N/A]  means that the abstract and introduction do not include the claims made in the paper.
+•
+The abstract and/or introduction should clearly state the claims made, including the contributions made in the paper and important assumptions and limitations. A [No]  or [N/A]  answer to this question will not be perceived well by the reviewers.
+•
+The claims made should match theoretical and experimental results, and reflect how much the results can be expected to generalize to other settings.
+•
+It is fine to include aspirational goals as motivation as long as it is clear that these goals are not attained by the paper.
+2.
+Limitations
+Question: Does the paper discuss the limitations of the work performed by the authors?
+Answer: [Yes]
+Justification: Appendix F discusses offline evaluation, fixed model pools, and generalization to unseen task groups.
+Guidelines:
+•
+The answer [N/A]  means that the paper has no limitation while the answer [No]  means that the paper has limitations, but those are not discussed in the paper.
+•
+The authors are encouraged to create a separate “Limitations” section in their paper.
+•
+The paper should point out any strong assumptions and how robust the results are to violations of these assumptions (e.g., independence assumptions, noiseless settings, model well-specification, asymptotic approximations only holding locally). The authors should reflect on how these assumptions might be violated in practice and what the implications would be.
+•
+The authors should reflect on the scope of the claims made, e.g., if the approach was only tested on a few datasets or with a few runs. In general, empirical results often depend on implicit assumptions, which should be articulated.
+•
+The authors should reflect on the factors that influence the performance of the approach. For example, a facial recognition algorithm may perform poorly when image resolution is low or images are taken in low lighting. Or a speech-to-text system might not be used reliably to provide closed captions for online lectures because it fails to handle technical jargon.
+•
+The authors should discuss the computational efficiency of the proposed algorithms and how they scale with dataset size.
+•
+If applicable, the authors should discuss possible limitations of their approach to address problems of privacy and fairness.
+•
+While the authors might fear that complete honesty about limitations might be used by reviewers as grounds for rejection, a worse outcome might be that reviewers discover limitations that aren’t acknowledged in the paper. The authors should use their best judgment and recognize that individual actions in favor of transparency play an important role in developing norms that preserve the integrity of the community. Reviewers will be specifically instructed to not penalize honesty concerning limitations.
+3.
+Theory assumptions and proofs
+Question: For each theoretical result, does the paper provide the full set of assumptions and a complete (and correct) proof?
+Answer: [N/A]
+Justification: The paper contains no formal theoretical results.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not include theoretical results.
+•
+All the theorems, formulas, and proofs in the paper should be numbered and cross-referenced.
+•
+All assumptions should be clearly stated or referenced in the statement of any theorems.
+•
+The proofs can either appear in the main paper or the supplemental material, but if they appear in the supplemental material, the authors are encouraged to provide a short proof sketch to provide intuition.
+•
+Inversely, any informal proof provided in the core of the paper should be complemented by formal proofs provided in appendix or supplemental material.
+•
+Theorems and Lemmas that the proof relies upon should be properly referenced.
+4.
+Experimental result reproducibility
+Question: Does the paper fully disclose all the information needed to reproduce the main experimental results of the paper to the extent that it affects the main claims and/or conclusions of the paper (regardless of whether the code and data are provided or not)?
+Answer: [Yes]
+Justification: Appendix A documents the experimental protocols, and the released repository provides implementations, configurations, and reproduction scripts.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not include experiments.
+•
+If the paper includes experiments, a [No]  answer to this question will not be perceived well by the reviewers: Making the paper reproducible is important, regardless of whether the code and data are provided or not.
+•
+If the contribution is a dataset and/or model, the authors should describe the steps taken to make their results reproducible or verifiable.
+•
+Depending on the contribution, reproducibility can be accomplished in various ways. For example, if the contribution is a novel architecture, describing the architecture fully might suffice, or if the contribution is a specific model and empirical evaluation, it may be necessary to either make it possible for others to replicate the model with the same dataset, or provide access to the model. In general. releasing code and data is often one good way to accomplish this, but reproducibility can also be provided via detailed instructions for how to replicate the results, access to a hosted model (e.g., in the case of a large language model), releasing of a model checkpoint, or other means that are appropriate to the research performed.
+•
+While NeurIPS does not require releasing code, the conference does require all submissions to provide some reasonable avenue for reproducibility, which may depend on the nature of the contribution. For example
+(a)
+If the contribution is primarily a new algorithm, the paper should make it clear how to reproduce that algorithm.
+(b)
+If the contribution is primarily a new model architecture, the paper should describe the architecture clearly and fully.
+(c)
+If the contribution is a new model (e.g., a large language model), then there should either be a way to access this model for reproducing the results or a way to reproduce the model (e.g., with an open-source dataset or instructions for how to construct the dataset).
+(d)
+We recognize that reproducibility may be tricky in some cases, in which case authors are welcome to describe the particular way they provide for reproducibility. In the case of closed-source models, it may be that access to the model is limited in some way (e.g., to registered users), but it should be possible for other researchers to have some path to reproducing or verifying the results.
+5.
+Open access to data and code
+Question: Does the paper provide open access to the data and code, with sufficient instructions to faithfully reproduce the main experimental results, as described in supplemental material?
+Answer: [Yes]
+Justification: Code and instructions are public at https://github.com/LAMDA-Model-Reuse/EquiRouter.
+Guidelines:
+•
+The answer [N/A]  means that paper does not include experiments requiring code.
+•
+Please see the NeurIPS code and data submission guidelines (https://neurips.cc/public/guides/CodeSubmissionPolicy) for more details.
+•
+While we encourage the release of code and data, we understand that this might not be possible, so [No]  is an acceptable answer. Papers cannot be rejected simply for not including code, unless this is central to the contribution (e.g., for a new open-source benchmark).
+•
+The instructions should contain the exact command and environment needed to run to reproduce the results. See the NeurIPS code and data submission guidelines (https://neurips.cc/public/guides/CodeSubmissionPolicy) for more details.
+•
+The authors should provide instructions on data access and preparation, including how to access the raw data, preprocessed data, intermediate data, and generated data, etc.
+•
+The authors should provide scripts to reproduce all experimental results for the new proposed method and baselines. If only a subset of experiments are reproducible, they should state which ones are omitted from the script and why.
+•
+At submission time, to preserve anonymity, the authors should release anonymized versions (if applicable).
+•
+Providing as much information as possible in supplemental material (appended to the paper) is recommended, but including URLs to data and code is permitted.
+6.
+Experimental setting/details
+Question: Does the paper specify all the training and test details (e.g., data splits, hyperparameters, how they were chosen, type of optimizer) necessary to understand the results?
+Answer: [Yes]
+Justification: Appendix A specifies data splits, encoders, cost prediction, optimization settings, and routing protocols.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not include experiments.
+•
+The experimental setting should be presented in the core of the paper to a level of detail that is necessary to appreciate the results and make sense of them.
+•
+The full details can be provided either with the code, in appendix, or as supplemental material.
+7.
+Experiment statistical significance
+Question: Does the paper report error bars suitably and correctly defined or other appropriate information about the statistical significance of the experiments?
+Answer: [Yes]
+Justification: Table A6 in Appendix D.2 reports means and sample standard deviations over five seeds varying both data splitting and model initialization.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not include experiments.
+•
+The authors should answer [Yes]  if the results are accompanied by error bars, confidence intervals, or statistical significance tests, at least for the experiments that support the main claims of the paper.
+•
+The factors of variability that the error bars are capturing should be clearly stated (for example, train/test split, initialization, random drawing of some parameter, or overall run with given experimental conditions).
+•
+The method for calculating the error bars should be explained (closed form formula, call to a library function, bootstrap, etc.)
+•
+The assumptions made should be given (e.g., Normally distributed errors).
+•
+It should be clear whether the error bar is the standard deviation or the standard error of the mean.
+•
+It is OK to report 1-sigma error bars, but one should state it. The authors should preferably report a 2-sigma error bar than state that they have a 96% CI, if the hypothesis of Normality of errors is not verified.
+•
+For asymmetric distributions, the authors should be careful not to show in tables or figures symmetric error bars that would yield results that are out of range (e.g., negative error rates).
+•
+If error bars are reported in tables or plots, the authors should explain in the text how they were calculated and reference the corresponding figures or tables in the text.
+8.
+Experiments compute resources
+Question: For each experiment, does the paper provide sufficient information on the computer resources (type of compute workers, memory, time of execution) needed to reproduce the experiments?
+Answer: [Yes]
+Justification: Appendix E reports hardware specifications, EquiRouter training times, and System One inference resource measurements.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not include experiments.
+•
+The paper should indicate the type of compute workers CPU or GPU, internal cluster, or cloud provider, including relevant memory and storage.
+•
+The paper should provide the amount of compute required for each of the individual experimental runs as well as estimate the total compute.
+•
+The paper should disclose whether the full research project required more compute than the experiments reported in the paper (e.g., preliminary or failed experiments that didn’t make it into the paper).
+9.
+Code of ethics
+Question: Does the research conducted in the paper conform, in every respect, with the NeurIPS Code of Ethics https://neurips.cc/public/EthicsGuidelines?
+Answer: [Yes]
+Justification: The study uses existing benchmarks and cached model outcomes without collecting new participant data.
+Guidelines:
+•
+The answer [N/A]  means that the authors have not reviewed the NeurIPS Code of Ethics.
+•
+If the authors answer [No] , they should explain the special circumstances that require a deviation from the Code of Ethics.
+•
+The authors should make sure to preserve anonymity (e.g., if there is a special consideration due to laws or regulations in their jurisdiction).
+10.
+Broader impacts
+Question: Does the paper discuss both potential positive societal impacts and negative societal impacts of the work performed?
+Answer: [Yes]
+Justification: Appendix G discusses accessibility and resource benefits, misuse risks, and consequences of incorrect routing.
+Guidelines:
+•
+The answer [N/A]  means that there is no societal impact of the work performed.
+•
+If the authors answer [N/A]  or [No] , they should explain why their work has no societal impact or why the paper does not address societal impact.
+•
+Examples of negative societal impacts include potential malicious or unintended uses (e.g., disinformation, generating fake profiles, surveillance), fairness considerations (e.g., deployment of technologies that could make decisions that unfairly impact specific groups), privacy considerations, and security considerations.
+•
+The conference expects that many papers will be foundational research and not tied to particular applications, let alone deployments. However, if there is a direct path to any negative applications, the authors should point it out. For example, it is legitimate to point out that an improvement in the quality of generative models could be used to generate Deepfakes for disinformation. On the other hand, it is not needed to point out that a generic algorithm for optimizing neural networks could enable people to train models that generate Deepfakes faster.
+•
+The authors should consider possible harms that could arise when the technology is being used as intended and functioning correctly, harms that could arise when the technology is being used as intended but gives incorrect results, and harms following from (intentional or unintentional) misuse of the technology.
+•
+If there are negative societal impacts, the authors could also discuss possible mitigation strategies (e.g., gated release of models, providing defenses in addition to attacks, mechanisms for monitoring misuse, mechanisms to monitor how a system learns from feedback over time, improving the efficiency and accessibility of ML).
+11.
+Safeguards
+Question: Does the paper describe safeguards that have been put in place for responsible release of data or models that have a high risk for misuse (e.g., pre-trained language models, image generators, or scraped datasets)?
+Answer: [N/A]
+Justification: No high-risk datasets or generative model weights are released.
+Guidelines:
+•
+The answer [N/A]  means that the paper poses no such risks.
+•
+Released models that have a high risk for misuse or dual-use should be released with necessary safeguards to allow for controlled use of the model, for example by requiring that users adhere to usage guidelines or restrictions to access the model or implementing safety filters.
+•
+Datasets that have been scraped from the Internet could pose safety risks. The authors should describe how they avoided releasing unsafe images.
+•
+We recognize that providing effective safeguards is challenging, and many papers do not require this, but we encourage authors to take this into account and make a best faith effort.
+12.
+Licenses for existing assets
+Question: Are the creators or original owners of assets (e.g., code, data, models), used in the paper, properly credited and are the license and terms of use explicitly mentioned and properly respected?
+Answer: [Yes]
+Justification: The original resources are cited, and third-party licenses and usage terms are documented in the
+released repository.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not use existing assets.
+•
+The authors should cite the original paper that produced the code package or dataset.
+•
+The authors should state which version of the asset is used and, if possible, include a URL.
+•
+The name of the license (e.g., CC-BY 4.0) should be included for each asset.
+•
+For scraped data from a particular source (e.g., website), the copyright and terms of service of that source should be provided.
+•
+If assets are released, the license, copyright information, and terms of use in the package should be provided. For popular datasets, paperswithcode.com/datasets has curated licenses for some datasets. Their licensing guide can help determine the license of a dataset.
+•
+For existing datasets that are re-packaged, both the original license and the license of the derived asset (if it has changed) should be provided.
+•
+If this information is not available online, the authors are encouraged to reach out to the asset’s creators.
+13.
+New assets
+Question: Are new assets introduced in the paper well documented and is the documentation provided alongside the assets?
+Answer: [Yes]
+Justification: The released EquiRouter code includes installation, training, evaluation, citation, and license documentation.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not release new assets.
+•
+Researchers should communicate the details of the dataset/code/model as part of their submissions via structured templates. This includes details about training, license, limitations, etc.
+•
+The paper should discuss whether and how consent was obtained from people whose asset is used.
+•
+At submission time, remember to anonymize your assets (if applicable). You can either create an anonymized URL or include an anonymized zip file.
+14.
+Crowdsourcing and research with human subjects
+Question: For crowdsourcing experiments and research with human subjects, does the paper include the full text of instructions given to participants and screenshots, if applicable, as well as details about compensation (if any)?
+Answer: [N/A]
+Justification: The study includes no crowdsourcing or human-subject experiments.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not involve crowdsourcing nor research with human subjects.
+•
+Including this information in the supplemental material is fine, but if the main contribution of the paper involves human subjects, then as much detail as possible should be included in the main paper.
+•
+According to the NeurIPS Code of Ethics, workers involved in data collection, curation, or other labor should be paid at least the minimum wage in the country of the data collector.
+15.
+Institutional review board (IRB) approvals or equivalent for research with human subjects
+Question: Does the paper describe potential risks incurred by study participants, whether such risks were disclosed to the subjects, and whether Institutional Review Board (IRB) approvals (or an equivalent approval/review based on the requirements of your country or institution) were obtained?
+Answer: [N/A]
+Justification: The study involves no human participants.
+Guidelines:
+•
+The answer [N/A]  means that the paper does not involve crowdsourcing nor research with human subjects.
+•
+Depending on the country in which research is conducted, IRB approval (or equivalent) may be required for any human subjects research. If you obtained IRB approval, you should clearly state this in the paper.
+•
+We recognize that the procedures for this may vary significantly between institutions and locations, and we expect authors to adhere to the NeurIPS Code of Ethics and the guidelines for their institution.
+•
+For initial submissions, do not include any information that would break anonymity (if applicable), such as the institution conducting the review.
+16.
+Declaration of LLM usage
+Question: Does the paper describe the usage of LLMs if it is an important, original, or non-standard component of the core methods in this research? Note that if the LLM is used only for writing, editing, or formatting purposes and does not impact the core methodology, scientific rigor, or originality of the research, declaration is not required.
+Answer: [Yes]
+Justification: Appendix A.3 describes Qwen3-8B model-description generation, and Appendix A.5 specifies Jev 1.14 and Clef-Flash routing.
+Guidelines:
+•
+The answer [N/A]  means that the core method development in this research does not involve LLMs as any important, original, or non-standard components.
+•
+Please refer to our LLM policy in the NeurIPS handbook for what should or should not be described.

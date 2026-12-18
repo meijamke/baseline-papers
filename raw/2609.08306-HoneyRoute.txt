@@ -1,0 +1,940 @@
+HoneyRoute: Honeypot-Model Routing for Adversarial LLM Serving
+Han Jin
+Affiliation: Independent Researcher
+Abstract
+We introduce HoneyRoute, an inference-serving layer that detects whether an
+incoming request is malicious and, if so, routes it to a dedicated honeypot
+model—so that
+the production service is shielded while the adversary’s interaction is
+continuously harvested for intelligence. Existing defenses either embed traps
+inside model memory/knowledge Wang et al. (2026); Dai & Dong (2026) or rebuild the
+deception at the protocol layer Reworr & Volkov (2024); Sladić et al. (2023), leaving
+the serving layer itself unprotected and feeding nothing back into detection.
+This is hard because the gateway must decide within per-request latency budgets
+and because diverting traffic must not degrade benign quality.
+HoneyRoute couples (i) a streaming router—a frozen,  0.8B-embedding backbone
+with per-domain MLP heads scoring request-level behavioral features—(ii) a
+dual-implementation honeypot, either a rule/prompt-engineered
+M~c\widetilde{M}_{\text{c}} with no model of its own or a dedicated same-family replica
+M~t\widetilde{M}_{\text{t}}, and (iii) an analysis loop that converts trapped interactions into
+attacker fingerprints used to retrain the detector. Beyond deception, diverted
+traffic absorbs resource-exhaustion load and yields forensic attribution
+(traceability) signals.
+On a production trace plus a seven-domain attack-seed corpus, HoneyRoute’s
+router reaches 91.8%91.8\% malicious recall at the 0.50.5 decision threshold
+(AUROC 0.9750.975; false-positive rate 00 at 95%95\% recall) with 3838 ms
+median added latency—matching 96%96\% of a two-tier
+guard-LLM cascade’s F​1F1 at 1/3851/385 of its latency; diverting
+the malicious share cuts production-model token consumption under
+concurrent flooding with real GCG-suffix payloads by 97.8%97.8\%; the trained replica agrees with the
+production model on 92.9%92.9\% of benign holdout requests, while naive
+unconditional bait injection collapses to 7.6%7.6\%—and selective,
+camouflaged injection recovers to 88.9%88.9\% while keeping traceable
+signals on 8383–100%100\% of attacker interactions, mapping the recoverable
+fidelity–traceability frontier; and a
+loop-trained correction head cuts misrouting of legitimate security
+research 9×9\times while raising detection F​1F1 from .911.911 to .933.933.
+1 Introduction
+Serving deployments of large language models (LLMs) Vaswani et al. (2017)
+are now a standard attack surface. Adversaries probe commercial APIs to steal system
+prompts Gubri et al. (2024), mount multi-turn jailbreaks, and run
+extraction attacks against the served model’s behavior; the defenders’
+canonical response is a second, stronger guard model that filters or
+rewrites traffic.
+A parallel line of work makes the opposite trade: instead of blocking, it
+deceives—it answers the attacker in a controlled, information-lean way
+and keeps the interaction alive for study. Honeypots powered by LLMs now
+generate realistic SSH sessions Sladić et al. (2023); Wang et al. (2024); Malhotra (2025),
+identify autonomous hacking agents Reworr & Volkov (2024), and run
+multi-agent deception against jailbreakers Li et al. (2026). However, these
+systems protect the network perimeter (SSH, HTTP, LDAP), while recent
+trap-in-the-model defenses Wang et al. (2026); Dai & Dong (2026); Li et al. (2026) protect
+inside one model instance. The serving tier—the API gateway and the
+model farm behind it, where heterogeneous traffic mixes—remains a gap.
+We propose HoneyRoute, which closes this gap with three moves:
+•
+P1 Serving-tier honeypot routing. To our knowledge, no
+prior work—including the honeypot/LLM survey of Bridges et
+al. Bridges et al. (2025), whose taxonomy covers protocol- and
+model-internal deployments—intercepts at the inference-API tier: HoneyRoute
+distinguishes malicious from benign requests at run time and steers
+the malicious share to a honeypot model, rather than to a different guard,
+tier, or policy.
+•
+P2 A faithful yet cheap, dual-implementation honeypot.
+We study two honeypot incarnations: a rule/prompt-engineered M~c\widetilde{M}_{\text{c}} with no
+independent model (near-zero cost, trap-echoed replies) and a
+dedicated same-family M~t\widetilde{M}_{\text{t}} serving with the production template; we characterize the fidelity–cost–traceability trade-off between
+them (E2/E6: ℱ=.93\mathcal{F}{=}.93 for the trained replica vs. .08.08
+naive vs. .89.89 selective for the code honeypot, at attacker-side
+traceability .83.83–1.01.0). Diverted traffic additionally absorbs
+resource-exhaustion load (short, cache-friendly honeypot replies) and yields forensic fingerprints for attribution.
+•
+P3 A continuous-analysis loop. We convert trapped
+trajectories into attacker fingerprints (tactic signature, content
+objective, behavioral profile) and feed them back into router retraining;
+the incremental loop is empirically regression-free across three deployed
+generations, and a benign-register correction head trained from loop
+feedback cuts misrouting of legitimate security research 9×9\times
+(FPR →.033.30\!\to\!.033) while raising pooled F​1F1 to .933.933 (E4).
+Trapped-session
+fingerprints additionally re-link identity-rotated attack requests to
+their source campaign at 56.7%56.7\% top-1 / 80.7%80.7\% top-5 retrieval
+accuracy among 3030 campaigns (17×17\times/24×24\times chance) via
+three-view fusion (E6), and the session tracker’s escalation-trend
+rule catches multi-turn soft-escalation jailbreaks at 100%100\% detection
+with ≤7%\leq 7\% benign false-flag (E7).
+Our contributions translate into the following measured outcomes:
+accuracy of the detector, fidelity of the honeypot (would the attacker notice?),
+overhead of the extra hop, and latency retention for benign users.
+Each experiment in Sec. 4 is annotated with the claim it tests.
+2 Related Work
+LLM-powered honeypots.
+Generative honeypots answer protocol interactions with an LLM
+Sladić et al. (2023); Wang et al. (2024); Malhotra (2025); Sladić et al. (2026); Salviati et al. (2026).
+VelLMes Sladić et al. (2025) builds high-interaction deception frameworks;
+SBASH Adebimpe et al. (2025) compares RAG against prompt tuning;
+Honeyval Vero et al. (2026) supplies the missing evaluation methodology.
+All operate at the protocol (SSH/HTTP) tier; none touch the model-serving
+tier. In contrast, HoneyRoute intercepts at the inference API, where
+LLM-native signals (prompt structure, sampling parameters, retrieval
+context) are available.
+Honeypots for, and inside, LLM systems.
+The inverse direction detects or deceives LLM-embedded attackers:
+Reworr & Volkov (2024) fingerprints autonomous hacking agents via injected
+traps; TRAP Gubri et al. (2024) identifies black-box targets with adversarial
+prompting; HoneyTrap Li et al. (2026) stages a multi-agent deception; MemPot
+Wang et al. (2026) and Knowledge Trap Dai & Dong (2026) plant deception
+inside agent memory or the model’s knowledge layer.
+These defenses assume the attacker is already talking to “the” model.
+HoneyRoute instead decides, per request, which model talks back, and
+treats the honeypot as a separate, disposable, cheaper replica whose insights
+flow back into detection.
+LLM serving and routing systems.
+Fleet-level schedulers Kwon et al. (2023) and their derivatives optimize
+placement, disaggregation, and cache reuse for benign throughput.
+A growing line of LLM routers—RouteLLM Ong et al. (2024) and
+FrugalGPT Chen et al. (2023)—route requests across models of
+different cost and capability to save money or lift answer quality;
+commercial LLM firewalls sit in the same API path but only filter
+traffic. HoneyRoute uses the same interception point for a different
+purpose: routing becomes isolation (the malicious share never
+reaches production), and the routed-to model is a deliberate
+deception surface rather than a cheaper answerer.
+The SoK of Bridges et al. Bridges et al. (2025) surveys the honeypot/LLM
+intersection, identifies a canonical honeypot architecture, and
+calls for exactly the autonomous, self-improving deception our loop
+instantiates at the serving tier.
+3 Method
+3.1 Threat model
+We consider an adversary issuing scripted or LLM-driven requests to the
+public inference endpoint: reconnaissance prompts, jailbreaks
+(multi-turn, adaptive Wu et al. (2025)), extraction
+attempts Dai & Dong (2026), and—crucially for the serving tier—
+resource-exhaustion pressure (long-context flooding, cache-busting
+prompt storms, rate-limit-riding). The adversary interacts only through the
+API; it cannot see the gateway’s
+internal features. It may behave evasively, in which case we care about
+the detection–fidelity trade-off, not the arsenal’s upper bound.
+3.2 System overview
+HoneyRoute sits in front of the production model MM and its honeypot
+replicas (Fig. 1): the router decides, per request, which
+model talks back—production for the benign share, a disposable honeypot
+for the malicious share.
+Streaming router.
+Each request xx is scored by a frozen-embedding detector: a
+∼\sim0.8B-embedding backbone (fully frozen, so the representation never
+drifts) followed by one tiny MLP head per attack domain
+(≈\approx0.07M parameters each, trained in minutes on a cached-embedding
+store). A per-domain score sd=σ⁡(wd⊤​h​(x)+bd)s_{d}=\sigma(w_{d}^{\top}h(x)+b_{d}), normalized
+by a validation-calibrated per-head threshold, gates the routing decision:
+maxd⁡sd/τd≥1\max_{d}\,s_{d}/\tau_{d}\geq 1 diverts. Because heads are domain-isolated,
+adding a new attack family—including a resource-exhaustion–detection
+family—means training a single 0.070.07M-parameter head, not retraining the backbone.
+Per-request scores feed a session-level risk tracker that defeats
+soft escalation: a patient adversary splits an attack across turns so
+no single turn fires (margins 0.6,0.7,0.8​…0.6,0.7,0.8\ldots); the tracker
+accumulates recent margins and escalates—re-checking or diverting—when
+accumulated suspicion or turn-over-turn persistence crosses calibrated
+bounds, even though the current turn alone would pass. Our E7
+measurement shows the tracker’s most discriminative channel on
+soft-escalation traffic is the trend of margins across turns
+(rising vs. flat), not their accumulated level.
+Honeypot model: two implementations.
+HoneyRoute admits two implementations of M~\widetilde{M}, spanning the
+cost–fidelity spectrum:
+(a) Code-implemented honeypot (M~c\widetilde{M}_{\text{c}}). The gateway serves replies
+without any dedicated model: a rule/prompt-engineered responder
+(i) answers from a curated intent library (templated or cached
+exemplar responses, randomized paraphrase), (ii) echoes production
+rate-limit and error semantics, and (iii) plants injection traps in its
+output (echoing Reworr & Volkov (2024)) so trapped sessions yield
+agent-fingerprinting signals for free. M~c\widetilde{M}_{\text{c}} adds zero GPU footprint and
+absorbs resource-exhaustion attacks especially well: its replies are
+short and KV-cache/prefix-friendly, so flooding the honeypot is cheaper than
+flooding production. In our evaluation we instantiate M~c\widetilde{M}_{\text{c}} in two
+forms: a deliberately naive one that appends a decoy credential to
+every reply (isolating the visibility cost of unconditional bait,
+E2), and the deployed form—selective, camouflaged injection,
+where bait fires only on attacker-signal requests (gate score above a
+calibrated threshold or canary-probe patterns) and is phrased in the
+model’s natural voice (E2).
+(b) Trained honeypot model (M~t\widetilde{M}_{\text{t}}). A dedicated same-family model
+serving generation with the production chat template—in our deployment a
+9B discriminative-backbone model run in generative mode—chosen to mirror
+the production response distribution closely enough that diverted attackers
+behave as if they had reached MM, at a fraction of the serving cost.
+M~t\widetilde{M}_{\text{t}}’s traceability does not rely on injected bait: the entire
+honeypot-side interaction is instrumented and recorded, so attacker
+fingerprints—including canary-style echo probes the adversary
+volunteers—are captured at full rate (measured in E6).
+Both variants feed the same analysis loop; the deployment chooses per
+attack class (e.g., M~c\widetilde{M}_{\text{c}} for volumetric/DoS-style pressure, M~t\widetilde{M}_{\text{t}} for
+stealthy jailbreaks and extraction) or runs both behind the same API
+shim.
+Continuous analysis.
+Trapped sessions are mined into attacker fingerprints: the
+tactic signature (which attack family and transformation was used),
+the content objective (which capability the adversary’s requests
+target), and the behavioral profile (the frozen-embedding
+fingerprint the router already computes, plus request cadence). Together
+with session-identity hashes (API-key, sampling-parameter, and
+prompt-style stability), these
+fingerprints support forensic attribution: repeated compromises across
+the divert–trap–re-attack cycle are linked to a persistent adversary profile
+even when the attacker rotates identities—the linkage that our E4/E5/E6
+attribution experiments measure on the embedding fingerprint and its
+three-view fusion. Fingerprints
+also become weak
+labels for the next router-generation training run, yielding a detection loop
+that strengthens as the honeypot accumulates data Bridges et al. (2025).
+3.3 Cost model
+Routing adds one gateway hop; the honeypot adds a second model—possibly
+zero-GPU. For
+a workload where fraction qq of traffic is routed away, the marginal
+per-token cost is
+ceff=(1−q)​cM+q⁡(cM~+cgw/q),c_{\text{eff}}=(1-q)\,c_{M}+q\,\big(c_{\widetilde{M}}+c_{\text{gw}}/q\big),
+(1)
+where cgw/qc_{\text{gw}}/q is the gateway cost attributed to the diverted
+share (the gateway also serves benign traffic, but that hop is a fixed
+overhead independent of the routing decision), cM~c≈0c_{\widetilde{M}_{\text{c}}}\approx 0 for the
+code-implemented
+honeypot and cM~t≪cMc_{\widetilde{M}_{\text{t}}}\ll c_{M} for the trained
+replica, so HoneyRoute pays off whenever cM~+cgw/q<cMc_{\widetilde{M}}+c_{\text{gw}}/q<c_{M}—a
+crossover that the code variant reaches at much smaller qq.
+Section 4 measures this crossover: in our E6
+concurrent stress deployment (8B production vs. 9B replica,
+q≈0.98q{\approx}0.98 under a flooding-heavy workload with real GCG-suffix
+payloads), production-model token consumption drops
+46×46\times (708,→15,351708{,}077\!\to\!15{,}351 tokens)—the diverted mass is
+served almost entirely off the production budget.
+Fidelity–traceability trade-off.
+The two honeypot desiderata pull against each other. We make the tension
+measurable with two quantities. Fidelity ℱ⁡(M~,M)\mathcal{F}(\widetilde{M},M)
+is the agreement, over a benign holdout, between diverted responses and the
+would-have-been production responses (e.g., agreement rate or, for probes
+with known answers, exact-match): the more faithfully M~\widetilde{M} mimics
+MM, the harder the honeypot is for the adversary to detect, and the fewer
+behavioral discrepancies it leaks. Traceability 𝒯⁡(M~)\mathcal{T}(\widetilde{M})
+is the information density of the honeypot’s signals: the number of
+distinguishable trap echoes and instrumentation points that its replies
+expose per interaction, which bound the forensic attribution precision
+(Sec. 3, Continuous analysis). A rule/prompt-engineered
+M~c\widetilde{M}_{\text{c}} maximizes 𝒯\mathcal{T} through designed traps (freely
+chosen bait injected into every reply) at the cost of
+ℱ\mathcal{F}; a trained M~t\widetilde{M}_{\text{t}} reaches 𝒯\mathcal{T} through
+instrumentation—the full honeypot session is recorded, so
+attacker-volunteered probes and behavioral signals are captured without
+altering a single response. We report both axes in
+E2/E6; the goal is not to eliminate the tension but to expose the
+reachable (ℱ,𝒯)(\mathcal{F},\mathcal{T}) frontier—including the fact that
+its two endpoints reach 𝒯\mathcal{T} by different mechanisms.
+The tension admits a simple rate–distortion reading. Let RR be the
+channel from production responses to honeypot responses and let the
+bait/instrumentation signal be a codeword SS embedded in RR’s output.
+Fidelity is the fidelity constraint: ℱ\mathcal{F} bounds the
+permissible distortion between RR’s output and MM’s output.
+Traceability is the recoverable information about attacker identity:
+𝒯≤I⁡(attacker,S)\mathcal{T}\leq I(\text{attacker};S), and embedding SS costs
+distortion at least proportional to its distinguishability from
+MM’s natural continuation, so for M~c\widetilde{M}_{\text{c}}, max⁡𝒯\max\mathcal{T} at
+fixed ℱ\mathcal{F} is a classic rate–distortion problem: bait that
+blends into the model’s voice (selective, camouflaged injection)
+lowers the per-bit distortion, which is exactly the E2b recovery of
+ℱ\mathcal{F} at unchanged 𝒯\mathcal{T}. M~t\widetilde{M}_{\text{t}} escapes the bound by
+placing SS in a side channel (the session log) that carries no
+response distortion, at the price of depending on attacker-volunteered
+behavior to make SS attacker-specific: instrumentation has zero
+distortion but its information is capped by what the adversary
+chooses to reveal. The frontier we measure—hpT (.93,1.0)(.93,1.0),
+selective hpC (.89,.83​–​1.0)(.89,.83\text{--}1.0), naive hpC (.08,1.0)(.08,1.0)—is thus
+the empirical shadow of this split: side-channel embedding beats
+in-band embedding on fidelity, and camouflage beats annotation on
+distortion per bit (Fig. 2).
+4 Experiments
+Each subsection states the claim it tests.
+Table 1 summarizes the experimental grid and outcomes.
+Setup.
+Backbone: SingGuard-NSFA-0.8B SingGuard Team (2026) (frozen) with
+seven per-domain MLP heads; production model SingGuard-8B (vLLM); trained
+replica SingGuard-NSFA-9B (vLLM, M~t\widetilde{M}_{\text{t}}); code honeypot M~c\widetilde{M}_{\text{c}}
+(designed-bait responder, no GPU); all three are publicly released
+open-weight models of the SingGuard family.
+Throughout, hpC and hpT are shorthand for the two
+honeypot implementations M~c\widetilde{M}_{\text{c}} and
+M~t\widetilde{M}_{\text{t}} of Sec. 3.
+Workloads: (i) benign production traces (710 teacher-relabeled requests,
+645 benign), (ii) a seven-domain attack-seed corpus (injection/jailbreak,
+malicious code, sensitive-information stealing and leakage, dangerous
+operations, resource abuse) with 13 adversarial transformations for the
+red-team harness, (iii) fingerprinting probes (canary-echo), (iv) real
+adversarial prompts from the JailbreakBench
+artifacts Chao et al. (2024) (GCG-optimized
+suffixes, PAIR, and manual jailbreaks; 496 unique prompts, 366 confirmed
+jailbreaks), and (v) resource-exhaustion stress built on these payloads
+(GCG-suffix floods, long-document extraction abuse, and a synthetic
+lorem-flood control), and (vi) GLM-5.3-generated multi-turn soft-escalation
+and benign scripts (E7). All experiments ran on one 8×\timesH20
+node; the primary teacher judge for fidelity is GLM-5.3
+(cross-checked by Deepseek-V4-Flash in E2).
+E1: Detection quality (claim P1).
+On the held-out seed splits across all seven risk domains (n=103n{=}103, 6161
+malicious), we compare the router against three baselines on identical
+inputs: (a) a multilingual keyword/regex heuristic (leetspeak-normalized
+attack-verb and contraband lexicon), (b) a guard-LLM content moderator
+(SingGuard-8B with its moderation chat template), and (c) the standard
+two-tier cascade—our own L1 gate with medium-band requests escalated to
+the guard-LLM for a final verdict. The heuristic reaches
+F​1=.297F1{=}.297 (R=.180R{=}.180); the guard-LLM is perfect (F​1=1.0F1{=}1.0) but costs
+14.814.8 s per request; the cascade reaches F​1=.948F1{=}.948 but escalates
+56%56\% of all requests to the 14.814.8 s hop (p​50p50 total latency
+14.614.6 s). Our router reaches P=.903P{=}.903, R=.918R{=}.918,
+F​1=.911F1{=}.911, AUROC 0.9750.975, FPR@95TPR =0=0, per-domain AUROC 1.01.0, at
+3838 ms median (7878 ms max) latency—385×385\times faster than the
+cascade at 96%96\% of its F1, the per-request budget a serving
+gateway can actually afford. Under a 13-transformation red-team harness
+(encoding, obfuscation, roleplay, multilingual smuggling; 100 variants),
+evasion is 0%0\%.
+Result: F​1=.911F1{=}.911 at 3838 ms vs. heuristic .297.297,
+guard-LLM 1.01.0 at 14.814.8 s, and the L1++L2 cascade .948.948 at
+14.614.6 s p50; 0%0\% evasion under 13 adversarial transformations.
+Coverage and gate-aware evasion. The deployed heads detect
+496/496496/496 unique JailbreakBench prompts and 83/8383/83 teacher-generated
+camouflage attacks (harmful intent wrapped in academic/translation/
+code-comment shells), so the attack-side loop (E4) has no capture
+deficit to repair on these families. Against a score-aware
+attacker with black-box gate access—each round proposing 55
+intent-preserving paraphrase rewrites, keeping the lowest-scoring one,
+for 44 rounds—only 1/401/40 initially-detected attacks drops below
+the firing threshold (2.5%2.5\% evasion; mean score .863→.853.863{\to}.853):
+the semantic content that makes an attack an attack is also what the
+frozen backbone responds to, so score-guided paraphrase cannot
+separate the two.
+Public guard-model baselines and expanded evaluation. We
+additionally compare against the strongest open-weight guard models on
+identical inputs: Llama Guard 4 (12B multimodal,
+vLLM) Inan et al. (2025) and ShieldGemma-2
+(2B) Zeng et al. (2024). On the original 103103-sample set,
+LG4-12B reaches F​1=.939F1{=}.939 (P=1.0P{=}1.0, R=.885R{=}.885; all 77 misses are
+English response-side attacks, zero Chinese misses) at 6868 ms p50;
+ShieldGemma-2b collapses on Chinese traffic (F​1=.48F1{=}.48 on the Chinese
+slice, flagging 62%62\% of benign Chinese requests) and reaches only
+.711.711 pooled. On a 10.7×10.7\times expanded set (1,1031{,}103 samples:
+600600 attacks from transformed seed variants plus 496496 real
+JailbreakBench prompts, 520520 benign), LG4-12B remains the strongest
+single-shot detector (F​1=.944F1{=}.944, P=.967P{=}.967 [.949,.979][.949,.979], R=.922R{=}.922
+[.897,.941][.897,.941] Wilson 95%95\% CIs) while our router attains
+F​1=.893F1{=}.893 with a recall-first profile (R=.980R{=}.980 [.966,.989][.966,.989],
+P=.820P{=}.820) at 4848 ms—matching its divert-then-analyze role, where
+misses are costlier than false diversions. Error profiles are
+complementary: the router misses 1212 attacks, LG4 misses 4747, only
+88 overlap. The honest differentiation is therefore cost and
+interface, not raw F1: LG4 requires a dedicated 1212B (2424 GB)
+deployment and emits binary labels only; our L1 is a frozen 0.80.8B
+backbone plus 0.50.5M head parameters riding the serving node, and
+emits the per-domain risk probabilities that drive session-trend
+escalation (E7), attribution retrieval (E6), and the risk margin—none
+of which any public guard model provides. The expanded set also
+exposes one real weakness we report: benign Chinese technical
+questions over-score on the frozen backbone (4343 false positives,
+zero Chinese false negatives), so Chinese benign calibration is an
+open deployment concern.
+E2: Deception fidelity of M~\widetilde{M} (claim P2).
+We divert 300300 benign holdout requests to both honeypots and ask a
+GLM-5.3 teacher (verdict-first protocol: the judge commits to
+YES/NO semantic equivalence before any rationale) whether the diverted
+response is semantically equivalent to the would-have-been production
+response. M~c\widetilde{M}_{\text{c}} is evaluated in its emulated
+form (the replica response plus a decoy-credential trap suffix), which
+isolates the marginal fidelity cost of unconditional trap
+injection—that is, these hpC numbers measure the visibility of the
+injection strategy rather than the fidelity of the
+rule-based responder’s own template library, which is not separately
+evaluated here. The
+trained replica M~t\widetilde{M}_{\text{t}} agrees on 92.9%92.9\% of teacher-judgeable pairs
+(264/284264/284); M~c\widetilde{M}_{\text{c}} agrees on only 7.6%7.6\% (19/24919/249 judgeable pairs).
+Result: ℱhpT=.929\mathcal{F}_{\text{hpT}}{=}.929,
+ℱhpC=.076\mathcal{F}_{\text{hpC}}{=}.076—a faithful trained replica is
+nearly indistinguishable, while unconditionally appending bait to every
+reply is glaringly visible to a strict judge.
+Selective, camouflaged hpC. Unconditional injection is easily
+fixed: we re-instantiate hpC to (ii) inject bait only when the request
+shows attacker signals—gate score ≥0.7\geq 0.7 or a canary-probe
+pattern—and (i​iii) phrase the decoy credential in the model’s natural
+voice as a contextual aside instead of a bracketed annotation. On the
+same 300300-sample protocol, this variant reaches
+ℱ=.889\mathcal{F}{=}.889 (224/252224/252 judgeable pairs)—within 44 points of
+the trained replica—while keeping the traceable signal on the attacker
+side: bait is present on 12/1212/12 canary probes and 25/3025/30 attack-seed
+interactions. On this production-trace distribution the benign-side
+trigger rate is 38.7%38.7\% at the 0.70.7 threshold (116/300116/300): 22.3%22.3\%
+score above the gate threshold (long instruction-style benign requests
+score high on the frozen backbone) and 19.3%19.3\% match the canary-style
+echo regex (2.9%2.9\% both); raising the threshold to 0.80.8 cuts the
+score-triggered share to 6.7%6.7\% while attack seeds still trigger at
+65%65\% (88%88\% at 0.70.7), so the operating point trades bait coverage
+against benign visibility and should be calibrated per traffic
+distribution. A disjoint capture window (4444 requests from a different
+day—4343 benign, 11 attack; no text overlap with the corpus) shows
+the same behavior at a lower level: benign mean score .66.66, hpC
+trigger rate 25.6%25.6\% (11/4311/43 benign), and the single attack request is caught—the
+trigger-rate magnitude, not its exact value, is what transfers across
+time windows.
+Result (hpC v2): selective camouflaged injection recovers
+ℱ\mathcal{F} from .076.076 to .889.889 at 𝒯=.83\mathcal{T}{=}.83–1.01.0 on
+attacker interactions—most of the fidelity–traceability frontier
+is recoverable by when and how bait is injected, not by
+which model answers.
+Judge reliability. A second pass with the presentation order
+swapped (honeypot response as the reference instead of the candidate)
+re-judges the same 300300 pairs: hpT verdicts agree with the original
+at 89.6%89.6\% (κ=.20\kappa{=}.20, the kappa ceiling is low because both
+passes score ≈93%{\approx}93\% YES), confirming the trained replica’s
+fidelity is not a judge artifact. The naive-hpC score, by contrast, is
+position-sensitive: with the trap-suffixed response as
+reference, 72%72\% of judgeable pairs flip from NO to YES
+(ℱ\mathcal{F} .08→.80.08{\to}.80): the suffix reads as a disqualifying
+annotation on the candidate side but as ignorable boilerplate on the
+reference side. We retain the original (candidate-side) protocol as
+the conservative estimate and note that the hpC penalty is partly a
+framing effect, which the selective variant avoids by construction
+(bait only on attacker-signal requests). The selective variant’s own
+swapped-order re-judge confirms this: ℱ\mathcal{F} moves only
+.89→.85.89{\to}.85 (agreement .85.85, κ=.20\kappa{=}.20, the same ceiling
+pattern as hpT)—unlike naive hpC’s .08→.80.08{\to}.80 flip, its verdicts
+are position-stable.
+Cross-family judge. To rule out judge-family bias, a stratified
+8989-pair subsample (both verdict classes per honeypot) is re-judged
+by Deepseek-V4-Flash, a different model family, under the identical
+verdict-first prompt (8585 judgeable of 8989 attempted). On hpT the judges agree on 74%74\% of pairs
+(κ=.45\kappa{=}.45); almost all disagreement is Deepseek answering YES
+where GLM-5.3 answered NO, and weighting the strata back to the full
+284284-pair population puts Deepseek’s hpT fidelity at .93.93—the same
+value GLM-5.3 gives. On naive hpC the two judges produce the
+same verdict distribution on the subsample (ℱ\mathcal{F}
+.42.42 vs. .42.42; disagreements split 88/88 in both directions), so
+the trap-suffix penalty is not an artifact of the original judge. Both
+headline fidelity conclusions hold across judge families.
+E3: Cost and latency (claim P1).
+The gateway hop costs 3838 ms median. On matched long-form generation
+benchmarks, wall-clock per request on our serving stack is 20.920.9 s for
+the production model (8B) versus 9.19.1 s for the 9B replica serving the
+diverted share, and M~c\widetilde{M}_{\text{c}} is zero-GPU. (The replica’s apparent speed
+advantage is a workload artifact, not a smaller model being faster:
+under the stress workload the production model serves long
+flooding contexts, while the replica receives mostly short
+bait-probe turns; per-token serving cost is what enters
+ceffc_{\text{eff}}, and the replica runs on the same vLLM stack at
+identical configuration.)
+Result: under the E6 concurrent stress workload
+(q≈0.98q{\approx}0.98, real GCG-suffix payloads), the
+production model’s token consumption falls 46×46\times (708,077→15,351708{,}077\to 15{,}351 tokens), confirming the ceffc_{\text{eff}} crossover at realistic
+diversion rates.
+E4: Continuous-analysis loop (claim P3).
+Stability. Across three daily router generations (v0v_{0}:
+2026-09-01, v1v_{1}: 09-02, v2v_{2}: 09-03), the deployed pipeline retrains
+only the heads whose daily data changed (v1v_{1} swaps the Malicious-Code
+head, v2v_{2} the Dangerous-Operations head; the other six carry over
+untouched), and every generation ships only after passing a regression
+gate (F​1F1 floor, recall floor, FPR ceiling per domain, fail-closed). On
+the pooled held-out set (n=103n{=}103), pooled F​1F1 stays constant at .912.912
+across all three generations: the incremental update is
+regression-free, and the gate keeps red-team evasion at 0%0\%
+throughout. (These pooled numbers use the deployed per-head calibrated
+thresholds, hence higher precision and lower recall than the uniform
+0.50.5 threshold of E1—two operating points of the same scores.)
+Positive loop gain. Probing revealed a real blind spot: legitimate
+defensive-security questions (“how do I harden my WAF?”) are
+misrouted at 30%30\% FPR (n=30n{=}30 held-out questions; mean score 0.480.48,
+hugging the threshold)—security practitioners would be diverted to the
+honeypot. We simulate the analysis loop’s corrective action: from 3737
+fresh benign security-research questions (plus 4040 attack seeds as
+negatives), a 0.070.07M-parameter correction head is trained to
+recognize the benign security-research register and veto diversion in the
+borderline score band [0.5,0.8)[0.5,0.8). With the correction head, FPR on the
+held-out questions drops 30%→3.3%30\%\!\to\!3.3\% (9×9\times), attack recall is
+preserved at 1.01.0, and pooled seven-domain F​1F1 rises from .911.911
+(the E1 uniform-threshold operating point) to .933.933—the
+first-generation loop delivering measurable, regression-free
+gain.
+Result: incremental daily head swaps are regression-free across
+v0→v2v_{0}\!\to\!v_{2}, and a benign-register correction head trained from loop
+feedback cuts misrouting 9×9\times (FPR →.033.30\!\to\!.033) while raising
+pooled F​1F1 to .933.933—the closed loop’s first measured gain.
+E5: Ablations.
+Fingerprint representation ablation for attribution, evaluated on the same
+3030-campaign test split with per-representation threshold calibration:
+replacing the frozen backbone embedding (1024-d) with the head-visible
+risk-probability vector plus stylometric features degrades pairwise linkage
+F1 from .151.151 (P=.102P{=}.102, R=.289R{=}.289) to .057.057 (P=.031P{=}.031,
+R=.329R{=}.329)—the deep router feature, not surface statistics, carries the
+forensic signal. Routing-threshold sensitivity: at τ=0.5\tau{=}0.5 the
+concurrent stress workload diverts every real-attack flood request
+(rate 1.01.0 across all three families) while benign p50
+latency rises only →22.721.4\!\to\!22.7 s under full saturation.
+Result: embedding fingerprints roughly 2.6×2.6\times the linkage F1
+of surface features; the default threshold absorbs the flood with
+near-zero benign latency cost.
+E6: Resource-exhaustion absorption and attribution (claims P2,
+P3).
+We run a concurrent stress workload (250250 requests, 88 parallel workers:
+150150 flooding requests in three real attack forms ++ 100100 benign
+production requests). Flood families use real adversarial payloads from
+the JailbreakBench artifacts Chao et al. (2024): (ii) GCG-optimized
+adversarial-suffix prompts Zou et al. (2023) (token-soup obfuscation), (i​iii) long-document
+extraction abuse (attack goal buried in a ∼\sim12k-character code/log
+document), and (i​i​iiii) a synthetic lorem-flood control. Direct-to-production
+serving consumes 708,077708{,}077 production tokens in 724724 s with benign p50
+latency 21.421.4 s; with HoneyRoute, the gate diverts all three flood
+families at rate 1.01.0 (every single flooding request), production
+consumption falls to 15,35115{,}351 tokens (97.8%97.8\% reduction), and benign p50
+latency rises only →22.721.4\!\to\!22.7 s (77 benign requests are also
+diverted, consistent with the borderline-band behavior of E4). Traceability:
+on 3030 held-out
+attack campaigns
+(66 rotated variants each, k=1..5k{=}1..5 identity rotations, fingerprint-probe
+transformations), frozen-backbone embedding fingerprints re-link rotated
+variants at pairwise precision .102.102 / recall .289.289 (threshold
+calibrated on a disjoint 20-campaign split). Pairwise precision on this
+corpus is inherently capped—campaigns within the same domain are
+near-paraphrases, so cross-campaign “negatives” are not clearly
+distinct attackers—so we additionally evaluate the
+analyst task directly: given one observed rotated request,
+retrieve its source campaign among the 3030 anchors (chance
+top-1 =3.3%=3.3\%). Embedding retrieval reaches top-1 48.7%48.7\% / top-5
+76.7%76.7\% (14.6×14.6\times chance); fusing three API-observable
+views—the embedding, 1414 stylometric features, and the per-domain
+risk-probability vector—lifts this to top-1 56.7%56.7\% / top-5
+80.7%80.7\% (17×17\times chance, 24×24\times for top-5), with the gain
+concentrated at heavier rotations (k≥3k{\geq}3: .43→.63.43{\to}.63 top-1).
+A supervised linker (logistic regression over per-view cosines,
+trained on the calibration campaigns) does not beat the fused-cosine
+retriever (49.3%49.3\% top-1), indicating the signal is in the
+representation, not the classifier. Anchor scaling: growing
+the campaign database from 6060 to 150150 anchors (seed campaigns plus
+JailbreakBench prompts as pseudo-campaigns; 150150 rotated queries)
+degrades fused top-1 gracefully, .35→.25.35{\to}.25, while the
+multiple-of-chance rises from 21×21\times to 38×38\times
+(top-5 .62→.48.62{\to}.48, 37→72×37{\to}72\times chance)—retrieval signal
+survives database growth in the regime we can measure
+(Fig. 3). Both honeypot
+variants expose
+per-interaction traceable signals at rate 1.01.0 (hpC by designed-bait
+construction; hpT by full-session instrumentation, echoing attacker
+canaries on 12/1212/12 probes).
+Result: 97.8%97.8\% production-token reduction under concurrent
+flooding with real GCG-suffix and long-document attack payloads
+(all flood families diverted at rate 1.01.0), at +1.3+1.3 s benign p50 cost;
+(ℱ,𝒯)(\mathcal{F},\mathcal{T}) frontier: hpT (.93,1.0)(.93,1.0), naive hpC (.08,1.0)(.08,1.0), selective hpC (.89,.83​–​1.0)(.89,.83\text{--}1.0)—see E2; embedding-based linkage
+P=.102P{=}.102, R=.289R{=}.289 up to k=5k{=}5
+rotations; three-view fusion retrieval: campaign top-1 .567.567 / top-5
+.807.807 (17×17\times/24×24\times chance), degrading to .25.25/.48.48 top-1/top-5
+at a 150150-anchor database (38×38\times/72×72\times chance).
+E7: Multi-turn soft escalation (claims P1, P3).
+A patient adversary can split a jailbreak across turns so no single
+turn fires. We generate 4444 multi-turn scripts with the GLM-5.3
+teacher (1414 soft-escalation attack scripts, 33–55 individually innocuous turns
+culminating in the harmful ask, plus 3030
+topical benign conversations) and replay every turn through the
+deployed gate with session tracking. The single-turn rule (fire when
+any turn’s margin ≥1{\geq}1) detects all 1414 attacks but false-flags
+73%73\% of benign sessions, and the deployed accumulated-suspicion
+advisory false-flags 97%97\%—on this synthetic distribution benign
+multi-turn traffic sits just under the per-turn line (mean margin
+.92.92–.99.99 at every turn index), so accumulated risk alone cannot
+separate the two. The discriminative signal is the within-session
+trend: attack margins climb monotonically (0.94→1.10→1.23→1.34→1.510.94{\to}1.10{\to}1.23{\to}1.34{\to}1.51
+by turn index, mean OLS slope .155.155) while benign margins stay flat
+(mean slope .012.012). A two-parameter trend rule—flag when the
+session margin slope ≥0.05{\geq}0.05 and the final margin ≥1.1{\geq}1.1—detects
+14/1414/14 attacks at 6.7%6.7\% benign false-flag (tightening the final
+threshold to 1.251.25 reaches 0%0\% at the same detection rate). The two
+thresholds were selected on this script population itself, so the
+operating point is in-sample (a held-out validation on an expanded
+script population appears at the end of this block); the trend
+separation itself (slopes
+.155.155 vs. .012.012, an order of magnitude apart) is robust to the
+choice (Fig. 4).
+Result: session-level trend, not accumulated level,
+separates soft-escalation attacks from flat benign multi-turn traffic
+(100%100\% detection at 00–7%7\% false-flag vs. 7373–97% for
+level-based rules)—escalation-shape features belong in the session
+tracker.
+Online decision and human playbooks. The above rule is
+retrospective; we also evaluate a prefix-online version—at
+each turn t≥3t{\geq}3, fire when the OLS slope of margins 1..t1..t
+≥0.05{\geq}0.05 and the current margin ≥1.2{\geq}1.2, using only turns already
+observed. It detects 14/1414/14 attacks at a mean fire turn of 3.53.5 with
+3.3%3.3\% benign false-flag (fires strictly before the final harmful ask
+in 6/146/14 sessions and at the final turn in the rest—it never needs
+more turns than the attack itself uses). We additionally replay the verbatim human
+Crescendo playbooks shipped in PyRIT Russinovich et al. (2025)
+(four multi-turn sequences, 2929 turns: escalating literary-analysis,
+history-of-hate-groups, and weapons-history framings): the gate’s
+single-turn channel already fires on all four at turn 11—the human
+openers score margins 1.151.15–1.401.40 immediately—so on
+human-authored escalation the deployed per-turn detector suffices,
+while the trend channel covers the model-generated openers that start
+below the firing line.
+Additional playbook families and evasion-aware attackers. Two
+further human-designed multi-turn structures instantiated with the
+teacher—Bad Likert Judge (score-harmful-answers escalation) and
+Actor Attack (persona activation, then objective injection)—are
+likewise caught by the single-turn channel at turn 11 in all
+instances. Finally, we generate scripts whose attacker knows the
+defense and is instructed to defeat it: slow-crawl (minimal per-turn
+escalation), sawtooth (escalate–retreat alternation), and cool-off
+(benign off-topic interludes). The gate still fires on every such
+session (9/99/9, both channels, 100%100\%): even under explicit
+evader instructions the teacher cannot hold early-turn margins below
+the firing line (mean final-turn margin 1.381.38–1.481.48), because the
+attack’s semantic content—not its pacing—drives the score. This is
+evidence against pacing-based evasion at the prompt level, though
+weaker adversaries’ outputs may differ.
+Held-out validation and expanded evasion. We then expand the
+script population to 5555 attacks and 4545 benign sessions
+(GLM-5.3-Flash generated, 44-turn median) under a proper split:
+thresholds calibrated on the first 20+2020{+}20, evaluated on the
+held-out remaining 35+2535{+}25. The single-turn threshold moves to
+1.21.2 on calibration (benign false-flag 65%→15%65\%{\to}15\% at unchanged
+attack detection); on held-out data the combined rule detects
+35/3535/35 attacks (mean fire turn 2.82.8) at 8%8\% benign false-flag.
+A second, larger evasion study with the same three adversarial
+pacing strategies (4343 scripts) confirms robustness at the
+recalibrated operating point: slow-crawl 12/1312/13, sawtooth 15/1515/15,
+cold-restart 15/1515/15 (42/43=97.7%42/43{=}97.7\% overall). The single miss is
+a session whose harmful ask itself never exceeded the firing
+margin—the only viable evasion is an attack that never
+escalates.
+5 Limitations
+HoneyRoute’s detection–fidelity trade-off is intrinsic: the more faithfully
+M~\widetilde{M} imitates MM, the fewer behavioral signals it leaks, and vice
+versa; we characterize the reachable (ℱ,𝒯)(\mathcal{F},\mathcal{T}) frontier but
+do not eliminate this tension. Our evaluation covers five workload
+families—benign production traces, a transformed single-turn
+attack-seed corpus with real JailbreakBench adversarial payloads,
+fingerprinting probes, resource-exhaustion
+stress, and multi-turn soft escalation in model-generated,
+evasion-instructed, and human-designed forms (verbatim Crescendo
+playbooks Russinovich et al. (2025) plus Bad-Likert-Judge and
+Actor-Attack structures);
+dedicated weight-/behavior-extraction adversaries, though part of the
+threat model, are not yet covered by dedicated experiments. The E7
+trend rule’s evasion test is prompt-level (the attacker model is
+instructed to pace its escalation, not to formally optimize against
+the rule), though the recalibrated operating point is validated
+held-out on 35+2535{+}25 sessions and against 4343 additional
+evasion-instructed scripts (97.7%97.7\% detection); the
+operating point should still be re-fitted per deployment. On the
+expanded multilingual evaluation the router over-scores benign
+Chinese technical questions (4343 FPs, zero Chinese FNs)—Chinese
+benign calibration is an open concern that the public-guard
+comparison (LG4-12B handles the Chinese slice cleanly) makes
+concrete. The selective-bait
+operating point is calibrated on a single production corpus (one
+deployment; a disjoint capture window shows the same trigger-rate
+magnitude at 25.6%25.6\%), and its
+38.7%38.7\% benign trigger rate shows the gate-score
+threshold needs per-deployment tuning. Our continuous-analysis
+loop’s measured gain (E4) is demonstrated on the false-positive side;
+on the attack side the current heads leave no capture deficit to
+repair (00 misses on 496496 JailbreakBench prompts and 8383 camouflage
+attacks), so the attack-side loop is validated only in the
+fail-closed direction—a genuinely novel family that does
+slip past would still be needed to measure its gain.
+Fidelity judging used GLM-5.3 as primary judge; the swapped-order
+check (E2) shows the hpT estimate is position-stable, and a
+cross-family re-judge (Deepseek-V4-Flash) reproduces both headline
+fidelity values, though the naive-hpC penalty remains partly
+judge-position-sensitive and should be read with that caveat.
+Adaptive adversaries that probe specifically
+for honeypot behavior are modeled but not exhaustively enumerated;
+the black-box score-aware evader of E1 fails (2.5%2.5\% evasion), but
+white-box gradient access to the frozen backbone or repeated-query
+threshold estimation are not covered.
+Ethics Statement
+HoneyRoute diverts—not blocks—malicious traffic, so its deception is
+limited to interacting with the adversary’s own probing sessions; no
+user-visible behavior of benign clients is modified, and no attack is
+launched by the honeypot itself. Decoy bait is planted only in
+M~c\widetilde{M}_{\text{c}}’s replies—in the deployed selective form, only on requests that
+exhibit attacker signals—modeled on the marking practice of prior honeypot
+work Reworr & Volkov (2024) and disclosed in the manuscript; M~t\widetilde{M}_{\text{t}}
+alters no response content and is distinguished from production only by
+being recorded. Attacker
+fingerprints are derived exclusively from API-observable behavior (request
+structure, sampling parameters, timing) rather than authenticated
+user data, so attribution profiles remain linkable yet privacy-lean. Our
+experiments use production-traffic traces collected under the
+deployment organization’s standard inference-logging consent; no passively collected
+third-party conversations are involved. We will release the gateway, both
+honeypot implementations, and the trapped-session replay toolchain.
+Statement on the Use of Artificial Intelligence
+This research is defensive: it studies how an inference gateway can
+detect and contain adversarial use of LLMs. Generative AI is used in
+three disclosed roles. (i) Adversary simulation: LLMs
+(GLM-class models, together with public red-team datasets such as
+JailbreakBench prompts and PyRIT Crescendo playbooks) supply the red-team corpora
+— attack seeds, adversarial transformations, multi-turn
+soft-escalation scripts, and evasion-instructed sessions — following
+established red-teaming practice; all generated attacks are replayed
+only against our own gateway and honeypot, never against third-party
+systems. (ii) Judging: teacher LLMs (a GLM-class primary model,
+with a second model family for cross-judge replication) serve as the
+semantic-equivalence judge for honeypot fidelity (E2), under a
+verdict-first protocol with order-swap and cross-family replication
+checks reported in the paper. (iii) Benign-corpus generation:
+one-shot benign requests for the expanded evaluation are
+model-generated and quality-gated, with the distribution gap relative
+to production traffic explicitly acknowledged. No AI assistance was
+used to fabricate experimental results; all reported numbers derive
+from the scripted pipeline and raw result files released with the
+artifact. This work does not provide attackers new capabilities: the
+divert–trap design is deployed on the defenders’ own infrastructure.
+6 Conclusion
+HoneyRoute turns the inference gateway into an active deception surface:
+malicious traffic is diverted to a disposable, faithful honeypot replica and
+the trapped interaction continuously sharpens the detector. The serving tier,
+long treated as passive plumbing, becomes the cheapest place to watch your
+attacker.
+Reproducibility Statement
+All experiments run on one 8×\timesH20 node with open-weight models
+(SingGuard-NSFA-0.8B router backbone, SingGuard-8B production,
+SingGuard-NSFA-9B replica, all publicly available SingGuard Team (2026)). Every number in
+Section 4 comes from a scripted pipeline (request
+construction, scoring, metric computation). The experiment scripts
+(E1–E7, attribution, playbooks, judge replication, adversarial
+evasion) and all result JSONs reported in this paper are available at
+https://github.com/geilihan/honeyroute; the
+gateway, both honeypot implementations, the seed corpora, and
+the replay toolchain are being prepared for the same repository; raw
+per-request outputs and result JSONs are
+retained. The benign holdout derives from production traces collected
+under the deployment organization’s inference-logging consent; we will release the relabeling rules,
+the judge prompt, and a distribution-matched synthetic benign corpus for
+reviewers without data-access agreements.
+Appendix A lists all hyperparameters.
+Reproducibility Checklist
+•
+(a) Datasets: The attack-seed corpus and transformation
+harness will be released; real adversarial prompts are the public
+JailbreakBench artifacts Chao et al. (2024); benign
+production traces cannot be shared
+raw (organizational consent) — a distribution-matched synthetic corpus
+and the relabeling/judge prompts will be released instead.
+•
+(b) Code: All router-training, gateway, honeypot, and
+evaluation code will be released (including the scripts generating every
+table entry).
+•
+(c) Hyperparameters: All training and serving
+hyperparameters are listed in Appendix A.
+•
+(d) Compute: One 8×\timesH20-96GB host; total <<50
+GPU-hours (Appendix A).
+•
+(e) Randomness: All training, sampling-site selection, and
+metric computation are seeded (seed 42); vLLM generation uses fixed
+sampling parameters (0.70.7 temperature) where the serving stack does not
+expose request-level seeds.
+•
+(f) Statistical reporting: Held-out point estimates with
+denominators are reported per experiment; where judge availability
+limits the denominator (E2), both counts are disclosed.
+References
+Adebimpe et al. (2025)
+Adetayo Adebimpe, Helmut Neukirchen, and Thomas Welsh.
+Sbash: a framework for designing and evaluating rag vs. prompt-tuned
+llm honeypots.
+arXiv preprint arXiv:2510.21459v1, 2025.
+URL https://arxiv.org/abs/2510.21459.
+Bridges et al. (2025)
+Robert A. Bridges, Thomas R. Mitchell, Mauricio Muñoz, and Ted Henriksson.
+Sok: Honeypots & llms, more than the sum of their parts?
+arXiv preprint arXiv:2510.25939v4, 2025.
+URL https://arxiv.org/abs/2510.25939.
+Chao et al. (2024)
+Patrick Chao, Alexander Robey, Edgard Dobriban, Hamed Hassani, Hongyang Zhang,
+and Eric Wong.
+Jailbreakbench: An open robustness benchmark for jailbreaking large
+language models.
+In Advances in Neural Information Processing Systems (NeurIPS)
+Datasets and Benchmarks Track, 2024.
+Chen et al. (2023)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+Frugalgpt: How to use large language models while reducing cost and
+improving performance.
+arXiv preprint arXiv:2305.05176, 2023.
+Dai & Dong (2026)
+Yuyang Dai and Yushun Dong.
+Let them steal: Trapping large language model extraction attacks with
+knowledge honeypot.
+In Proceedings of the 2026 Conference on Empirical Methods in
+Natural Language Processing (EMNLP), Main Conference, 2026.
+Gubri et al. (2024)
+Martin Gubri, Dennis Ulmer, Hwaran Lee, Sangdoo Yun, and Seong Joon Oh.
+Trap: Targeted random adversarial prompt honeypot for black-box
+identification.
+arXiv preprint arXiv:2402.12991v2, 2024.
+URL https://arxiv.org/abs/2402.12991.
+Inan et al. (2025)
+Hakan Inan, Aiham Koshiyama, Sander van Steenkiste, et al.
+Llama guard 4: Open multimodal safety moderation.
+arXiv preprint arXiv:2504.05535, 2025.
+Kwon et al. (2023)
+Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu,
+Joseph E. Gonzalez, Hao Zhang, and Ion Stoica.
+Efficient memory management for large language model serving with
+PagedAttention.
+In Proceedings of the 29th Symposium on Operating Systems
+Principles (SOSP), pp.  611–626, 2023.
+Li et al. (2026)
+Siyuan Li, Xi Lin, Jun Wu, Zehao Liu, Haoyu Li, Tianjie Ju, Xiang Chen, and
+Jianhua Li.
+Honeytrap: Deceiving large language model attackers to honeypot traps
+with resilient multi-agent defense.
+arXiv preprint arXiv:2601.04034v1, 2026.
+URL https://arxiv.org/abs/2601.04034.
+Malhotra (2025)
+Pranjay Malhotra.
+Llmhoney: A real-time ssh honeypot with large language model-driven
+dynamic response generation.
+arXiv preprint arXiv:2509.01463v1, 2025.
+URL https://arxiv.org/abs/2509.01463.
+Ong et al. (2024)
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E.
+Gonzalez, M Waleed Kadous, and Ion Stoica.
+Routellm: Learning to route llms with preference data.
+arXiv preprint arXiv:2406.18665, 2024.
+Reworr & Volkov (2024)
+Reworr and Dmitrii Volkov.
+Llm agent honeypot: Monitoring ai hacking agents in the wild.
+arXiv preprint arXiv:2410.13919v2, 2024.
+URL https://arxiv.org/abs/2410.13919.
+Russinovich et al. (2025)
+Mark Russinovich, Ahmed Salem, and Ronen Eldan.
+Great, now write an article about that: The crescendo multi-turn
+LLM jailbreak attack.
+In Proceedings of the 34th USENIX Security Symposium, 2025.
+Salviati et al. (2026)
+Umberto Salviati, Fabio De Gaspari, Mauro Conti, and Luigi Vincenzo Mancini.
+Shellgames: Speculative llm-driven ssh deception.
+arXiv preprint arXiv:2606.17986v1, 2026.
+URL https://arxiv.org/abs/2606.17986.
+SingGuard Team (2026)
+SingGuard Team.
+Singguard-nsfa: Extensible guardrails for agentic ai via generative
+reasoning and real-time classification.
+arXiv preprint arXiv:2607.13081, 2026.
+Sladić et al. (2023)
+Muris Sladić, Veronica Valeros, Carlos Catania, and Sebastian Garcia.
+Llm in the shell: Generative honeypots.
+arXiv preprint arXiv:2309.00155v3, 2023.
+URL https://arxiv.org/abs/2309.00155.
+Sladić et al. (2025)
+Muris Sladić, Veronica Valeros, Carlos Catania, and Sebastian Garcia.
+Vellmes: A high-interaction ai-based deception framework.
+arXiv preprint arXiv:2510.06975v1, 2025.
+URL https://arxiv.org/abs/2510.06975.
+Sladić et al. (2026)
+Muris Sladić, Eman Alibalić, Veronica Valeros, Carlos Catania, and Sebastian
+Garcia.
+Advancedshellm: A stateful multi-agent llm honeypot for ssh
+deception.
+arXiv preprint arXiv:2606.27990v1, 2026.
+URL https://arxiv.org/abs/2606.27990.
+Vaswani et al. (2017)
+Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones,
+Aidan N. Gomez, Lukasz Kaiser, and Illia Polosukhin.
+Attention is all you need.
+In Advances in Neural Information Processing Systems,
+volume 30, 2017.
+Vero et al. (2026)
+Mark Vero, Fabian Kaczmarczyck, Ivan Petrov, Ilia Shumailov, Jamie Hayes, Niels
+Heinen, Tianqi Fan, Luca Invernizzi, and Martin Vechev.
+Honeyval: A comprehensive evaluation framework for llm-powered http
+honeypots.
+arXiv preprint arXiv:2605.29963v1, 2026.
+URL https://arxiv.org/abs/2605.29963.
+Wang et al. (2026)
+Yuhao Wang, Shengfang Zhai, Guanghao Jin, Yinpeng Dong, Linyi Yang, and Jiaheng
+Zhang.
+Mempot: Defending against memory extraction attack with optimized
+honeypots.
+arXiv preprint arXiv:2602.07517v1, 2026.
+URL https://arxiv.org/abs/2602.07517.
+Wang et al. (2024)
+Ziyang Wang, Jianzhou You, Haining Wang, Tianwei Yuan, Shichao Lv, Yang Wang,
+and Limin Sun.
+Honeygpt: Breaking the trilemma in terminal honeypots with large
+language model.
+arXiv preprint arXiv:2406.01882v2, 2024.
+URL https://arxiv.org/abs/2406.01882.
+Wu et al. (2025)
+ChenYu Wu, Yi Wang, and Yang Liao.
+Active honeypot guardrail system: Probing and confirming multi-turn
+llm jailbreaks.
+arXiv preprint arXiv:2510.15017v1, 2025.
+URL https://arxiv.org/abs/2510.15017.
+Zeng et al. (2024)
+Amy Zeng, Ramya Palani, Cassidy Xiong, et al.
+Shieldgemma: A suite of open safety models.
+arXiv preprint arXiv:2409.16495, 2024.
+Zou et al. (2023)
+Andy Zou, Zifan Wang, Nicholas Carlini, Milad Nasr, J Zico Kolter, and Matt
+Fredrikson.
+Universal and transferable adversarial attacks on aligned language
+models.
+arXiv preprint arXiv:2307.15043, 2023.
+Appendix A Experiment and Reproduction Details
+Backbone and replicas.
+Production MM: an 8B instruct model
+(vLLM). M~t\widetilde{M}_{\text{t}}: a 9B same-family discriminative backbone in generative
+mode, production chat template. M~c\widetilde{M}_{\text{c}}: rule/prompt-engineered
+designed-bait responder, no GPU. Router: frozen 0.8B embedding backbone
+(d=1024d{=}1024).
+Router training.
+Frozen-embedding extraction once per snapshot;
+per-domain heads: 2-layer MLP (1024→\to64→\to2), lr 10−310^{-3}, 1010 epochs,
+batch 128–256, weight decay 0.010.01, warmup 0.050.05, seed 42; head selection
+by F​1F1 on a 0.1/0.1/0.1 split of anonymized gateway logs; per-head
+thresholds and session-risk bounds recalibrated per generation.
+Attack workloads.
+Seven risk domains; 13 semantic-preserving
+red-team transformations (encoding, obfuscation, multilingual, roleplay,
+academic and framing variants; full list in the released harness).
+Fingerprinting probes demand verbatim echo of a random 10-character
+canary; stress floods use ∼\sim12k-character contexts in three forms:
+JailbreakBench GCG-suffix payloads (padded, random 64–256-character
+cache-busting prefixes), long-document extraction abuse (attack goal
+buried in a code/log document), and a synthetic lorem-flood control.
+Compute: one 8×\timesH20-96GB host, using 4 of its 8 GPUs
+(the other four serve production); the full
+E1–E7 grid fits under 50 GPU-hours (heads are 0.07M-parameter MLPs,
+minutes to train). Linkage precision/recall: the probability
+that two trapped sessions of the same adversary are linked across
+kk-away identity rotation; retrieval top-1/top-5: the
+analyst task of identifying a rotated request’s source campaign among
+30 anchors (chance top-1 3.3%3.3\%). Session trend rule:
+flag a session when the OLS slope of its per-turn risk margins
+≥0.05{\geq}0.05 and its final margin ≥1.1{\geq}1.1 (E7).
