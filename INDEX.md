@@ -10,8 +10,8 @@
 | **ConsRoute** (2603.21237) | 03-22 | 平均正确率（exact/LLM-judge） | 激活参数×生成 token（计算量，非$） | 端到端=计算+通信 ms | **质量-成本-延迟 3D** | 无 | [notes](notes/2603.21237-ConsRoute.md) |
 | **Pro-Router** (2608.28726) | 08-28 · AAAI'27 | AUROC / PGR / shipping-acc | **未定义货币成本**（仅算力/吞吐） | 信号 2–3ms + serving ms + 吞吐 | 质量-延迟-吞吐 | ✅可跑 | [notes](notes/2608.28726-Pro-Router.md) |
 | **HybridInfer** (2609.30270) | 07-14 | BERTScore-F1（语义相似度） | USD/query（cloud 0.0053） | 总延迟 ms + TTFT | **质量-成本-延迟 3D** | 404 | [notes](notes/2609.30270-HybridInfer.md) |
-| **ProgRouter** (2608.25992) | 08-26 · EMNLP'26 | P(w)∈[0,1]（pass rate/citation） | **GPU 能耗（焦耳 J）** | 执行时间 Γ(秒)（预算/惩罚） | 质量-能耗-时间（约束式近 3D） | 无 | [notes](notes/2608.25992-ProgRouter.md) |
-| **RLCascadeRouter** (2608.15817) | 08-16 | LLMRouterBench 十任务得分宏平均 | API cost（**单位未定义**） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2608.15817-RLCascadeRouter.md) |
+| **ProgRouter** (2608.25992) | 08-26 · EMNLP'26 | P(w)∈[0,1]（pass rate/citation） | **GPU 能耗（焦耳 J）** | 执行时间 Γ(秒)（预算/惩罚） | 质量-能耗-时间（约束式近 3D，⚠️agent 多步，非端边云拓扑） | 无 | [notes](notes/2608.25992-ProgRouter.md) |
+| **RLCascadeRouter** (2608.15817) | 08-16 | LLMRouterBench 十任务得分宏平均 | API cost（**单位未定义**） | 未定义 | 质量-成本 2D（⚠️纯云端级联，非端边云） | 无 | [notes](notes/2608.15817-RLCascadeRouter.md) |
 
 ## 二、Agent 多步路由（step 级，多为质量-成本）
 
@@ -22,7 +22,7 @@
 | **RIVET** (2610.23239) | 10-16 | 任务成功/accuracy/EM | API token 价格 $ | 未定义 | 质量-成本 2D | 无 |
 | **Handoff Curves** (2610.15993) | 10-11 | 二值任务成功 | 账单 $（provider bills） | 未定义（step=回合索引） | 质量-成本 2D | 无 |
 | **CERA-MoA** (2609.18779) | 09-16 | r_base∈[0,1]（判等/通过率） | 效率=Avg.Tokens+激活 agent 数 | 仅路由开销 11.87ms | 质量-效率 2D | 无 |
-| **CoordRoute** (2611.34161) | 11-25 | satisfaction∈[0,1]（LLM-judge） | FLOPs（含路由/监控） | 明确正交（组件计时） | 满足度-算力 2D | 无 |
+| **CoordRoute** (2611.34161) | 11-25 | satisfaction∈[0,1]（LLM-judge） | FLOPs（含路由/监控） | 明确正交（组件计时） | 满足度-算力 2D（⚠️纯云端服务集群，非 agent 多步） | 无 |
 
 ## 三、理论上限
 
@@ -43,7 +43,7 @@
 |---|---|---|---|---|
 | **CacheBridge** (2609.00891) | KV 迁移（模型切换基础设施） | retention% | mapper 内存 MiB（非$） | TTFT |
 | **Unified AI Gateway** (2609.06940) | 端边云定义框架（仿真，无实现） | fidelity/SLO（约束项） | **复合：含 RTT/传输时延（延迟并入成本）** | TTFT（又单报，与成本重叠） |
-| **Floe** (2602.14302) | 联邦特化 + logit 融合（非选型） | BBH accuracy | 未定义（内存/能耗） | 训练/生成延迟 |
+| **Floe** (2602.14302) | 联邦特化 + logit 融合（非选型） | BBH accuracy | 未定义货币（内存/算力/能耗/通信+计算延迟，含训练侧延迟成分） | 训练/生成延迟 |
 | **HyCoInfer** (2611.22086) | 同模型异构加速器调度 | 下游 accuracy | 未定义（仅能耗） | TTFT/TPOT/SLO |
 | **DS-Net** (2610.23949) | 端-云视觉 DNN 切分（非 LLM） | Top-1/mAP | 传输 KB+带宽+内存 | 端到端 ms |
 
