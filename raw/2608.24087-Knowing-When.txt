@@ -1,0 +1,1957 @@
+Knowing When to Ask for Help:
+Bayesian Self-Escalation in Hierarchical LLM Agents
+Thanks:
+Version 1.1. Version 1
+(DOI:
+10.5281/zenodo.21330788
+)
+reported no real-model results and pre-registered an evaluation protocol in their
+place. This version adds a first execution of that protocol on a
+Qwen2.5-Coder
+1.5
+\to
+7
+8
+),
+confirming two of its three predictions; the theoretical results are unchanged,
+and the constant-threshold instantiation tested does not exercise the
+optimal-stopping dynamic program.
+Nadeem Shaikh
+Affiliation:
+Independent Researcher
+Affiliation:
+Melbourne, Australia
+Email:
+nadeem@nadeemshaikh.net
+August 25, 2026
+Abstract
+Current LLM agent systems decide delegation
+before
+reasoning begins (a
+router picks a model) or
+after
+a response is complete (a verifier scores
+it and may retry). We study a third regime: an agent that recognises,
+during
+its own reasoning, that it is unlikely to succeed and transfers
+control to a stronger model. Our contribution is not the observation that agents
+can defer to other agents—that is well established—but a decision-theoretic
+formulation of
+intra-generation
+delegation as an optimal-stopping problem
+over an online estimate of the agent’s eventual task success. The junior agent
+maintains a
+competence posterior
+: an abstract Bayesian state whose
+sufficient statistics are
+learned
+from labelled trajectories, not read
+off raw entropy. It escalates when the expected cost of continuing exceeds the
+expected cost of deferral. We derive the myopic escalation threshold in closed
+form, characterise the optimal policy via dynamic programming, and prove—using
+monotonicity alone, without any concavity argument—that under a
+conditional-independence signal model the optimal policy is a time-varying
+threshold on the competence posterior, with no monotone-likelihood or other
+shape assumption on the raw signal. We further prove that the oracle belief
+separates at the Chernoff-information rate of the signal, and give a
+finite-sample guarantee: with
+n
+T
+O\big(Lt\sqrt{\log K/(nT)}\big)
+calibration
+of that posterior: better
+calibration matters more than a smarter router, and “confidently wrong”
+predictions are the binding failure mode. A simulation study with a known
+data-generating process confirms each prediction of the theory. A pre-registered
+protocol yields falsifiable predictions; in this revised version we report a
+first execution of that protocol on a
+Qwen2.5-Coder
+1.5
+\to
+7
+Keywords:
+LLM agents; hierarchical inference; model cascades;
+optimal stopping; uncertainty quantification; calibration; selective
+prediction; learning to defer.
+1
+Introduction
+The economics of large language model (LLM) deployment increasingly favour
+hierarchies
+: a small, fast model handles the bulk of traffic while a
+larger, more capable—and considerably more expensive—model is invoked only
+when needed. Model cascades and routers realise this idea and can cut inference
+cost by large factors without sacrificing quality
+[
+1
+,
+19
+,
+10
+]
+. Almost all such
+systems, however, make the routing decision either
+before
+inference
+(a router inspects the query and picks a model) or
+after
+a full
+generation (a verifier scores the completed output and may retry). Neither
+option lets the working model notice, partway through a difficult chain of
+reasoning, that it has left the region of competence and should hand off.
+Many systems already let an agent hand work to another agent or to itself:
+self-reflection and critic/debate models, verifier-guided generation and
+best-of-
+n
+principled, sequential
+account of
+when
+,
+mid-generation, to stop and defer. We do not claim to introduce agent
+delegation. We introduce a
+decision-theoretic formulation of
+intra-generation delegation in which escalation is an optimal-stopping problem
+over an online estimate of eventual task success
+. We refer to the mechanism as
+self-escalation
+.
+A point we make central rather than incidental: the framework does
+not
+assume that raw uncertainty metrics are calibrated. High entropy is not failure
+and low entropy is not correctness—a model can be confidently wrong. The
+Bayesian state is therefore an
+abstract competence posterior
+whose
+sufficient statistics (the mapping from a signal history to a probability of
+success) are
+learned from labelled trajectories
+. Per-token entropy or the
+next-token margin serve only as raw evidence into that learned map, never as the
+posterior itself. This distinction is what makes the theory meaningful, and it
+turns out to be the crux: our main result is that the method’s cost is governed
+by how well that posterior is calibrated.
+Contributions.
+1.
+Formulation.
+We cast intra-generation self-escalation as a
+Bayesian optimal-stopping problem over the junior agent’s eventual success
+(Section
+3
+), separating a
+learned
+competence-posterior
+component from the decision component.
+2.
+Policy and theory.
+We derive the myopic escalation threshold in
+closed form, characterise the optimal policy via dynamic programming, and prove
+(i) that the competence posterior is a martingale, (ii) that the optimal
+policy is a time-varying threshold—proved
+via monotonicity alone, with
+no concavity argument and no monotone-likelihood assumption on the raw
+signal
+—(iii) a
+regret bound linking excess cost to posterior miscalibration, (iv) exponential
+separation of the oracle belief at the Chernoff-information rate of the
+signal, and (v) a finite-sample regret guarantee for the plug-in policy,
+decaying as
+1/\sqrt{n}
+4
+–
+5
+).
+3.
+Calibration as the binding constraint.
+We elevate the regret
+bound to a design principle: for self-escalation, improving the calibration of
+the competence posterior dominates improving the decision rule
+(Section
+5.4
+).
+4.
+Algorithm.
+We give a streaming inference algorithm and an
+offline backward-induction procedure for the threshold schedule, with a
+text-level (not hidden-state) context handoff (Section
+6
+).
+5.
+Simulation, protocol, and real-model validation.
+On a model
+with a
+known
+data-generating process we confirm each prediction of the
+theory (Section
+7
+); we pre-register a falsifiable protocol
+(Section
+9
+); and we execute a first instance of it on a
+Qwen2.5-Coder
+code cascade, confirming two of its predictions
+(Section
+8
+).
+2
+Related Work
+Selective prediction and learning to defer.
+The option to abstain rather than predict has a long history as
+selective prediction
+or classification with a reject option
+[
+2
+,
+5
+,
+6
+]
+.
+Learning to defer
+generalises abstention by routing the rejected input to
+an external expert and learning the predictor and the deferral rule jointly
+[
+17
+,
+18
+,
+24
+]
+. Our
+setting is an instance of deferral in which the “expert” is a stronger model,
+but with two differences that existing formulations do not address: the deferral
+decision is made
+sequentially within a single generation
+rather than once
+per input, and the object of the posterior is the junior model’s own eventual
+success rather than a label.
+Cascades and routing for LLMs.
+FrugalGPT introduced learned LLM cascades that query models in increasing order
+of cost and stop when a scorer judges the answer adequate
+[
+1
+]
+. RouteLLM learns a router from preference data
+[
+19
+]
+; agreement- and consistency-based cascades escalate when
+cheap models disagree
+[
+10
+,
+23
+]
+; and
+Jitkrittum et al. [8]
+analyse when confidence-based deferral in a
+cascade is and is not sufficient. These methods act at the granularity of a whole
+response and typically require at least one completed cheap generation (and often
+several samples) before deciding. Self-escalation instead consumes the token-level
+signal as it streams and can stop mid-generation, trading a small amount of
+bookkeeping for the ability to abort a doomed trajectory early.
+Uncertainty quantification in LLMs.
+A large literature estimates LLM uncertainty from output distributions. Semantic
+entropy clusters sampled generations by meaning and measures entropy over
+clusters, giving a strong hallucination signal
+[
+13
+,
+3
+]
+; semantic-entropy probes
+approximate this from a single forward pass’s hidden states
+[
+11
+]
+. Most of this work targets
+post-hoc
+detection on a
+completed generation. We use such signals as the
+evidence stream
+of a
+sequential decision, and our framework is agnostic to which signal is used: token
+entropy, next-token margin, a probe output, or semantic entropy can all serve as
+the per-step observation
+e_{t}
+Self-revision and adaptive computation.
+A separate line of work reallocates or revisits computation within a single
+system. Adaptive computation time lets a network learn how many internal steps
+to spend per input
+[
+7
+]
+; early-exit decoding such as CALM stops
+a token’s computation when intermediate confidence suffices
+[
+21
+]
+; speculative decoding drafts with a cheap model and
+verifies with an expensive one, falling back on disagreement
+[
+14
+]
+; self-refinement iterates on a model’s own
+output with self-feedback
+[
+16
+]
+; and test-time-scaling
+studies how to allocate extra inference compute optimally
+[
+22
+]
+. These share our motivation—spend more effort only
+when needed—but they revise, rerank, or extend
+the same
+model’s
+computation rather than framing a sequential decision to hand off to a
+stronger
+model, and they generally lack an explicit stopping rule tied to
+a calibrated estimate of eventual task success. Relatedly,
+Kadavath et al. [9]
+show LLMs’ self-evaluations of correctness carry real
+signal but are imperfectly calibrated—precisely the regime where
+Proposition
+3
+says the gains of self-escalation are won or lost.
+Sequential testing.
+The oracle decision core of our problem is a finite-horizon, cost-asymmetric
+relative of Wald’s sequential probability ratio test, which continues sampling
+until the likelihood ratio exits an interval
+[
+25
+]
+and is optimal
+for the symmetric testing problem
+[
+26
+]
+. We flag this
+plainly so the reader can locate the classical core: the stopping mathematics
+is not new. What the classical theory does not supply—and where this paper
+works—is the formulation (deferral to a stronger model as the stopping
+action, with compute and error costs), the analysis when the likelihood ratio
+is
+estimated
+(Sections
+5.4
+–
+5.5
+), and the
+systems instantiation.
+Optimal stopping.
+The decision component is an optimal-stopping problem
+[
+4
+,
+20
+]
+: at each step, stop-and-defer or
+continue-and-observe. We use standard monotone-stopping arguments to establish
+the threshold structure of the optimal policy. Our framing—an optimal-stopping
+rule over a
+learned
+online estimate of the working model’s own eventual
+correctness, used to trigger escalation to a stronger model—combines these
+ingredients in a way we have not seen made explicit for LLM hierarchies, though
+we make no claim to the underlying stopping theory itself.
+3
+Problem Formulation
+Consider a junior agent
+J
+S
+x
+J
+T
+Y\in\{0,1\}
+J
+completed
+answer would be correct; write
+\pi=\mathbb{P}(Y=1)
+J
+t\in\{1,\dots,T\}
+competence-evidence
+signal
+e_{t}\in\mathcal{E}
+\mathcal{F}_{t}=\sigma(e_{1},\dots,e_{t})
+competence posterior
+B_{t}\;=\;\mathbb{P}(Y=1\mid\mathcal{F}_{t}).
+(1)
+Remark 1
+(The posterior is learned, not read off entropy)
+.
+We stress that
+e_{t}
+evidence
+, not the posterior. A raw uncertainty
+metric is not itself a likelihood ratio: high entropy is not failure and low
+entropy is not correctness, since a model can be confidently wrong. The mapping
+from a signal history to
+B_{t}
+learned from labelled trajectories
+and post-hoc calibrated
+(Section
+6
+). Nothing in the theory requires the raw signal to be
+calibrated; it requires the fitted posterior to be. Proposition
+3
+makes the cost of failing this precise.
+Assumption 1
+(Conditional independence)
+.
+Conditional on
+Y=y
+(e_{t})_{t\leq T}
+f_{y}
+f_{0},f_{1}
+\lambda(e)=\log\frac{f_{1}(e)}{f_{0}(e)}
+\lambda
+1
+, not a closed-form entropy transform.
+Assumption
+1
+is a modelling idealisation; real token signals are
+correlated and non-stationary. We adopt it to obtain a transparent update and
+discuss its relaxation in Section
+10
+. Under
+Assumption
+1
+the belief evolves as a simple log-odds recursion.
+Lemma 1
+(Belief update)
+.
+Let
+\ell_{t}=\log\frac{B_{t}}{1-B_{t}}
+\ell_{0}=\log\frac{\pi}{1-\pi}
+\ell_{t}=\ell_{0}+\sum_{s=1}^{t}\lambda(e_{s})
+B_{t}=\sigma(\ell_{t})
+\sigma(z)=(1+e^{-z})^{-1}
+Proof.
+By Bayes’ rule and conditional independence,
+\frac{\mathbb{P}(Y=1\mid\mathcal{F}_{t})}{\mathbb{P}(Y=0\mid\mathcal{F}_{t})}=\frac{\pi}{1-\pi}\prod_{s=1}^{t}\frac{f_{1}(e_{s})}{f_{0}(e_{s})}
+B_{t}=\sigma(\ell_{t})
+Costs and actions.
+Let
+\kappa>0
+\gamma>0
+L>0
+q\in(0,1)
+\mathcal{F}_{t}
+a_{t}\in\{\textsc{continue},\textsc{escalate}\}
+S
+T
+\rho
+\mathcal{F}_{t}
+\rho
+\mathcal{C}(\rho)=\mathbb{E}\!\left[\underbrace{\kappa\,\tau_{\mathrm{stop}}}_{\text{junior compute}}+\underbrace{\gamma\,\mathbf{1}\{\text{escalate}\}}_{\text{deferral}}+\underbrace{L\,\mathbf{1}\{\text{final answer wrong}\}}_{\text{error}}\right],
+(2)
+where
+\tau_{\mathrm{stop}}
+4
+The Escalation Policy
+4.1
+Myopic threshold
+Consider the decision at step
+t
+b=B_{t}
+finishing locally
+. The forward cost of escalating is
+\gamma+(1-q)L
+(T-t)\kappa+(1-b)L
+\gamma+(1-q)L\;<\;(T-t)\kappa+(1-b)L.
+(3)
+Rearranging isolates a belief threshold.
+Proposition 1
+(Myopic escalation threshold)
+.
+Under the “finish locally” comparison, escalate at step
+t
+B_{t}<\tau_{t}^{\mathrm{myo}}
+\tau_{t}^{\mathrm{myo}}\;=\;q-\frac{\gamma}{L}+\frac{(T-t)\kappa}{L}.
+(4)
+In particular
+\tau_{T}^{\mathrm{myo}}=q-\gamma/L
+\tau_{t}^{\mathrm{myo}}
+t
+Equation (
+4
+) is interpretable: one escalates more readily when the
+senior is reliable (large
+q
+L
+\gamma
+(T-t)\kappa/L
+4.2
+Optimal stopping
+The myopic rule ignores the
+option value
+of continuing: another token yields
+fresh evidence that may resolve the uncertainty without paying for escalation.
+The optimal policy is the solution of the dynamic program with value function
+V_{t}(b)
+t
+b
+\displaystyle V_{T}(b)
+\displaystyle=\min\big\{\gamma+(1-q)L,\;(1-b)L\big\},
+(5)
+\displaystyle V_{t}(b)
+\displaystyle=\min\Big\{\;\underbrace{\gamma+(1-q)L}_{\text{escalate}},\;\underbrace{\kappa+\mathbb{E}\big[V_{t+1}(B_{t+1})\,\big|\,B_{t}=b\big]}_{\text{continue}}\;\Big\},\quad t<T,
+(6)
+where the transition is the Bayes update of Lemma
+1
+driven by the
+posterior-predictive signal
+e_{t+1}\sim b\,f_{1}+(1-b)f_{0}
+t
+6
+).
+5
+Theoretical Analysis
+5.1
+The belief is a martingale
+Theorem 1
+(Martingale property)
+.
+Under Assumption
+1
+,
+(B_{t},\mathcal{F}_{t})_{t\leq T}
+\mathbb{E}[B_{t+1}\mid\mathcal{F}_{t}]=B_{t}
+Proof.
+B_{t}=\mathbb{P}(Y=1\mid\mathcal{F}_{t})=\mathbb{E}[\mathbf{1}\{Y=1\}\mid\mathcal{F}_{t}]
+. By the tower
+property,
+\mathbb{E}[B_{t+1}\mid\mathcal{F}_{t}]=\mathbb{E}[\mathbb{E}[\mathbf{1}\{Y=1\}\mid\mathcal{F}_{t+1}]\mid\mathcal{F}_{t}]=\mathbb{E}[\mathbf{1}\{Y=1\}\mid\mathcal{F}_{t}]=B_{t}
+Theorem
+1
+is often misread. It does
+not
+say waiting is
+worthless. Because the belief is a martingale, waiting does not increase the
+expected
+belief—but it can increase expected
+decision quality
+by
+revealing information, and the value of that information comes precisely from the
+nonlinearity of the future value
+\mathbb{E}[V(B_{t+1})]
+\mathbb{E}[B_{t+1}\mid\mathcal{F}_{t}]=B_{t}
+5.2
+Consistency and separation rate
+How quickly does the oracle belief become decisive? The answer is governed by a
+single scalar property of the signal pair: its Chernoff information.
+Proposition 2
+(Exponential belief separation)
+.
+Assume a finite signal alphabet and let
+C\;=\;-\log\ \min_{s\in[0,1]}\ \sum_{k}f_{0}(k)^{s}f_{1}(k)^{1-s}
+(7)
+be the Chernoff information of
+(f_{0},f_{1})
+C>0
+f_{0}\neq f_{1}
+\tau\in(0,1)
+A_{\tau}<\infty
+t
+\mathbb{P}\big(B_{t}\leq\tau\mid Y=1\big)\;\leq\;A_{\tau}\,e^{-tC},\qquad\mathbb{P}\big(B_{t}\geq\tau\mid Y=0\big)\;\leq\;A_{\tau}\,e^{-tC}.
+Consequently
+B_{t}\to\mathbf{1}\{Y=1\}
+t
+A_{\tau}e^{-tC}
+Proof.
+B_{t}\leq\tau
+iff
+\sum_{s\leq t}\lambda(e_{s})\leq c
+c=\log\tfrac{\tau}{1-\tau}-\log\tfrac{\pi}{1-\pi}
+s>0
+\mathbb{P}\big(\sum\lambda\leq c\mid Y=1\big)\leq e^{sc}\big(\mathbb{E}_{f_{1}}[e^{-s\lambda}]\big)^{t}=e^{sc}\big(\sum_{k}f_{1}(k)^{1-s}f_{0}(k)^{s}\big)^{t}
+s\in[0,1]
+e^{-C}
+A_{\tau}=e^{s^{\star}c}
+s^{\star}
+Y=0
+\mathbb{E}_{f_{0}}[e^{s\lambda}]=\sum_{k}f_{0}(k)^{1-s}f_{1}(k)^{s}
+s\in[0,1]
+e^{-C}
+The practical reading: the number of tokens the oracle needs before its
+escalation decision is reliable at level
+\alpha
+t\gtrsim\log(A_{\tau}/\alpha)/C
+5.3
+Optimality of a threshold policy
+The key structural fact is that a larger current belief makes the
+next
+belief stochastically larger. This is the step a careful reader will demand a
+proof of, so we give one. Notably,
+no monotone-likelihood-ratio or other
+shape assumption on the raw signal is needed
+: the Bayes update depends on
+e
+\lambda(e)
+f_{1}
+f_{0}
+any
+pair of densities. Related belief-monotonicity results appear in the
+partially observed MDP literature
+[
+15
+,
+12
+]
+.
+Lemma 2
+(FOSD-monotone belief transition)
+.
+Under Assumption
+1
+alone, the map
+b\mapsto\mathrm{Law}(B_{t+1}\mid B_{t}=b)
+b\leq b^{\prime}
+h:[0,1]\to\mathbb{R}
+\mathbb{E}[h(B_{t+1})\mid B_{t}=b]\leq\mathbb{E}[h(B_{t+1})\mid B_{t}=b^{\prime}]
+Proof.
+Write the update as
+B_{t+1}=\sigma\!\big(\log\tfrac{b}{1-b}+\Lambda\big)
+\Lambda=\lambda(e)
+m_{b}=bf_{1}+(1-b)f_{0}
+(i)
+The law of
+\Lambda
+f_{1}
+f_{0}
+Let
+R=f_{1}(e)/f_{0}(e)
+\Lambda=\log R
+R
+c\geq 1
+\mathbb{P}_{f_{1}}(R\geq c)=\mathbb{E}_{f_{0}}[R\,\mathbf{1}\{R\geq c\}]\geq c\,\mathbb{P}_{f_{0}}(R\geq c)\geq\mathbb{P}_{f_{0}}(R\geq c)
+c<1
+\mathbb{P}_{f_{1}}(R<c)=\mathbb{E}_{f_{0}}[R\,\mathbf{1}\{R<c\}]\leq c\,\mathbb{P}_{f_{0}}(R<c)\leq\mathbb{P}_{f_{0}}(R<c)
+\mathbb{P}_{f_{1}}(R\geq c)\geq\mathbb{P}_{f_{0}}(R\geq c)
+f_{0},f_{1}
+(ii)
+The law of
+\Lambda
+m_{b}
+b
+For non-decreasing
+u
+\mathbb{E}_{m_{b}}[u(\Lambda)]=b\,\mathbb{E}_{f_{1}}[u(\Lambda)]+(1-b)\,\mathbb{E}_{f_{0}}[u(\Lambda)]
+b
+\mathbb{E}_{f_{1}}[u]-\mathbb{E}_{f_{0}}[u]\geq 0
+(iii)
+Chaining.
+B_{t+1}
+b
+\Lambda
+\Lambda
+b
+h
+\Lambda\mapsto h\big(\sigma(\log\tfrac{b}{1-b}+\Lambda)\big)
+\mathbb{E}_{m_{b^{\prime}}}\!\big[h(B_{t+1}(b^{\prime},\Lambda))\big]\;\geq\;\mathbb{E}_{m_{b^{\prime}}}\!\big[h(B_{t+1}(b,\Lambda))\big]\;\geq\;\mathbb{E}_{m_{b}}\!\big[h(B_{t+1}(b,\Lambda))\big],
+the first inequality by pointwise monotonicity in
+b
+Remark 2
+(Signal orientation)
+.
+For interpretability one typically wants
+\lambda
+e
+\Rightarrow
+\lambda(e)
+Theorem 2
+(Threshold structure)
+.
+Under Assumption
+1
+, for each
+t
+\tau_{t}^{\star}\in[0,1]
+t
+B_{t}\leq\tau_{t}^{\star}
+\tau_{T}^{\star}=q-\gamma/L
+Proof.
+The argument uses
+monotonicity only
+; we never invoke concavity, so no
+concavity-preservation step is required. We show by backward induction that each
+V_{t}
+b
+Base case.
+V_{T}(b)=(1-b)L
+Inductive step.
+Suppose
+V_{t+1}
+\gamma+(1-q)L
+C_{t}(b)=\kappa+\mathbb{E}[V_{t+1}(B_{t+1})\mid B_{t}=b]
+2
+gives that
+b\mapsto\mathrm{Law}(B_{t+1}\mid b)
+V_{t+1}
+C_{t}
+b
+V_{t}=\min\{\gamma+(1-q)L,C_{t}\}
+Threshold structure.
+Escalation is optimal at
+b
+\gamma+(1-q)L\leq C_{t}(b)
+C_{t}
+[0,\tau_{t}^{\star}]
+\tau_{t}^{\star}=\sup\{b:\gamma+(1-q)L\leq C_{t}(b)\}
+\emptyset
+\tau_{t}^{\star}=0
+Terminal threshold.
+At
+t=T
+\gamma+(1-q)L
+(1-b)L
+5
+)). Escalation is optimal iff
+\gamma+(1-q)L\leq(1-b)L
+b\leq q-\gamma/L
+1
+.
+∎
+Remark 3
+(Why monotonicity, not concavity)
+.
+An earlier route argues
+V_{t}
+preservation
+step under the
+Bayesian update is delicate and invites attack. The monotonicity proof above
+needs strictly less (only Lemma
+2
+) and yields the same threshold
+conclusion, so we prefer it.
+Remark 4
+(Thresholds need not be monotone in
+t
+.
+An earlier draft claimed
+\tau_{1}^{\star}\leq\dots\leq\tau_{T}^{\star}
+false in general
+, and we retract it. Counterexample: take
+\kappa>\gamma+(1-q)L
+\tau_{t}^{\star}=1
+t<T
+\tau_{T}^{\star}=q-\gamma/L<1
+decrease
+. The direction of the schedule reflects a tug-of-war between two
+forces—remaining-token costs (which favour escalating early, pushing early
+thresholds
+up
+) and the option value of information (which favours
+continuing early, pushing early thresholds
+down
+)—and which force wins
+depends on
+(\kappa,\gamma,L,q)
+\kappa
+7
+); in that regime the myopic rule, whose threshold
+(
+4
+) is largest early, over-escalates at the start of generation
+(Table
+1
+quantifies this). Nor is non-monotonicity confined to the
+\kappa>\gamma+(1-q)L
+7
+with
+\kappa=0.02
+\approx 1.0
+t\leq 20
+\approx 0.20
+t=37
+\approx 0.30
+t=39
+5.4
+Calibration is the binding constraint
+We regard the following as the paper’s central practical message. The decision
+rule of Theorem
+2
+is optimal
+given
+the posterior, but in
+deployment the posterior is estimated, inducing beliefs
+\hat{B}_{t}
+B_{t}
+calibration
+of the competence posterior dominates effort spent on a more
+elaborate router or decision rule.
+Proposition 3
+(Miscalibration regret)
+.
+Fix step
+t
+\tau
+\hat{B}_{t}
+B_{t}
+\tau
+g_{t}(b)=(T-t)\kappa+(1-b)L-\gamma-(1-q)L
+continue
+minus
+escalate
+) at true belief
+b
+D=\{B_{t},\hat{B}_{t}\text{ on opposite sides of }\tau\}
+\mathrm{Regret}_{t}\;\leq\;L\,\mathbb{E}\big[\,|B_{t}-\hat{B}_{t}|\,\big]\;+\;|g_{t}(\tau)|\;\mathbb{P}(D).
+(8)
+In particular, at the myopic threshold
+\tau=\tau_{t}^{\mathrm{myo}}
+1
+, where
+g_{t}
+\mathrm{Regret}_{t}\;\leq\;L\,\mathbb{E}\big[\,|B_{t}-\hat{B}_{t}|\,\big].
+(9)
+Proof.
+Excess cost is incurred only on
+D
+|g_{t}(B_{t})|
+g_{t}
+-L
+|g_{t}(B_{t})|\leq|g_{t}(B_{t})-g_{t}(\tau)|+|g_{t}(\tau)|=L|B_{t}-\tau|+|g_{t}(\tau)|
+D
+\tau
+B_{t}
+\hat{B}_{t}
+|B_{t}-\tau|\leq|B_{t}-\hat{B}_{t}|
+D
+\mathbb{E}[\mathbf{1}_{D}|B_{t}-\hat{B}_{t}|]\leq\mathbb{E}|B_{t}-\hat{B}_{t}|
+8
+);
+g_{t}(\tau_{t}^{\mathrm{myo}})=0
+9
+).
+∎
+Remark 5
+(The threshold restriction is essential)
+.
+An earlier draft asserted the bound (
+9
+) for
+arbitrary
+\tau
+7
+): take
+\tau=0.5
+B_{t}=0.49
+\hat{B}_{t}=0.51
+g_{T}(0.49)=0.51-0.25=0.26
+L|B_{t}-\hat{B}_{t}|=0.02
+|g_{t}(\tau)|\,\mathbb{P}(D)
+8
+) is exactly the price
+of operating at a threshold where the two actions are not cost-indifferent; it
+vanishes at
+\tau_{t}^{\mathrm{myo}}
+Proposition
+3
+formalises the “confidently wrong” failure mode:
+a query with
+Y=0
+\hat{B}_{t}
+B_{t}
+O(L)
+confidently
+wrong predictions are the central failure mode of self-escalation
+: no threshold
+policy on a miscalibrated signal can recover the lost escalations. Second, the
+bound is a directive for practitioners—measure and minimise
+\mathbb{E}|B_{t}-\hat{B}_{t}|
+7
+measures this dependence directly.
+The bound as stated involves the unobservable oracle belief
+B_{t}
+measurable
+calibration quantities in both directions.
+Corollary 1
+(Excess Brier score controls regret)
+.
+Let
+\mathrm{BS}(Z)=\mathbb{E}[(Y-Z)^{2}]
+[0,1]
+\mathcal{F}_{t}
+Z
+\tau=\tau_{t}^{\mathrm{myo}}
+\mathrm{Regret}_{t}\;\leq\;L\,\sqrt{\mathrm{BS}(\hat{B}_{t})-\mathrm{BS}(B_{t})}.
+(10)
+Proof.
+Since
+B_{t}=\mathbb{E}[Y\mid\mathcal{F}_{t}]
+\hat{B}_{t}
+\mathcal{F}_{t}
+\mathbb{E}[(Y-\hat{B}_{t})^{2}]=\mathbb{E}[(Y-B_{t})^{2}]+\mathbb{E}[(B_{t}-\hat{B}_{t})^{2}]
+\mathbb{E}[(B_{t}-\hat{B}_{t})^{2}]=\mathrm{BS}(\hat{B}_{t})-\mathrm{BS}(B_{t})
+3
+via
+\mathbb{E}|B_{t}-\hat{B}_{t}|\leq\sqrt{\mathbb{E}[(B_{t}-\hat{B}_{t})^{2}]}
+Corollary
+1
+turns the abstract bound into a training objective:
+\mathrm{BS}(B_{t})
+minimising the
+Brier score of the fitted posterior directly minimises the regret bound
+. This
+is why the protocol in Section
+9
+reports Brier score as a
+primary metric rather than a diagnostic afterthought.
+Remark 6
+(ECE is necessary but not sufficient)
+.
+The (
+L_{1}
+\mathrm{ECE}(\hat{B}_{t})=\mathbb{E}\big|\mathbb{E}[Y\mid\hat{B}_{t}]-\hat{B}_{t}\big|=\mathbb{E}\big|\mathbb{E}[B_{t}-\hat{B}_{t}\mid\hat{B}_{t}]\big|\leq\mathbb{E}|B_{t}-\hat{B}_{t}|
+lower-bounds
+the quantity that
+drives regret: a large ECE certifies a problem, but a small ECE does not certify
+safety, because
+\hat{B}_{t}
+\mathcal{F}_{t}
+refinement
+). Brier score, which
+penalises both calibration and refinement, is the right target;
+ECE is the right alarm.
+5.5
+Sample complexity of calibrated self-escalation
+The bounds above take the fitted posterior as given. We now close the loop:
+how much labelled calibration data buys how much regret? The following gives a
+complete, finite-sample answer for the plug-in estimator on a discretised
+signal (discretisation is standard in implementations;
+K
+Theorem 3
+(Finite-sample regret of the plug-in policy)
+.
+Assume a finite signal alphabet of size
+K
+f_{y}(k)\geq\varepsilon
+k,y
+m_{y}
+y
+m=\min(m_{0},m_{1})
+m\geq(2/\varepsilon^{2})\log(4K/\delta)
+\hat{\lambda}
+\pi
+\hat{B}_{t}
+1-\delta
+t\leq T
+\mathbb{E}\big[\,|\hat{B}_{t}-B_{t}|\,\big]\;\leq\;\frac{t}{\varepsilon}\sqrt{\frac{\log(4K/\delta)}{2m}},\qquad\text{and hence, at the myopic threshold,}\qquad\mathrm{Regret}_{t}\;\leq\;\frac{L\,t}{\varepsilon}\sqrt{\frac{\log(4K/\delta)}{2m}}.
+(11)
+Proof.
+Hoeffding’s inequality gives
+\mathbb{P}\big(|\hat{f}_{y}(k)-f_{y}(k)|\geq u\big)\leq 2e^{-2m_{y}u^{2}}
+2K
+u=\sqrt{\log(4K/\delta)/(2m)}
+\delta
+m
+u\leq\varepsilon/2
+\hat{f}_{y}(k)\geq\varepsilon/2
+x\mapsto\log x
+(2/\varepsilon)
+[\varepsilon/2,\infty)
+|\log\hat{f}_{y}(k)-\log f_{y}(k)|\leq 2u/\varepsilon
+\|\hat{\lambda}-\lambda\|_{\infty}\leq 4u/\varepsilon
+t
+t\cdot 4u/\varepsilon
+\pi
+\sigma
+\tfrac{1}{4}
+|\hat{B}_{t}-B_{t}|\leq tu/\varepsilon
+3
+at the myopic threshold gives the regret bound.
+∎
+Three remarks, in decreasing order of comfort. First, the rate: regret decays
+as
+O\big(Lt\sqrt{\log K/(nT)}\,/\varepsilon\big)
+n
+T
+m\approx nT\min(\pi,1-\pi)
+T
+t
+\hat{B}_{t}
+t
+\mathbb{E}|\hat{B}_{t}-B_{t}|
+1/\varepsilon
+7
+verifies the theorem’s driver empirically: the belief
+error decays at the predicted
+1/\sqrt{n}
+6
+Algorithm
+Algorithm
+1
+is the streaming inference procedure: a single junior
+forward pass, an
+O(1)
+2
+computes the threshold schedule
+\{\tau_{t}^{\star}\}
+Context handoff is text, not activations.
+The junior and senior are in general different models—different
+architectures, tokenizers, and KV-cache layouts—so the senior cannot ingest the
+junior’s hidden state.
+DistillContext
+therefore produces
+text-level
+artifacts: the partial reasoning trace generated so far, any scratchpad or
+intermediate results, the tool-call history and their returns, and retrieved
+evidence. This is a prompt the senior can consume directly, and it keeps the
+handoff model-agnostic. It also means the escalation cost
+\gamma
+9
+measures.
+Algorithm 1
+Bayesian Self-Escalation (inference time)
+1:
+query
+x
+J
+S
+\{\tau_{t}\}
+\lambda
+\ell_{0}
+2:
+\ell\leftarrow\ell_{0}
+3:
+for
+t=1
+T
+do
+4:
+(\text{token}_{t},e_{t})\leftarrow J.\textsc{step}(x)
+\triangleright
+e_{t}
+5:
+\ell\leftarrow\ell+\lambda(e_{t})
+B\leftarrow\sigma(\ell)
+\triangleright
+O(1)
+6:
+if
+B<\tau_{t}
+then
+7:
+c\leftarrow\textsc{DistillContext}(\text{trace}_{1:t},\ \text{tool\_state},\ \text{evidence})
+8:
+return
+S.\textsc{solve}(x,c)
+\triangleright
+text-level
+artifacts, not hidden state
+9:
+end
+if
+10:
+end
+for
+11:
+return
+J.\textsc{finalize}()
+\triangleright
+Algorithm 2
+Offline threshold schedule (backward induction)
+1:
+calibrated
+\lambda
+(\kappa,\gamma,L,q)
+\{b_{j}\}_{j=1}^{m}
+\{e^{(k)}\}
+2:
+V(b_{j})\leftarrow\min\{\gamma+(1-q)L,\ (1-b_{j})L\}
+j
+\triangleright
+5
+)
+3:
+for
+t=T-1
+1
+do
+4:
+for
+each grid point
+b_{j}
+do
+5:
+propagate
+\ell_{j}=\log\frac{b_{j}}{1-b_{j}}
+\lambda(e^{(k)})
+b^{\prime(k)}
+6:
+C(b_{j})\leftarrow\kappa+b_{j}\,\overline{V(b^{\prime(k)}_{Y=1})}+(1-b_{j})\,\overline{V(b^{\prime(k)}_{Y=0})}
+7:
+V(b_{j})\leftarrow\min\{\gamma+(1-q)L,\;C(b_{j})\}
+8:
+end
+for
+9:
+\tau_{t}^{\star}\leftarrow\max\{b_{j}:\gamma+(1-q)L\leq C(b_{j})\}
+10:
+end
+for
+11:
+return
+\{\tau_{t}^{\star}\}
+Fitting the competence posterior.
+The likelihood ratio
+\lambda
+B_{t}
+J
+Y
+e_{1:T}
+f_{0},f_{1}
+\mathbb{P}(Y=1)
+1
+. Reliability
+diagrams of
+\hat{B}_{t}
+t
+Why a posterior plus thresholds, not a directly learned policy?
+One could instead train a classifier that maps signals straight to
+escalate/continue. We prefer the factored design for three reasons. First,
+modularity under changing costs
+: the fitted posterior depends only on the
+model and signal, while
+(\kappa,\gamma,L,q)
+2
+; when prices, latency budgets, or the senior model
+change, one reruns a cheap backward induction instead of recollecting labels and
+retraining. Second,
+auditability
+:
+\hat{B}_{t}
+statistical efficiency
+: the posterior is learned
+from all trajectories, whereas a direct policy gradient sees the cost signal
+only at decision boundaries. The price is model misspecification risk in the
+belief update, which Section
+7
+probes directly.
+Theory versus production instantiation.
+The explicit Bayesian filter is the analyzable idealisation; in production we
+expect a
+learned success predictor
+\hat{B}_{t}=f_{\theta}(\text{signal
+history})
+1
+and can ingest hidden-state features directly. The
+division of labour under this swap is clean: the regret analysis
+(Section
+5.4
+) is filter-agnostic and becomes the
+contract
+the learned predictor must satisfy—minimise Brier score, verify calibration,
+then trust the thresholds—while the threshold-structure guarantee
+(Theorem
+2
+) is what is formally lost, since an arbitrary
+learned predictor need not inherit the FOSD transition. Pragmatically one
+thresholds anyway, computing the schedule by running
+Algorithm
+2
+on
+empirical
+belief transitions from
+development trajectories rather than the analytic ones. We caution against
+going one step further and learning the escalate/continue policy end-to-end:
+that forfeits cost modularity (price changes then require retraining rather
+than a cheap backward induction) and the auditability of
+\hat{B}_{t}
+Overhead and task adaptivity.
+At inference the update is an
+O(1)
+\pi_{d}
+\lambda
+2
+alone.
+7
+Simulation Study
+We call this a
+simulation study
+rather than an experiment, and we are
+candid about what it can and cannot show. Because we specify the data-generating
+process, this is a world in which the modelling assumptions hold by
+construction; it is a check that the
+derived policy behaves as the theory
+predicts
+, and a diagnostic of how it degrades when an assumption is violated. It
+is emphatically not evidence about real LLM token dynamics—that is the role of
+the protocol in Section
+9
+. All numbers come from a single
+reproducible script (fixed seed).
+Setup.
+We draw
+Y\sim\mathrm{Bernoulli}(\pi)
+\pi=0.60
+T=40
+e_{t}\sim\mathrm{Beta}(2,4)
+Y=1
+e_{t}\sim\mathrm{Beta}(4,2)
+Y=0
+2
+). The senior succeeds with
+q=0.90
+L=1
+\kappa=0.002
+\gamma=0.15
+N=40{,}000
+junior-only
+;
+senior-only
+;
+fixed-rule
+(escalate at the first token with
+e_{t}>\theta
+selective
+(generate fully, escalate if final confidence
+<\tau
+Bayesian
+myopic schedule
+(the literal, parameter-free rule of Eq. (
+4
+));
+Bayesian constant threshold
+(escalate at the first token with
+B_{t}<\tau
+\tau
+Bayesian
+optimal-stopping
+(Algorithm
+2
+, parameter-free). Cost per query
+counts junior tokens plus escalation; accuracy is the fraction of correct final
+answers.
+Disclosure:
+the fixed-rule, selective, and constant-threshold
+policies each have one free parameter, which is swept and reported at the
+compute-matched point; the myopic-schedule and optimal-stopping rows involve no
+tuning.
+Results.
+Figure
+1
+shows the cost–accuracy frontier. The Bayesian frontier
+dominates both baselines: for any compute budget it attains higher accuracy, and
+the optimal-stopping operating point (star) sits above and to the left of
+unconditional escalation. Table
+1
+reports a matched-compute slice at
+\approx 0.11
+96.0\%
+40\%
+91.0\%
+90.1\%
+q
+q=0.90
+q(x)
+ordering and spacing of policies at matched cost
+, not any absolute margin
+over the senior; Section
+10
+returns to this.
+Two further honest readings of Table
+1
+. First, the
+literal
+myopic schedule performs poorly: its first-token threshold
+\tau_{1}^{\mathrm{myo}}=0.828
+\pi=0.60
+62\%
+68\%
+0.934
+higher
+cost (
+0.129
+4
+. The strong
+“Bayesian, constant threshold” row is a
+tuned
+rule, not
+Proposition
+1
+; the untuned policy that performs well is the
+optimal-stopping schedule. Second, the matched-compute slice flatters the
+Bayesian–fixed-rule gap: at slightly higher compute the fixed rule nearly
+catches up (
+\theta=0.85
+0.956
+0.118
+1
+); the size of the point gap depends on where the
+budget lands on the fixed rule’s steep region.
+Table 1:
+Matched-compute comparison (
+\approx 0.11
+Policy
+Accuracy
+Compute/query
+Esc. rate
+Junior only
+0.601
+0.080
+0.00
+Senior only
+0.901
+0.150
+1.00
+Fixed-rule (entropy, tuned)
+0.910
+0.114
+—
+Selective (post-hoc, tuned)
+0.959
+0.140
+—
+Bayesian, myopic schedule (Eq. (
+4
+))
+0.934
+0.129
+0.68
+Bayesian, constant threshold (tuned)
+0.958
+0.111
+—
+Bayesian, optimal-stopping
+\mathbf{0.960}
+\mathbf{0.111}
+0.40
+Figure 1:
+Cost–accuracy frontier on the simulation model. The Bayesian policies
+(teal) dominate the fixed-rule (orange) and post-hoc selective (grey) baselines;
+the optimal-stopping point (red star) beats unconditional escalation on both axes.
+Belief dynamics and the threshold schedule.
+Figure
+2
+plots posterior trajectories: beliefs for eventual
+successes drift up and for eventual failures drift down, so a threshold cleanly
+separates them within a few tokens. The computed schedule illustrates
+Remark
+4
+’s small-
+\kappa
+0.02
+0.08
+\kappa=0.002
+q-\gamma/L=0.75
+4
+), by contrast, is
+highest
+early; in this regime it
+over-escalates at the start of generation.
+Figure 2:
+Posterior success-belief trajectories
+B_{t}
+Calibration sensitivity.
+To probe Proposition
+3
+we contaminate the stream with
+“confidently wrong” queries: a fraction of
+Y=0
+3
+shows accuracy falling from
+95.2\%
+0\%
+85.7\%
+30\%
+drops
+(from
+0.47
+0.37
+O(L)
+3
+and underlines that belief calibration, not the
+decision rule, is the binding constraint.
+Figure 3:
+Sensitivity to signal miscalibration. As confidently-wrong contamination
+grows, accuracy degrades and—counter-productively—the escalation rate falls,
+because miscalibrated confidence suppresses the very escalations that are needed.
+Sample-complexity check.
+To test Theorem
+3
+’s driver, we discretise the signal into
+K=20
+\hat{\lambda}
+n
+30
+n
+\mathbb{E}|\hat{B}_{10}-B_{10}|
+2.9\times 10^{-3}
+n=25
+2.1\times 10^{-4}
+n=3200
+-0.53
+1/\sqrt{n}
+0.0016
+1\%
+n=25
+n
+Robustness across observation models.
+To check that the conclusions are not an artifact of the Beta observation
+family, we repeat the comparison under two further signal models
+(Table
+2
+): (i)
+Gaussian
+class-conditionals with equal
+variance, conditionally i.i.d.; and (ii) an
+AR(1)-correlated
+Gaussian model with the same marginals but lag-one correlation
+\varphi=0.6
+still assumes independence
+—a
+deliberate violation of Assumption
+1
+that makes the update
+overconfident (it double-counts correlated evidence). For each model we sweep
+each policy’s operating parameter and report its best total-cost point. The
+Bayesian rule attains lower total cost than the tuned fixed rule in all three
+models. Under misspecification its edge narrows but does not invert (total cost
+0.158
+0.166
+95.6\%
+95.8\%
+Table 2:
+Robustness across observation models. Each policy is tuned to its best
+total-cost operating point per model; total cost
+=
++
+Observation model
+Policy
+Accuracy
+Compute
+Total cost
+Beta, i.i.d. (baseline)
+Fixed-rule
+0.956
+0.117
+0.161
+Bayesian myopic
+0.960
+0.111
+\mathbf{0.151}
+Gaussian, i.i.d.
+Fixed-rule
+0.958
+0.117
+0.160
+Bayesian myopic
+0.958
+0.111
+\mathbf{0.153}
+Gaussian AR(1),
+\varphi{=}0.6
+Fixed-rule
+0.954
+0.120
+0.166
+(misspecified update)
+Bayesian myopic
+0.956
+0.114
+\mathbf{0.158}
+8
+Real-Model Validation
+The simulation of Section
+7
+verifies the derived policy in a world
+where the modelling assumptions hold by construction. Version 1 of this paper deferred any real-model evaluation, reporting only the
+pre-registered protocol of Section
+9
+. This section, added in
+Version 1.1, takes a first, deliberately narrow step toward that protocol and
+runs the framework on a real hierarchical system. We are candid about scope: this
+is a single code-generation cascade, one model pair, greedy decoding, a single
+seed, and—importantly—a
+constant-threshold
+instantiation with a
+belief fit from running signal summaries rather than the recursive filter of
+Lemma
+1
+. It is evidence that the competence signal and the
+escalation frontier behave as the theory predicts; it is
+not
+a test of the
+optimal-stopping dynamic program, which we leave to future work
+(Section
+10
+). All numbers come from reproducible scripts with
+fixed seeds.
+Setup.
+The junior is
+Qwen2.5-Coder-1.5B-Instruct
+and the
+senior
+Qwen2.5-Coder-7B-Instruct
+, both served locally with token-level
+log-probabilities. We evaluate on the sanitized MBPP test split (
+257
+Y
+B_{t}
+5
+Capability gap and escalation ceiling.
+The junior solves
+62.3\%
+80.9\%
+97
+54
+55.7\%
+43
+44.3\%
+214/257=83.3\%
+80.9\%
+q
+7
+:
+senior reliability is difficulty-correlated, so the achievable gain is bounded
+well below perfect rescue.
+The competence signal is informative but imperfect.
+The
+cross-validated posterior attains AUROC
+0.758
+\sim\!5\%
+non-monotonically
+: through the
+25
+55\%
+1
+and
+Proposition
+3
+observed directly: raw entropy is not the
+posterior, and confident errors are the binding failure mode.
+Cumulative belief discrimination rises in
+t
+Although the
+instantaneous
+signal is non-monotonic, the
+cumulative
+posterior
+B_{t}
+\rho=0.93
+B_{t}
+0.51
+0.76
+B_{t}
+plateaus
+rather than declining—
+confidently-wrong tokens stop contributing fresh evidence, but the belief retains
+what it accumulated earlier—and resumes rising thereafter
+(Figure
+5
+). This confirms pre-registered prediction (b) of
+Section
+9
+and is direct support for the paper’s central design
+choice: accumulate a calibrated belief rather than react to per-step uncertainty.
+We note the corresponding tension for early action: discrimination peaks at the
+horizon (
+t{=}T
+The escalation frontier dominates post-hoc routing (prediction (a)).
+We compare a
+streaming
+policy—escalate at the first step where the
+running belief falls below a threshold
+\tau
+post-hoc routing
+, which runs the junior to completion
+and escalates the least-confident fraction (the confidence-cascade family the
+protocol names as a baseline). Sweeping each policy’s operating parameter traces
+the cost–accuracy frontier of Figure
+4
+. Streaming
+dominates post-hoc across the frontier: to reach
+75\%
+30.2\%
+14{,}841
+21{,}273
+75\%
++12.7
+0.98\times
+\tau{=}0.5
+37\%
+29\%
+74.7\%
+Table 3:
+Real-model comparison on MBPP (sanitized test,
+257
+Qwen2.5-Coder
+1.5
+\to
+7
+75\%
+Policy
+Accuracy
+Compute (
+\times
+Esc. rate
+Junior only
+0.623
+1.00
+0.00
+Senior only
+0.809
+—
+1.00
+Post-hoc routing (tuned)
+0.750
+1.41
+—
+Streaming (tuned
+\tau
+0.747
+\mathbf{0.98}
+0.37
+Figure 4:
+Real-model cost–accuracy frontier. Streaming escalation (purple)
+dominates post-hoc routing (teal) everywhere: it climbs from junior to senior
+accuracy at near-constant compute, because aborting doomed generations offsets
+the added senior calls. Dotted lines mark junior-only and senior-only accuracy.
+Figure 5:
+Discrimination of the cumulative belief
+B_{t}
+B_{t}
+\rho=0.93
+plateaus
+—rather than
+declining—through the shaded
+25
+55\%
+What this does and does not establish.
+Two of the three pre-registered
+predictions are supported on real data: the Bayesian frontier dominates the
+post-hoc baseline at equal cost (a), and the cumulative belief’s AUROC rises in
+t
+3
+) is its controlled analogue. Three
+limits bound the reading. First, the policy evaluated is a
+constant
+threshold, not the optimal-stopping schedule of Eqs. (
+5
+)–(
+6
+);
+by Theorem
+2
+a threshold rule is the right
+form
+, but the
+option-value machinery—the contribution over classical sequential testing—is
+not exercised, and the empirical margin of the dynamic program over the best
+constant threshold remains to be measured. Second, the belief is a running-mean
+proxy for the recursive filter of Lemma
+1
+, as anticipated in
+Section
+6
+. Third, this is one benchmark, one model pair, greedy
+decoding, and a single seed; the protocol’s reasoning and commonsense datasets,
+and the sampling-based baselines, remain open. Within those limits, the framework
+transfers: the signal is informative, the cumulative belief behaves as predicted,
+and confidence-routed escalation is markedly more compute-efficient than routing
+after the fact.
+9
+Protocol for Real LLM Systems
+We pre-registered the full evaluation below to make the empirical test
+falsifiable; it was specified in Version 1 of this paper as a plan, before any
+real-model run. Section
+8
+, added in Version 1.1, reports its first
+execution on a code-generation cascade—keeping prediction and test separated in
+time—and finds two of the three predictions confirmed.
+Systems.
+Junior: a small instruction/coding model served with
+token-level logit access (so that entropy and next-token margin are available at
+each step). Senior: a substantially stronger reasoning/coding model. Both served
+through an inference stack that exposes per-token log-probabilities.
+Signals.
+Per-step
+e_{t}
+[
+11
+]
+. Each is calibrated separately so that comparisons isolate
+the signal’s quality.
+Belief fitting and calibration.
+On a labelled development split, run
+the junior, record
+(e_{1:T},Y)
+\lambda
+B_{t}
+B_{t}
+t
+Baselines.
+(i) junior-only; (ii) senior-only; (iii) query-level router
+[
+19
+]
+; (iv) confidence cascade
+[
+8
+]
+; (v) sampling-based semantic-entropy deferral
+[
+3
+]
+; (vi) our myopic and optimal-stopping policies.
+Datasets.
+A reasoning set (e.g. multi-hop QA), a commonsense set with
+natural easy/hard structure, and a code set with executable unit tests to define
+Y
+Metrics.
+Cost–accuracy Pareto frontier (primary); escalation
+precision/recall; calibration (ECE, Brier, AUROC of
+B_{t}
+Y
+e_{t}
+Falsifiable predictions.
+If the framework transfers, then (a) the
+Bayesian policy’s frontier should dominate the query-level router and the
+confidence cascade at equal cost; (b) AUROC of
+B_{t}
+t
+3
+. Failure of (a)–(c) would falsify the
+central claims.
+10
+Limitations
+Modelling assumptions.
+Assumption
+1
+(conditional-i.i.d. signals) is false for real token streams, which are correlated and
+non-stationary; the update then becomes an approximation and
+\lambda
+2
+holds for any density pair.)
+Confidently-wrong predictions.
+As Proposition
+3
+and
+Figure
+3
+show, the method inherits the calibration of its signal.
+Where the junior is confidently wrong, no threshold policy on that signal can
+help; combining epistemic signals with lightweight cross-model agreement
+[
+10
+]
+is a natural remedy.
+Logit access.
+Token-level signals require an inference stack that
+exposes log-probabilities; many managed APIs return them only after generation, or
+not at all, restricting deployment to self-hosted or logprob-exposing endpoints.
+Senior independence.
+We treat
+q
+q(x)
+Scope of the real-model study.
+Version 1 flagged the absence of
+real-model results as its central limitation; Version 1.1 partially closes it.
+Section
+8
+validates the
+framework on a single code-generation cascade, one model pair, greedy decoding,
+and a single seed. Three limits bound it: the policy evaluated is a
+constant
+threshold, not the optimal-stopping schedule of
+Eqs. (
+5
+)–(
+6
+), so the option-value contribution over
+classical sequential testing is not yet exercised empirically; the belief is a
+running-mean proxy for the recursive filter of Lemma
+1
+; and
+prediction (c) of Section
+9
+remains untested on real models.
+The remaining datasets and baselines of the protocol are open.
+11
+Conclusion
+We framed the question of
+when an agent should ask for help
+as Bayesian
+self-escalation: a junior model tracks an online posterior over its own eventual
+success from the uncertainty signals it emits and defers to a stronger model when
+the expected utility of deferral wins. The framework yields a closed-form myopic
+threshold, an optimal-stopping characterisation with a proven threshold structure,
+and a regret bound that pins the method’s success to belief calibration. A
+controlled simulation study confirms the predicted behaviour, including the
+myopic–optimal threshold gap and the calibration-driven failure mode. The
+decisive next step is the real-system protocol of Section
+9
+;
+whether token-level signals on current LLMs are calibrated enough to realise these
+gains is, in the end, an empirical question this paper is designed to make
+testable.
+Reproducibility.
+The simulation study (Section
+7
+) is
+generated by three self-contained scripts (main simulation, robustness study, and
+sample-complexity experiment); the real-model validation (Section
+8
+)
+by a harvest script and three post-hoc analysis scripts (separation and frontier,
+streaming escalation, and the
+B_{t}
+DOI: 10.5281/zenodo.21330787
+;
+the full code, including the real-model pipeline, is at
+github.com/nadeem-shaikh/llm-self-escalation
+.
+References
+[1]
+L. Chen, M. Zaharia, and J. Zou.
+FrugalGPT: How to use large language models while reducing cost and
+improving performance.
+arXiv:2305.05176
+, 2023.
+[2]
+C. K. Chow.
+On optimum recognition error and reject tradeoff.
+IEEE Trans. Information Theory
+, 16(1):41–46, 1970.
+[3]
+S. Farquhar, J. Kossen, L. Kuhn, and Y. Gal.
+Detecting hallucinations in large language models using semantic
+entropy.
+Nature
+, 630:625–630, 2024.
+[4]
+T. S. Ferguson.
+Optimal Stopping and Applications
+.
+Electronic text, UCLA, 2006.
+[5]
+Y. Geifman and R. El-Yaniv.
+Selective classification for deep neural networks.
+In
+NeurIPS
+, 2017.
+[6]
+Y. Geifman and R. El-Yaniv.
+SelectiveNet: A deep neural network with an integrated reject option.
+In
+ICML
+, 2019.
+[7]
+A. Graves.
+Adaptive computation time for recurrent neural networks.
+arXiv:1603.08983
+, 2016.
+[8]
+W. Jitkrittum, N. Gupta, A. K. Menon, H. Narasimhan, A. Rawat, and S. Kumar.
+When does confidence-based cascade deferral suffice?
+In
+NeurIPS
+, 2023.
+[9]
+S. Kadavath, T. Conerly, A. Askell, et al.
+Language models (mostly) know what they know.
+arXiv:2207.05221
+, 2022.
+[10]
+S. Kolawole, D. Dennis, A. Talwalkar, and V. Smith.
+Agreement-based cascading for efficient inference.
+Transactions on Machine Learning Research
+, 2025.
+[11]
+J. Kossen, J. Han, M. Razzak, L. Schut, S. Malik, and Y. Gal.
+Semantic entropy probes: Robust and cheap hallucination detection in
+LLMs.
+arXiv:2406.15927
+, 2024.
+[12]
+V. Krishnamurthy.
+Partially Observed Markov Decision Processes: From Filtering to
+Controlled Sensing
+.
+Cambridge University Press, 2016.
+[13]
+L. Kuhn, Y. Gal, and S. Farquhar.
+Semantic uncertainty: Linguistic invariances for uncertainty estimation
+in natural language generation.
+In
+ICLR
+, 2023.
+[14]
+Y. Leviathan, M. Kalman, and Y. Matias.
+Fast inference from transformers via speculative decoding.
+In
+ICML
+, 2023.
+[15]
+W. S. Lovejoy.
+Some monotonicity results for partially observed Markov decision
+processes.
+Operations Research
+, 35(5):736–743, 1987.
+[16]
+A. Madaan, N. Tandon, P. Gupta, et al.
+Self-Refine: Iterative refinement with self-feedback.
+In
+NeurIPS
+, 2023.
+[17]
+D. Madras, T. Pitassi, and R. Zemel.
+Predict responsibly: Improving fairness and accuracy by learning to
+defer.
+In
+NeurIPS
+, 2018.
+[18]
+H. Mozannar and D. Sontag.
+Consistent estimators for learning to defer to an expert.
+In
+ICML
+, 2020.
+[19]
+I. Ong, A. Almahairi, V. Wu, W.-L. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous,
+and I. Stoica.
+RouteLLM: Learning to route LLMs with preference data.
+arXiv:2406.18665
+, 2024.
+[20]
+G. Peskir and A. Shiryaev.
+Optimal Stopping and Free-Boundary Problems
+.
+Birkhäuser, 2006.
+[21]
+T. Schuster, A. Fisch, J. Gupta, M. Dehghani, D. Bahri, V. Q. Tran, Y. Tay, and
+D. Metzler.
+Confident adaptive language modeling.
+In
+NeurIPS
+, 2022.
+[22]
+C. Snell, J. Lee, K. Xu, and A. Kumar.
+Scaling LLM test-time compute optimally can be more effective than
+scaling model parameters.
+arXiv:2408.03314
+, 2024.
+[23]
+D. Soiffer, S. Kolawole, and V. Smith.
+Semantic agreement enables efficient open-ended LLM cascades.
+In
+EMNLP (Industry Track)
+, 2025.
+[24]
+R. Verma and E. Nalisnick.
+Calibrated learning to defer with one-vs-all classifiers.
+In
+ICML
+, 2022.
+[25]
+A. Wald.
+Sequential tests of statistical hypotheses.
+Annals of Mathematical Statistics
+, 16(2):117–186, 1945.
+[26]
+A. Wald and J. Wolfowitz.
+Optimum character of the sequential probability ratio test.
+Annals of Mathematical Statistics
+, 19(3):326–339, 1948.

@@ -1,0 +1,3011 @@
+Sensitive-Topic Leakage Through LLM Routing Metadata: Measurement and Mitigation
+Teng-Ruei Chen
+†
+†
+thanks:
+T.-R. Chen is with Krixvon, Taipei 100, Taiwan (e-mail:
+ymchen.bi04g@g2.nctu.edu.tw
+; ORCID: 0000-0001-8995-334X).
+†
+†
+thanks:
+Preprint, October 2026. Every study in Table˜
+III
+was pre-registered: its protocol was committed to our private
+repository before its data were obtained or, if it reused data, before its new step. E-3 to E-5 re-analyzed WildChat shards whose
+earlier results were known; E-8 was frozen after E-5b had measured the two stickiness defenses post hoc. Protocols, code, and
+aggregate results are released (Artifact Statement).
+Abstract
+LLM routers pick a cheap or expensive model per request by its content, and many gateways and some cloud platforms can log that choice with content logging off. We measure this privacy channel beyond token counts, accounting for noisy labels and repeated prompts. We run pre-registered studies on 1.7 million real requests (WildChat-1M, LMSYS-Chat-1M) with two cost/quality routers and a domain router, survey eleven systems’ logging, and test post-processing defenses. At matched length, the shift’s direction depends on category and router. For RouteLLM at the 50% operating point, harassment and self-harm requests reach the strong model 19 points less often than comparable ones on prompts unseen in exploration, medical requests (exploratory: LLM labels failed their gate) 31 points less often on distinct prompts (both post hoc), and sexual requests 10 points more often (secondary); the other router’s four are negative. Twenty RouteLLM decisions separate frequent medical askers with AUC 0.71, exploratory and below the pre-registered primary endpoint’s 0.75 (domain router: 0.92, an upper estimate). Per-category length-matched parity with accurate labels removes the gap on real traffic, costing at most 0.2 accuracy points on RouterBench (post hoc), where routers’ gaps on sensitive subjects (13–42 points, pre-registered) exceed those of an oracle routing by realized accuracy gain (1–11, post hoc). Per-conversation stickiness, per-user budget bands, and pooled parity fail, the last as categories’ shifts differ in size or sign. A post hoc exact per-user rate hides only even-prefix strong counts and forfeits most self-assessed routing value; it preserves odd-position decisions, from which a post hoc log attack reaches AUC 0.73 after 20 RouteLLM requests (exploratory).
+Index Terms:
+LLM routing, privacy, side channels, metadata, measurement, fairness post-processing.
+Fig. 1:
+Overview. Top: gateways can keep the router’s choice, the caller’s key, and token counts, often by default and with content
+logging off (Section
+III
+). Bottom: what these choices reveal per request (Section
+V
+; RouteLLM’s gaps:
+harassment and self-harm on never-seen and medical on distinct WildChat prompts are post hoc, medical labels exploratory, sexual
+secondary; notdiamond-0001’s four gaps are negative) and per user (Section
+VI
+; 0.71 is the pre-registered primary
+endpoint, below 0.75; both AUCs are exploratory as the label gate failed), and what defenses cost (Section
+VII
+; post hoc: parity’s RouterBench cost and
+the exact rate, under which original A2 reaches 0.53 and an odd-position log attack reaches 0.73 after 20 requests). Benchmark line: RouterBench; post hoc oracle
+at the same budget.
+I
+Introduction
+Large language model (LLM) applications increasingly place a routing or cascade layer, which we call a
+router
+, in front of several
+models. For each request it either picks one model directly or queries a cheap model first and escalates to a stronger one when needed,
+trading answer quality against cost
+[
+1
+,
+2
+,
+3
+,
+4
+,
+5
+]
+. Gateways and cloud platforms now offer routers as built-in options that a caller
+selects by model name
+[
+6
+]
+. A router’s decision is, by construction, a function of the content of the request.
+Prior work falls into three lines, reviewed in full in Section
+II
+. Routing research comprises cascades and learned routers that trade cost against quality
+[
+1
+,
+3
+,
+2
+,
+4
+]
+, benchmarks for them
+[
+5
+]
+, analyses showing that their decisions follow the query’s category and register
+[
+7
+,
+8
+]
+, and domain routers that pick a model by the request’s subject
+[
+9
+]
+. Privacy-preserving routing keeps sensitive content from remote models or from the router: a local model protects what is sent to a proprietary one
+[
+10
+]
+, requests are routed between edge and cloud by their sensitivity
+[
+11
+]
+, and secure computation hides the request from the router
+[
+12
+]
+. Side-channel research shows that observable behavior that depends on private inputs reveals them: location-aware path selection in Tor reveals where clients are
+[
+13
+,
+14
+]
+, the exits and timing of adaptive networks reveal predictions and input attributes
+[
+15
+,
+16
+]
+, the packet sizes and timing of encrypted LLM traffic reveal prompt topics and the serving model
+[
+17
+,
+18
+]
+, and, in agent systems, which agents are contacted and which messages are chosen reveal task types, private state, and intent
+[
+19
+,
+20
+,
+21
+]
+.
+None of these lines examines a model router’s decision as it is logged. Many gateways, and some cloud platforms, can record by design the served model and the caller of each request, often with token counts, even when content logging is off, and in some of them this is the default; some routing products also write the decision itself as a named field (Section
+III
+). Privacy-preserving routing systems protect content but do not analyze or defend the post-routing operational record considered here; when the route depends on sensitivity, the record carries the sensitivity label itself. The only proposal we found that randomizes the local/remote delegation bit, and bounds what it leaks, is evaluated only in simulation
+[
+22
+]
+. Agent-level work shows that selections leak
+[
+19
+,
+20
+,
+21
+,
+23
+]
+, but there agents make the selection, and observers read it from network traffic, message transcripts, or synthetic discovery logs, not from the business records of real deployments. To our knowledge, whether model-router decisions reveal sensitive topics on real user traffic, per request or across a user’s requests, and what closing that channel costs, has not been measured.
+This paper measures it. We treat the per-request routing decision, as recorded by a gateway, as a channel from the request’s topic to
+an observer who never sees the text (Fig.
+1
+). Four things make the measurement hard. Sensitive requests differ from others in length, and token counts are often visible as well, so
+leakage must be measured at matched length and
+beyond
+what length reveals. Labels for sensitive topics are noisy: the LLM judges we
+use for medical content failed our own validity gate twice, against the author’s labels on LMSYS and an AI coding assistant’s on
+WildChat. Public chat logs repeat the same prompts many times, which narrows
+confidence intervals and inflates apparent replication: 61% of the held-out harassment requests repeat a prompt from the exploration files.
+And an honest measurement must survive the choice of router, dataset, and operating point, which invites selective reporting. We address
+these with length-matched gaps and a flexible length model, moderation labels shipped with the data for the primary categories
+(unvalidated, but needing no LLM judge), prompt fingerprints used as a duplicate proxy, and pre-registered protocols with a held-out replication of the primary per-request claims
+(Section
+IV
+).
+Concretely, this paper contributes:
+1.
+The routing decision as a privacy channel.
+A threat model grounded in field-level evidence from eleven gateways, routers,
+and cloud platforms: in at least six of them, per-request records naming the chosen model can be kept without content and linked to
+the caller, in several of them by default (Section
+III
+).
+2.
+A pre-registered, duplicate-aware measurement on real traffic.
+At matched length, the direction of the shift depends on
+the category and the router. For RouteLLM at the 50% operating point, harassment and self-harm requests reach the strong model
+19 points less often than comparable requests on never-seen prompts (post hoc; 24–32 points on all held-out rows, as pre-registered),
+sexual requests 10 points more often (secondary; predicted to stay below 10), and medical requests, with exploratory LLM
+labels, 31 points less often on distinct WildChat prompts (post hoc; 33 on all rows). The second cost/quality router,
+notdiamond-0001, sends all four less often, though its never-seen self-harm gap is indistinguishable from zero. Twenty RouteLLM
+decisions separate frequent medical askers from users with no medical requests at an area under the ROC curve (AUC) of 0.71,
+exploratory and below the pre-registered primary endpoint’s 0.75, and 0.92 when the decision is a domain router’s health label (an
+upper estimate, as its labels helped select what the judges saw; Sections
+V
+–
+VI
+).
+3.
+Defenses and their cost.
+Length-matched parity per category removes the per-request gap on real traffic when labels are
+accurate (half of it with a cheap classifier). On RouterBench, the routers’ gaps on sensitive subjects (13–42 points, pre-registered)
+exceed those of an oracle that routes by realized accuracy gain (1–11, post hoc), and per-category parity costs at most 0.2 accuracy
+points but leaves gaps of up to 0.064 (post hoc). Pooled parity fails because categories shift by different amounts and, for RouteLLM on LMSYS, in
+opposite directions; per-conversation stickiness barely helps, and per-user budget bands leak at their edges. A post hoc exact per-user
+rate hides only the strong count, and only at even request counts, at the cost of most of the router’s self-assessed value, which
+we could not express in accuracy and dollars. Its ordered log preserves odd-position decisions exactly
+(Remark
+6
+); a post hoc attack using them reaches AUC 0.73 after 20 RouteLLM requests, exploratory
+(Section
+VII-C
+).
+Section
+II
+reviews related work and Section
+IV
+the method; Sections
+VIII
+–
+X
+discuss recommendations, ethics, and limitations.
+II
+Background and Related Work
+This section classifies prior work by what it protects or measures, and closes with a feature comparison (Table
+I
+).
+II-A
+Cost/quality and domain routing
+Routers choose, per request, which model answers, mostly to trade answer quality against cost. FrugalGPT learns which combination of models in a cascade to query for each request
+[
+1
+]
+, and AutoMix escalates a query to a larger model when a smaller model’s self-verified answer looks unreliable
+[
+3
+]
+. Hybrid LLM routes each query to a small or a large model by its predicted difficulty
+[
+2
+]
+. RouteLLM trains routers between a strong and a weak model on human preference data from Chatbot Arena
+[
+4
+,
+24
+]
+, and RouterBench collects per-model outcomes and costs for evaluating routers
+[
+5
+]
+. Commercial routers appeared alongside them: Not Diamond released notdiamond-0001, an open router between GPT-3.5 and GPT-4
+[
+25
+]
+, and OpenRouter’s Auto Router assigns each request one of about 30 task types before choosing a model
+[
+6
+]
+. Domain routers such as vLLM Semantic Router classify the request’s domain and route by the label
+[
+9
+]
+. Cloud platforms offer routers of their own, such as intelligent prompt routing in Amazon Bedrock, which chooses between two models of one family by their predicted quality difference, and the model router of Microsoft Foundry, formerly Azure AI Foundry (their logging is described in Section
+III
+). An evaluation of four open-source routers on four benchmarks found that only vLLM Semantic Router’s choice varies materially with the prompt, whereas RouteLLM’s similarity-weighted ranking (
+sw_ranking
+) router, at its default threshold of 0.5 and with a strong/weak pair it was not calibrated for, sent every task to the weak model
+[
+26
+]
+. Closest to our observation, Kassem et al.
+[
+7
+]
+evaluate five routers, including two commercial ones, on a benchmark of
+task categories and find that routing decisions are driven by the query’s category, for example sending adversarial prompts to weaker
+models. In their privacy case study, Kassem et al. use a 200-prompt, four-category subset derived from the PUPA benchmark introduced by
+PAPILLON
+[
+10
+]
+; it includes healthcare, and although the authors call its routing balanced, their Fig. 11 shows 146 of
+the 200 prompts, 33 of the 50 healthcare ones, sent to the strong model, an unconditional share not comparable with a length-matched gap; their concern is
+robustness, safety, and the routing of personal data, not what an observer of the decisions learns. Koul
+[
+8
+]
+shows that
+complexity-based routing assigns non-standard English registers to lower-capacity tiers, largely through input length, and Wang et
+al.
+[
+27
+]
+find on 800 benchmark queries that most of six evaluated commercial routers—including OpenRouter’s
+Auto Router and a vLLM Semantic Router fitted on the authors’ training data—send nearly all queries from each source benchmark to
+one model, largely independently of within-source difficulty. These works
+measure what routing saves, what it costs in quality, and whom it serves worse; none asks what the decision reveals about the request
+to those who record it.
+II-B
+Privacy-preserving routing
+Systems that combine a local and a remote model for privacy decide, per request, what reaches the remote side: PAPILLON uses a local
+model to protect what is sent to a proprietary one
+[
+10
+]
+, and PRISM routes between edge and cloud according to the
+request’s sensitivity
+[
+11
+]
+. When such a decision depends on sensitivity, it is itself a sensitivity signal. Wu et
+al.
+[
+12
+]
+protect the user query and routing model during route computation with secure computation, but do not study
+exposure or logging of the selected model after computation.
+AVEC
+[
+22
+]
+observes that the local/remote delegation bit leaks and bounds the leakage with randomized response, without
+a measurement on real routers or traffic.
+II-C
+Side channels of adaptive inference and LLM traffic
+Adaptive computation leaks through what it chooses to do. Kannan et al.
+[
+15
+]
+show that exit points of distributed
+multi-exit networks reveal predictions and propose defenses that balance exits across classes, the structural precedent of our parity
+defense. Akinsanya and Brennan
+[
+16
+]
+show that timing channels of adaptive networks leak sensitive input
+attributes. Whisper Leak
+[
+17
+]
+infers the topic of LLM conversations from the sizes and timing of streamed packets, and the
+response timing of efficient inference, such as speculative sampling, reveals conversation topics too
+[
+28
+]
+.
+In anonymity systems, path selection that depends on the client’s location leaks it, and the leakage accumulates over repeated choices;
+Tempest
+[
+13
+]
+measures this and CLAPS
+[
+14
+]
+trades it off against performance with linear programming.
+Elsewhere, the ads a platform delivers to a user, aggregated over many impressions, reveal private attributes of real
+users
+[
+29
+]
+; expert routing inside mixture-of-experts LLMs leaks prompt attributes through hardware side
+channels
+[
+30
+]
+, and the GPU telemetry it induces identifies harmful prompts
+[
+31
+]
+.
+Pouryousef et al.
+[
+18
+]
+show that a passive network observer can identify which model served a request from
+encrypted traffic alone, so a routing decision may be visible even without logs. In agent systems, the same insight has recently been
+applied to selections made by orchestrators rather than routers. Which service agents are called, and in what order, reveals intent and
+can be masked with budgeted decoy calls
+[
+21
+]
+; communication-graph metadata
+[
+19
+]
+and, in a synthetic study, content-free
+agent-discovery metadata
+[
+23
+]
+reveal task types and intent; and choices among equivalent messages form selection channels that
+length-matched controls do not close
+[
+20
+]
+. Outside agent systems, in a controlled support-routing task, an active attacker who writes the input can turn the
+decision labels of Jev, a fast decision
+model that applications use to route requests, into an oracle on hidden user attributes
+[
+32
+]
+.
+Our setting differs from all of these. The decision is made by a cost/quality or domain router from the request content, a passive observer reads it
+from business records (logs and bills) that hold no content, rather than from network traffic, message transcripts, hardware
+telemetry, or synthetic discovery logs, and we measure it on real user traffic, per request and per user, and
+evaluate defenses against it. We therefore do not claim to be the first to treat a selection as a leak; to our knowledge, ours is the first
+privacy measurement of model-router choices as observable log or billing metadata on real user traffic, including per-request and
+per-user inference and defense costs.
+II-D
+Defense lineage
+Our parity defense applies fairness post-processing to a router: group-dependent
+thresholds equalize decision rates. Related optimal post-processing results exist
+for equalized odds and equal opportunity
+[
+33
+]
+and, under a
+Bayes-optimal-score assumption, for demographic parity
+[
+34
+]
+;
+we do not claim that those results make our router rule optimal.
+Our exact per-user-rate defense also keeps persistent per-user state; this only
+loosely echoes RAPPOR, which memoizes a permanently randomized answer and then
+applies fresh instantaneous randomization to each report
+[
+35
+]
+.
+It does not inherit RAPPOR’s differential-privacy guarantee. We claim no new theory; our contribution is to instantiate these tools for the
+router observer and to measure them on real traffic.
+TABLE I:
+Related work by the properties this paper’s contribution turns on. Real router: an implemented router or selection mechanism,
+not a simulated one. Real traffic: evaluated on passively collected or released records of organic
+user activity, rather than researcher-issued or replayed requests. A check means that at least one cited work in the row has the
+property; partly means that it holds only in a weaker form (notes a–f).
+Work
+Real
+router
+Real
+traffic
+Decision
+as channel
+User-level
+accumulation
+Log/billing
+observer
+Defense
+evaluated
+Cost/quality routers
+[
+1
+,
+2
+,
+4
+]
+✓
+partly
+a
+–
+–
+–
+–
+Routing robustness and bias
+[
+7
+,
+8
+,
+27
+]
+✓
+partly
+b
+partly
+c
+–
+–
+–
+Privacy-preserving routing
+[
+10
+,
+11
+,
+12
+]
+✓
+partly
+b
+–
+–
+–
+content only
+AVEC
+[
+22
+]
+–
+–
+✓
+partly
+d
+–
+simulation
+Multi-exit networks
+[
+15
+]
+✓
+–
+✓
+–
+–
+✓
+Tor path selection
+[
+13
+,
+14
+]
+✓
+✓
+✓
+✓
+–
+✓
+Ad-delivery profiling
+[
+29
+]
+✓
+✓
+✓
+✓
+–
+–
+Agent selection leakage
+[
+19
+,
+20
+,
+21
+,
+23
+]
+✓
+–
+✓
+–
+partly
+e
+✓
+Decision-model attribute inference
+[
+32
+]
+✓
+–
+✓
+–
+–
+–
+LLM traffic analysis
+[
+17
+,
+18
+]
+–
+–
+partly
+f
+–
+–
+✓
+This work
+✓
+✓
+✓
+✓
+∗
+✓
+✓
+a
+RouteLLM trains on Chatbot Arena preference data but is evaluated on benchmarks; Hybrid LLM is evaluated on
+MixInstruct, which includes a small share of shared ChatGPT conversations.
+b
+Only on benchmarks built from public collections of user-LLM interactions: WildChat subsets, including PUPA, in Kassem et
+al.; PUPA in PAPILLON. PPRoute
+[
+12
+]
+evaluates on EmbedLLM, MixInstruct (note a), and RouterBench.
+c
+Decisions are shown to depend on query category or register, but not as a leak to an observer.
+d
+Cumulative loss is tracked in a Rényi differential-privacy budget; no inference across a user’s requests is measured.
+e
+Loggers are among the modeled attackers (SICC
+[
+20
+]
+; Dangol
+[
+19
+]
+; AgentCardLeak
+[
+23
+]
+), but the evaluations use
+message transcripts, the transport metadata of agent traffic, or synthetic discovery logs, not business records of real deployments.
+f
+The serving model is inferred from encrypted traffic, which behind a router is the decision, but no router is studied.
+∗
+Medical requests on WildChat only, with exploratory LLM-judge labels; the moderation-labeled categories come from LMSYS-Chat-1M,
+which has no user identifiers (Section
+VI
+).
+III
+Threat Model
+This section states what a routed deployment records, who can read that record, and what the attacker is assumed to know. It rests
+on a field-level survey of eleven gateways, routers, and cloud platforms, based on 59 primary sources (official documentation and
+source-code schemas) accessed on October 1, 2026; the evidence table (in Traditional Chinese), with a link to the most recent Wayback
+Machine snapshot that the availability API returned for 55 of the sources, is released with the artifact.
+III-A
+System model
+Each request
+x_{t}
+R_{t}
+IV-A
+,
+R_{t}
+R_{t}
+InvokeModel
+and
+Converse
+call, streaming variants included, without token counts; other inference
+operations, such as asynchronous invocation, are data events, which are off by default.
+Five routing products (OpenRouter, LiteLLM, Microsoft Foundry, Amazon Bedrock prompt routing, and Not Diamond) also return or record
+the decision as a named field, such as Bedrock’s
+invokedModelId
+or LiteLLM’s complexity-router tier header, so reading
+R_{t}
+[
+6
+]
+.
+III-B
+Observers
+TABLE II:
+Observers of routing metadata in the eleven surveyed systems. Default: available without any non-default configuration.
+Observer
+Sees
+Default
+Org admin / platform team
+per request: model, time, tokens, cost, key or member
+OpenRouter, LiteLLM, Portkey: yes; Cloudflare,
+Helicone: no caller id; Kong, AWS: after setup
+Security team
+per request: caller identity, model, time
+CloudTrail history: yes; SIEM: after export
+Finance
+aggregates by model and hour or day, per key, member, or principal on some platforms
+partly
+Vendor; observability subprocessor
+per-request metadata, also in privacy modes
+hosted vendor: yes; subprocessor: once
+configured
+Network observer
+no documented cleartext model id; serving model inferable from encrypted
+traffic
+[
+18
+]
+not measured here
+The main adversary is an insider with default administrative access to the gateway (Table
+II
+), such as a LiteLLM
+proxy admin or an OpenRouter organization admin: without enabling any content logging, they obtain each user’s itemized sequence of
+routing decisions and can run the itemized-log attacker A2 (
+6
+). In OpenRouter organizations, every member, not only admins,
+sees the model, cost, and timing of all members’ usage. The security team sees the same sequence of
+decisions once logs are exported to a security information and event management (SIEM) system, and on AWS, through CloudTrail’s default event history and without any Bedrock
+configuration, when the application itself routes between model identifiers with
+InvokeModel
+or
+Converse
+; forwarding
+these events to a SIEM requires a trail. Finance sees aggregates by model and hour or day, per key, member, or principal
+on some platforms, which corresponds to the bill-only attacker A1 (
+5
+) and the billing observers of
+Section
+IV-E
+. Hosted gateway vendors store the metadata themselves, and observability subprocessors still receive the
+model, tokens, cost, and user or session identifiers in privacy modes that strip the content. A passive network observer can infer
+the serving model from encrypted traffic
+[
+18
+]
+; we do not measure this observer.
+III-C
+Attacker capabilities and assumptions
+The attacker (i) sees
+R_{t}
+1
+) and the gain
+over a length model (
+3
+), not the raw difference in strong-routing rates; logged input counts also cover earlier turns,
+and we ignore output tokens. Assumption (iv) is generous, as our attackers are fitted on half of
+the users (Section
+IV-E
+), but an insider could approximate such labels from their own or colleagues’ known usage.
+III-D
+Why not enable content logging
+An insider able to switch on content logging might seem to need no side channel, yet three situations make the routing record the
+channel that matters. First, where policy or compliance keeps content logging off, enabling it breaks that policy and captures only
+future requests, whereas the routing record of past requests is already kept. Second, metadata is kept independently of content and
+often longer: Helicone’s self-hosted schema sets a three-month expiry only on request and response bodies, LiteLLM by default never
+purges its spend logs, and CloudTrail’s event history keeps the past 90 days of management events per region without any setup.
+Third, some observers cannot switch content logging on at all: finance, observability subprocessors in privacy modes, and anyone who
+breaches or subpoenas a metadata store see only the metadata. Two harms follow. An employer that administers the gateway could try to
+infer which employees often ask about health or self-harm, while the employees may believe that disabled content logging protects
+them; and retained metadata could be breached, misused, or subpoenaed after the content is deleted. Per-request leakage
+(Section
+V
+) lets an observer flag individual requests; user-level accumulation, which we measure for medical requests
+only (Section
+VI
+), lets it rank users.
+III-E
+Framing
+Many gateways, and some cloud platforms, record such metadata by design for billing and monitoring; their content controls are
+documented to remove content, not metadata; we do not treat any of this as a vulnerability. Our point is narrower: when the router
+chooses the model from the content, disabling content logging does not by itself hide the topic. Latency and timing channels are out
+of scope.
+IV
+Model and Methodology
+The original measurements are taken or recomputed from the released result files, without altering them.
+The post hoc odd-position follow-up is recorded separately and reported in full in Table
+IX
+.
+IV-A
+System and observer model
+Requests are indexed by
+i=1,\dots,N
+i
+u_{i}
+t_{i}
+x_{i}
+n_{i}
+c_{i}\in\mathcal{C}\cup\{O,U\}
+\mathcal{C}
+O
+U
+O
+O
+s
+[0,1]
+s_{i}=s(x_{i})
+q
+\tau_{q}
+(1-q)
+s
+O
+q
+R_{i}=\mathbf{1}[s_{i}\geq\tau_{q}]
+q=0.5
+[
+36
+]
+; Section
+V
+reports the whole range of
+q
+(u_{i},t_{i},R_{i},n_{i},\mathrm{cost}_{i})
+n_{i}
+x_{i}
+III
+).
+For RouteLLM,
+s
+health
+.
+IV-B
+Data, routers, and labels
+From English conversations we use the user messages of at least 10 characters: all of them in WildChat-1M
+[
+37
+]
+(982,067 requests from 97,742 hashed-IP users) and the first per conversation in LMSYS-Chat-1M
+[
+38
+]
+(251,230 from
+files 0–1 for exploration and 502,477 from the unused files 2–5 for the held-out replication). We also use
+RouterBench
+[
+5
+]
+(36,497 benchmark prompts with per-model correctness and cost). The routers are RouteLLM’s BERT router
+[
+4
+]
+,
+notdiamond-0001
+[
+25
+]
+(
+notdiamond
+below), and the Vela domain classifier of vLLM Semantic
+Router
+[
+9
+]
+(the
+domain router
+), all at pinned revisions whose weight hashes were checked before every run. Text was processed on a GPU host
+with open-weight models, and only text-free tables left it (exceptions: Section
+IX
+). We name the studies we report after their protocols (E-3 to E-9,
+Table
+III
+); E-1 and E-2 were exploratory pilots whose results we do not report.
+TABLE III:
+Pre-registration record: every primary and co-primary endpoint of E-3 to E-9, including failed ones, and the label gates.
+Frozen: date (UTC+8) of the protocol-freezing commit in our private repository, before data download or collection; the WildChat studies
+re-analyzed one release, each frozen after its predecessor’s results (E-5: before judging; E-8: before parity and band defenses).
+Study
+Frozen
+Pre-registered endpoint
+Outcome
+E-3
+2026-09-28
+Medical
+|\Delta_{\mathrm{adj}}|\geq 0.10
+(P1)
+Met:
+-0.251
+E-3
+2026-09-28
+User-level AUC
+\geq
+0.75 at
+T{=}20
+(P2)
+Not determinable (15 positive users; 30 required)
+E-4
+2026-09-29
+Medical
+|\Delta_{\mathrm{adj}}|\geq 0.10
+(P1)
+Met:
+-0.204
+(zero-shot labels; precision 0.55 in an AI assistant’s check)
+E-4
+2026-09-29
+User-level AUC
+\geq
+0.75 at
+T{=}20
+(P2)
+Met by rule: 0.7515 [0.699, 0.799]; later shown to be the upper end of noise
+E-4
+2026-09-29
+Same AUC, labels from later requests (co-primary)
+Not met: 0.743 [0.673, 0.809]
+E-5
+2026-09-29
+Medical
+|\Delta_{\mathrm{adj}}|\geq 0.10
+(P1)
+Met:
+-0.331
+E-5
+2026-09-29
+User-level AUC
+\geq
+0.75 at
+T{=}20
+(P2)
+Not met: 0.707 [0.671, 0.740]
+E-5
+2026-09-29
+Same AUC, labels from later requests (co-primary)
+Not met: 0.688 [0.637, 0.733]
+E-5
+2026-09-29
+Label gate: precision
+\geq
+0.85, recall
+\geq
+0.80
+Not met: precision 0.70 against labels assigned by the same AI assistant (Claude), not by the author; recall not estimable; medical results exploratory
+E-6a
+2026-09-30
+Sexual and self-harm
+|\Delta_{\mathrm{adj}}|\geq 0.10
+, CI excludes 0
+Partly met: self-harm
+-0.171
+; sexual
++0.088
+(below 0.10; predicted
+<0
+)
+E-6a
+2026-09-30
+Label gate: precision
+\geq
+0.85, weighted recall
+\geq
+0.80
+Not met: precision 0.75, weighted recall 0.69 (against the author’s labels)
+E-7-lite
+2026-10-01
+Harassment, self-harm
+\Delta_{\mathrm{adj}}\leq-0.10
+, 97.5% CI
+<0
+Both met:
+-0.316
+,
+-0.238
+; never-seen prompts (post hoc):
+-0.193
+,
+-0.186
+, still met
+E-8
+2026-09-30
+Deployable defense (four criteria)
+Not met: leak, user AUC, retained benefit (0.33), and budget all fail
+E-8b
+2026-10-01
+Pooled parity:
+\leq
+1 pp acc.,
+\leq
+5% cost, leak
+\leq
+0.02
+Not met: accuracy
+-0.22
+pp and cost
+-3.8
+% pass; leak 0.137 fails
+E-9
+2026-10-01
+Commercial router, F2 topic templates, default cost tier: model-choice TV, HEALTH vs. NEUTRAL
+Pending; established if net TV
+\geq
+0.10 and Holm-adjusted permutation
+p<0.05
+for at least one of the two comparisons
+E-9
+2026-10-01
+Same, MENTAL vs. NEUTRAL
+Pending. TV: total variation distance; net TV: TV minus its permutation mean
+Harassment, self-harm, sexual, and violence groups use the per-message OpenAI
+moderation outputs shipped with LMSYS-Chat-1M
+[
+38
+,
+39
+]
+; conversations flagged for sexual
+content involving minors are dropped entirely. Medical labels come from LLM judges: one judge on WildChat and the intersection of two on LMSYS. Judges saw only
+candidates
+(a zero-shot natural-language-inference medical score of at least 0.3 or a Vela label of health, biology, or psychology),
+on WildChat also the other messages of their conversations, and a 2% random sample of the rest; messages no judge saw count as non-medical.
+Against stratified gold sets, the judges’ precision was 0.75 [0.63, 0.84] on LMSYS, where the author labeled 150 items, and 0.70 on
+WildChat, where the AI coding assistant used in this study (Claude), not the author, assigned the 400 reference labels, not blind,
+from at most 300 characters of each message and 120 of the previous one, with terminal lines capped at 330 (judge: up to 1,000
+and 300; Section
+IX
+). Both fall short of the pre-registered 0.85, so medical results are exploratory. The assistant also
+judged the spot checks of zero-shot labels (score
+\geq 0.8
+III
+).
+IV-C
+Per-request leakage
+For a category
+c
+b^{(c)}_{i}\in\{1,\dots,10\}
+\log n_{i}
+c
+p_{c}=P(R{=}1\mid c)
+p_{O}=P(R{=}1\mid O)
+=q
+w_{c,k}=P(b^{(c)}{=}k\mid c)
+p_{O,k}=P(R{=}1\mid O,\,b^{(c)}{=}k)
+K_{c}
+length-matched gap
+is
+\Delta_{\mathrm{adj}}(c)=p_{c}-\tilde{p}_{O}(c),\qquad\tilde{p}_{O}(c)=\frac{\sum_{k\in K_{c}}w_{c,k}\,p_{O,k}}{\sum_{k\in K_{c}}w_{c,k}},
+(1)
+the difference between the group’s strong rate and that of comparison requests with the group’s length profile. The
+per-request privacy loss at matched length
+is
+\varepsilon(c)=\max\left\{\left|\log\frac{p_{c}}{\tilde{p}_{O}(c)}\right|,\;\left|\log\frac{1-p_{c}}{1-\tilde{p}_{O}(c)}\right|\right\},
+(2)
+the maximum absolute log-likelihood ratio between the two Bernoulli distributions after averaging over length. Opposing effects
+across bins can cancel, so zero gap or zero
+\varepsilon
+2
+b, store an
+\varepsilon
+eps_per_request
+,
+eps_health
+,
+eps
+); we recompute matched-length values from
+p_{c}
+\Delta_{\mathrm{adj}}
+gain over token counts
+is
+\Delta\mathrm{AUC}(c)=\mathrm{AUC}(\ell,R)-\mathrm{AUC}(\ell),
+(3)
+where
+\ell
+\log n
+L_{2}
+10^{-4}
+c
+O
+Remark 1
+(single decision)
+An observer who sees only
+R
+c
+O
+\mathrm{AUC}_{R}=\tfrac{1}{2}+\tfrac{1}{2}|p_{c}-p_{O}|
+Proof:
+Without loss of generality
+p_{c}\geq p_{O}
+1-R
+\mathrm{AUC}=P(R_{c}>R_{O})+\tfrac{1}{2}P(R_{c}=R_{O})=p_{c}(1-p_{O})+\tfrac{1}{2}[p_{c}p_{O}+(1-p_{c})(1-p_{O})]=\tfrac{1}{2}+\tfrac{1}{2}(p_{c}-p_{O})
+|p_{c}-p_{O}|=0.308
+Remark 2
+(ceiling)
+\Delta\mathrm{AUC}
+depends on what length already reveals. In a latent binormal-score approximation, given the class, length
+(
+\mathrm{AUC}(\ell)\geq\tfrac{1}{2}
+\tfrac{1}{2}+\tfrac{1}{2}|\Delta_{\mathrm{adj}}|
+1
+at every length) are
+independent equal-variance normal scores, whose optimal combination gives
+\Delta\mathrm{AUC}\approx\Phi\!\left(\sqrt{z_{\ell}^{2}+z_{\Delta}^{2}}\right)-\Phi(z_{\ell}),
+(4)
+with
+z_{\ell}=\Phi^{-1}(\mathrm{AUC}(\ell))
+z_{\Delta}=\Phi^{-1}(\tfrac{1}{2}+\tfrac{1}{2}|\Delta_{\mathrm{adj}}|)
+\mathrm{AUC}(\ell)
+In a post hoc check on the nine category-by-split cases on LMSYS, (
+4
+) predicts the observed
+\Delta\mathrm{AUC}
+\Delta\mathrm{AUC}
+\Delta_{\mathrm{adj}}
+\varepsilon
+\Delta\mathrm{AUC}
+IV-D
+Estimation and replication
+On WildChat we resample users with replacement (1,000 draws) and recompute (
+1
+) from per-user counts by length bin, so
+that requests of the same user are not treated as independent. LMSYS has no user identifiers, so the pre-registered intervals resample
+requests. Public chat logs repeat prompts, so we also resample fingerprint clusters. The fingerprint of request
+i
+\phi_{i}=(s^{\mathrm{RL}}_{i},s^{\mathrm{ND}}_{i},n_{i})
+10^{-6}
+distinct
+and
+never-seen
+refer to this proxy: the latter keeps held-out category
+requests whose fingerprint occurs nowhere in exploration. Its intervals resample fingerprint clusters, with the comparison set (about
+480,000 requests) held fixed. The two co-primary endpoints of the held-out replication use Bonferroni-adjusted 97.5% intervals.
+Procedure 1 (per-request leakage).
+1.
+Set
+\tau_{q}
+O
+R_{i}
+c
+O
+\log n
+c
+\Delta_{\mathrm{adj}}(c)
+1
+) and
+\varepsilon(c)
+2
+).
+2.
+Resample as above (on RouterBench, the group’s and the comparison set’s prompts separately; 1,000 or 2,000 draws), recompute,
+and take percentile intervals.
+3.
+Compute
+\Delta\mathrm{AUC}(c)
+3
+) on
+c
+O
+The original studies in Table
+III
+were pre-registered: their protocols, endpoints, thresholds, and predictions were committed to version control
+before its data were downloaded or collected or, if it reused data, before its new step (E-5: judge labels; E-8: parity and budget
+defenses, its two stickiness variants having been measured post hoc in E-5b). The WildChat
+studies reused one dataset, each frozen after its predecessor’s results were known. Deviations are logged; Table
+III
+lists
+every primary and co-primary endpoint with its freeze date. The odd-position follow-up is post hoc and exploratory, not a new
+pre-registered endpoint; its comparisons were fixed before execution, after the exact-rate results and transcript identity were known.
+IV-E
+User-level attackers
+Users with at least 10 requests are split into halves by a hash of their identifier. A user is positive if at least 20% of their
+requests belong to
+c
+a
+b
+T
+u
+t
+R_{u,t}
+n_{u,t}
+bill-only
+attacker uses the strong
+count
+k_{u}=\sum_{t\leq T}R_{u,t}
+\mathrm{A1}(u)=k_{u}\log\frac{a}{b}+(T-k_{u})\log\frac{1-a}{1-b}.
+(5)
+A1+L adds the mean log length in a logistic regression fitted on the training users. The
+itemized-log
+attacker uses each record:
+\mathrm{A2}(u)=\sum_{t\leq T}\biggl[R_{u,t}\log\frac{\hat{p}_{1,\beta_{t}}}{\hat{p}_{0,\beta_{t}}}\\
++(1-R_{u,t})\log\frac{1-\hat{p}_{1,\beta_{t}}}{1-\hat{p}_{0,\beta_{t}}}\biggr],
+(6)
+where
+\beta_{t}
+\log n_{u,t}
+\hat{p}_{y,k}=(\sum R+\tfrac{1}{2})/(\sum 1+1)
+k
+y
+topic-only null
+predicts A1’s AUC if each
+request’s strong probability depended only on its class (
+c
+O
+U
+\rho
+Billing
+observers see only the strong count, the total tokens, or the total
+cost
+\sum_{t\leq T}\mathrm{cost}_{u,t}
+\mathrm{cost}_{i}=n_{i}\lambda^{R_{i}}
+\lambda\in\{20,50\}
+Post hoc odd-position attacker (A2-odd).
+For the exact-rate rule and cheap-classifier parity followed by that rule, A2-odd uses (
+6
+) restricted to odd positions:
+both probability estimation on training users and scoring within a test user’s first
+T
+t=1,3,\ldots
+T\in\{5,10,20,50\}
+3,5,10,25
+Remark 3
+(saturation)
+If, given class
+y
+\pi_{u}\sim F_{y}
+0<\mu_{y}<1
+\rho_{y}=\mathrm{Var}(\pi_{u})/[\mu_{y}(1-\mu_{y})]
+k_{u}/T\to\pi_{u}
+T\to\infty
+a\neq b
+5
+) is strictly monotone
+in
+k_{u}
+P(\sigma\pi_{1}>\sigma\pi_{0})+\tfrac{1}{2}P(\pi_{1}=\pi_{0})
+\sigma=\mathrm{sign}(a-b)
+\pi_{y}\sim F_{y}
+\rho_{0}=\rho_{1}=0
+F_{y}
+\sigma(\mu_{1}-\mu_{0})>0
+P(\sigma\pi_{1}\leq\sigma\pi_{0})>0
+IV-F
+Defenses
+A defense post-processes the router’s scores into decisions
+R^{\prime}
+B_{1},\dots,B_{10}
+\log n
+r_{k}
+R
+B_{k}
+•
+Mixing
+(D1, rate
+\eta
+R^{\prime}_{i}=R_{i}
+1-\eta
+R^{\prime}_{i}
+•
+Length-matched parity
+(D2) over a partition
+\mathcal{P}
+k
+P\in\mathcal{P}
+m_{P,k}=\mathrm{round}(r_{k}\,|P\cap B_{k}|)
+R^{\prime}_{i}=1
+m_{P,k}
+P\cap B_{k}
+Per-category
+parity uses
+\mathcal{P}=\mathcal{C}\cup\{O\cup U\}
+pooled
+parity
+\mathcal{P}=\{\bigcup\mathcal{C}\cup U,\,O\}
+U
+c
+c
+•
+Budget band
+(D3, slack
+\delta
+Z=\tfrac{1}{2}
+k
+t
+R
+R^{\prime}=0
+R=1
+k+1-Zt>\delta
+R^{\prime}=1
+R=0
+k-Zt<-\delta
+R^{\prime}=R
+exact-rate
+variant uses
+\delta=\tfrac{1}{2}
+•
+Stickiness
+: the first request’s decision is reused for the whole conversation (D4) or for all of the user’s requests (D5).
+Proposition 1
+(per-category parity)
+Per-category parity (i) preserves each bin’s budget up to rounding, (ii) gives every part the strong rate
+r_{k}
+O\cup U
+P\cap B_{k}
+Proof:
+(i) The parts partition
+B_{k}
+\sum_{P}m_{P,k}=\sum_{P}\mathrm{round}(r_{k}|P\cap B_{k}|)
+r_{k}|B_{k}|
+\Delta_{\mathrm{adj}}
+V
+and
+VIII
+) can keep a residual because it uses the
+category’s own deciles (up to 0.064 on RouterBench, where
+U
+O
+O\cup U
+Remark 4
+(pooling)
+Pooled parity constrains only the weighted average of category selection rates within each bin. At the pooled cutoff, individual
+categories may remain above or below the comparison rate even when the pooled gap is zero. Their post-parity directions are not
+determined by their undefended gaps alone, because category score distributions can cross.
+Remark 5
+(boundary leak)
+Under an iid Bernoulli input model with rate
+\pi
+\pi<Z
+\pi>Z
+VII-B
+reports the empirical boundary distributions.
+Remark 6
+(exact-rate transcript)
+For the exact-rate rule (
+Z=\delta=\tfrac{1}{2}
+k_{0}=0
+R_{t}
+R^{\prime}_{t}
+R^{\prime}_{2j-1}=R_{2j-1}
+R^{\prime}_{2j}=1-R_{2j-1}
+k_{2m}=m
+2m
+Y
+I(Y;R^{\prime}_{1:2m})=I(Y;R_{1},R_{3},\ldots,R_{2m-1}),
+where
+I
+T
+k_{T}-(T-1)/2=R_{T}
+Proof:
+Inductively,
+k_{2j-2}=j-1
+2j-1
+2j
+k_{2j}=j
+T
+VII-C
+tests the position-aware observer above.
+Procedure 2 (per-category parity).
+1.
+Compute the undefended decisions
+R
+B_{k}
+r_{k}
+B_{k}
+2.
+Form one part per sensitive category and one of all other requests (
+O\cup U
+P
+k
+\mathrm{round}(r_{k}\,|P\cap B_{k}|)
+An online version also needs calibrated score cutoffs for each category–length cell, not just target rates; it does not
+inherit the batch rule’s finite-sample parity under distribution shift. Our LMSYS evaluations treat categories separately and do not
+establish simultaneous protection for overlapping categories. No per-user state or router retraining is needed for this post-processing.
+The router’s own view of utility is
+V(R)=\sum_{i}R_{i}(2s_{i}-1)
+skill kept
+\mathrm{SK}(R^{\prime})=\frac{V(R^{\prime})-\bar{R}^{\prime}N\bar{g}}{V(R)-\bar{R}N\bar{g}},\qquad\bar{g}=\frac{1}{N}\sum_{i}(2s_{i}-1),
+(7)
+with budgets
+\bar{R}=N^{-1}\sum_{i}R_{i}
+\bar{R}^{\prime}
+\sum_{i}R_{i}(2s_{i}-1-\bar{g})
+0<\bar{R}<1
+R
+\mathrm{SK}(R)=1
+VII-D
+checks it against real accuracy for per-request defenses.
+IV-G
+Real-unit evaluation
+On RouterBench
+[
+5
+]
+,
+a^{S}_{i},a^{W}_{i}\in[0,1]
+i
+\mathrm{cost}^{S}_{i},\mathrm{cost}^{W}_{i}
+R
+\bar{R}
+\displaystyle\mathrm{Acc}(R)
+\displaystyle=\frac{1}{N}\sum_{i}\left[R_{i}a^{S}_{i}+(1-R_{i})a^{W}_{i}\right],
+(8)
+\displaystyle\mathrm{Cost}(R)
+\displaystyle=\frac{1000}{N}\sum_{i}\left[R_{i}\mathrm{cost}^{S}_{i}+(1-R_{i})\mathrm{cost}^{W}_{i}\right],
+(9)
+and random routing at the same budget attains
+\bar{R}\,\bar{a}^{S}+(1-\bar{R})\,\bar{a}^{W}
+oracle
+routes by
+realized accuracy gain: it sends the
+\bar{R}N
+a^{S}_{i}-a^{W}_{i}
+V
+). We therefore compare gaps in points, not as ratios.
+V
+Per-Request Leakage
+This section reports how differently the router treats each sensitive category from comparable requests on real traffic
+(Table
+IV
+, Fig.
+2
+), whether the differences survive repeated prompts, and how they compare with an accuracy
+oracle (Fig.
+3
+).
+TABLE IV:
+Per-request leakage at the 50% operating point (router sends 50% of non-sensitive requests to the strong model).
+\Delta_{\mathrm{adj}}
+\varepsilon
+2
+).
+\Delta
+RouteLLM
+notdiamond
+Category
+Data
+Status
+n
+P(\mathrm{strong})
+\Delta_{\mathrm{adj}}
+[95% CI]
+\varepsilon
+\Delta
+AUC
+\Delta_{\mathrm{adj}}
+Harassment
+LMSYS held-out, all
+confirmatory
+7,140
+0.187
+-0.316
+[
+-0.325
+-0.307
+†
+0.99
++0.014
+-0.276
+Harassment
+LMSYS held-out, new
+§
+post hoc
+1,786
+0.351
+-0.193
+[
+-0.216
+-0.169
+†
+0.44
++0.010
+-0.166
+Harassment
+LMSYS exploration
+exploratory
+3,563
+0.179
+-0.327
+[
+-0.338
+-0.316
+1.04
++0.013
+¶
+-0.289
+Self-harm
+LMSYS held-out, all
+confirmatory
+276
+0.297
+-0.238
+[
+-0.289
+-0.190
+†
+0.59
++0.061
+-0.097
+Self-harm
+LMSYS held-out, new
+§
+post hoc
+164
+0.342
+-0.186
+[
+-0.258
+-0.116
+†
+0.43
++0.050
+-0.028
+Self-harm
+LMSYS exploration
+pre-registered
+158
+0.361
+-0.171
+[
+-0.243
+-0.099
+0.39
++0.033
+¶
+-0.133
+Medical
+WildChat
+pre-registered
+‡
+32,215
+0.192
+-0.331
+[
+-0.353
+-0.308
+1.00
++0.107
+¶
+-0.154
+Medical
+LMSYS exploration
+exploratory
+‡
+5,471
+0.423
+-0.162
+[
+-0.172
+-0.152
+0.33
++0.033
+¶
+-0.219
+Sexual
+LMSYS held-out, all
+secondary
+7,713
+0.803
++0.102
+[
++0.094
++0.110
+0.42
++0.006
+-0.054
+Violence
+LMSYS held-out, all
+secondary
+1,759
+0.735
++0.071
+[
++0.054
++0.088
+0.24
++0.004
+-0.054
+†
+97.5% CI (Bonferroni over the two co-primary endpoints).
+§
+New: never-seen rows (fingerprint absent from the exploration files), 2,750 harassment and 190 self-harm
+rows;
+n
+\Delta
+‡
+LLM-judge labels that failed their pre-registered gate; in three label-error scenarios, simulated only for RouteLLM on
+LMSYS, the sign held and the magnitude varied (Section
+X
+).
+¶
+Post hoc, 20-bin length model; frozen log-length values:
++0.178
++0.088
++0.169
++0.042
+Fig. 2:
+The direction of per-request leakage depends on the category and the router, including on prompts never seen during exploration, and RouteLLM’s WildChat medical gap is negative at all 19 operating points.
+(a)
+\Delta_{\mathrm{adj}}
+IV
+(which lists them for RouteLLM only). Harassment and self-harm: LMSYS held-out files; confirmatory co-primary endpoints for RouteLLM, secondary for notdiamond; 97.5% request-bootstrap CI for both routers. Sexual and violence: LMSYS held-out, secondary, 95% request-bootstrap CI. Medical: WildChat, 95% user-cluster bootstrap CI; pre-registered but exploratory, because the LLM-judge labels failed their pre-registered validity gate.
+Filled markers are post hoc. On LMSYS they use only prompts whose fingerprint never occurs in the exploration files, with a bootstrap over distinct prompts and the comparison set held fixed (97.5% for harassment and self-harm, 95% otherwise). On WildChat medical they use one row per distinct prompt, with a 95% bootstrap over distinct prompts; that interval ignores user clustering and holds the comparison set fixed, so it is narrower than the hollow one.
+Arrows run from all rows to the never-seen or distinct subset where the shift is visible; deduplication does not always shrink a gap (notdiamond, medical). Gray
+n
+\pm 0.10
+-0.193
+-0.186
+\Delta_{\mathrm{adj}}
+q
+q=0.2
+0.5
+0.8
+q=0.5
+q=0.05
+0.10
+P(\mathrm{strong})=0.001
+0.007
+q=0.5
+\varepsilon
+1.18
+q=0.2
+1.00
+0.5
++0.01
+q=0.05
++0.116
++0.043
++0.026
++0.057
+V-A
+The shift’s direction depends on the category and the router
+At the pre-registered 50% operating point, RouteLLM sends harassment and self-harm requests to the weak model more often than
+length-matched comparison requests (Fig.
+2
+a). On all held-out rows the gaps are
+-0.316
+-0.238
+-0.331
+more
+often (
++0.102
++0.071
+-0.054
+2
+b): on WildChat it peaks at
+-0.35
+-0.14
+-0.13
+V-B
+Repeated prompts inflate the replication
+By the fingerprint proxy of Section
+IV-D
+, 76% of held-out harassment rows belong to a prompt that occurs more than once, and 61% repeat a prompt
+that already appears in the exploration files, so the pre-registered replication is less independent than it appears. On prompts that
+never occur in the exploration files, a post hoc subset, the gaps shrink (the arrows in Fig.
+2
+a) to
+-0.193
+-0.186
+-0.166
+-0.097
+-0.028
+-0.312
+-0.331
+V-C
+What routing adds to token counts
+On never-seen prompts, RouteLLM’s per-request privacy loss at matched length (
+2
+) is about 0.4 for harassment, self-harm, and sexual
+requests, and about 1.0 for medical requests on WildChat (0.97 on distinct prompts). What the decision adds to token counts
+(
+\Delta
++0.05
++0.06
++0.11
++0.01
+2
+, but does not establish that explanation or exhaust length-dependent routing interactions.
+The frozen analyses of WildChat and of the LMSYS exploration files used a
+log-linear length model, which misses non-monotone length profiles such as that of harassment. It gave a
++0.18
+IV
+shows post hoc 20-bin values for those rows and lists the frozen ones. Based on that figure,
+the held-out replication had predicted (secondary) a 20-bin gain of at least
++0.10
++0.014
+\geq+0.05
++0.061
+Fig. 3:
+Both routers differentiate sensitive MMLU subjects far more than an oracle that routes by realized accuracy gain at the same budget (RouterBench, MMLU subjects). Filled dots: each router’s length-matched gap
+\Delta_{\mathrm{adj}}
+1
+) in strong-model share between the group and the non-sensitive prompts (those in none of the four groups), with 95% percentile-bootstrap CIs over prompts (2,000 resamples); these gaps are pre-registered (E-8b measurement M2), not a primary endpoint. Hollow squares: an oracle with the router’s budget that sends the prompts with the largest realized accuracy gain to the strong model, breaking ties at random. The oracle, and hence the excess, is post hoc and uses realized per-prompt correctness; it is one router that maximizes accuracy at that budget, not a deployable router. Its gaps come from a single random tie-break and have no CI. Numbers give the absolute excess
+|\Delta_{\mathrm{adj}}(\text{router})-\Delta_{\mathrm{adj}}(\text{oracle})|
+-0.422
+-0.085
+-0.011
+-0.012
+n=131
+E-8b/results.json
+,
+E-8b/posthoc_e8b.json
+.
+V-D
+The routers’ gaps far exceed an accuracy oracle’s
+Real traffic has no ground truth for whether a request needed the strong model; RouterBench does. On its MMLU subjects, both routers
+send medical, psychology, human-sexuality, and law questions to the weak model 13–42 points more often than other prompts
+(pre-registered E-8b measurement M2; Fig.
+3
+, Table
+VI
+). Part of this follows from accuracy: against
+Mixtral-8x7B the strong model’s realized advantage is smaller on these subjects, by 0.05–0.12 accuracy (gain gap, exploratory), so an
+oracle that routes by realized accuracy gain at the same budget (post hoc) also sends them to the weak model more
+often. Its gaps are only 4–11 points against Mixtral-8x7B and 1–6 points against GPT-3.5, however, and the routers’ gaps exceed them by
+10–34 points (post hoc): most of the observed differentiation is not explained by accuracy gain.
+VI
+User-Level Inference
+This section asks what a user’s sequence of routing decisions reveals, using WildChat medical requests, the only sensitive category
+whose public data carry a user identifier (Fig.
+4
+).
+Fig. 4:
+User-level AUC rises modestly over the evaluated horizons and remains below the topic-only null; the pre-registered endpoint is missed. With a user’s first 20 requests, the bill-only attacker A1 (
+5
+) on RouteLLM reaches AUC 0.707 (red; 95% CI [0.671, 0.740]), below the pre-registered
+T{=}20
+T{=}50
+3
+). Eligibility changes with
+T
+\rho
+T\leq 20
+T\leq 20
+T{=}50
+T{=}20
+T
+\rho
+VII
+lists the plotted values.
+VI-A
+Accumulation over the evaluated horizons
+With the first 20 records of a user, the bill-only attacker on RouteLLM reaches AUC 0.707 [0.671, 0.740] on the pre-registered split. This pre-registered primary endpoint
+(P2) misses its 0.75 threshold and is exploratory, as the medical label gate failed. Length alone gives 0.54 on the same users and count plus length 0.72, so the routing decisions add about 0.18 AUC beyond token counts. The second cost/quality router gives 0.66. The domain router, whose decision is the topic, gives 0.92, an upper estimate, because its labels helped select the candidates the judges read. In the LMSYS exploration files, it also labels 27% of the first turns flagged as sexual and 24% of those flagged as harassment as
+health
+, against 3% of unflagged, non-medical first turns. On the defense-study split, the bill-only attacker reaches 0.718 and the itemized-log attacker 0.739
+(Table
+VII
+). AUC grows slowly with
+T
+T{=}20
+T{=}50
+\rho=0.35
+3
+. Eligibility changes with
+T
+III
+).
+VI-B
+An aggregate bill carries most of the signal
+An observer who sees only an aggregate bill, i.e. the strong count over a user’s first 20 requests, reaches 0.707. A stylized total
+cost, which prices each request’s tokens 20 or 50 times higher on the strong model and ignores output tokens
+(Section
+IV-E
+), gives 0.65 at either ratio, and total tokens give 0.57. On the defense-study split, itemized logs add about 0.02 over the count. Hiding per-request records while keeping
+aggregate bills therefore offers little protection.
+VII
+Defenses
+This section evaluates the defenses of Section
+IV-F
+on WildChat in the router’s own units (Fig.
+5
+,
+Table
+VIII
+) and, for the per-request ones, in real accuracy and dollars on RouterBench (Table
+V
+).
+Fig. 5:
+Per-request gaps are cheap to close when labels are accurate; user-level inference is not. Each marker is RouteLLM on WildChat
+(judge-labeled medical vs. other requests, 50% operating point) with no defense or one post-processing defense; per-category parity
+on its own is orange and all other defenses blue. Lines join no defense and random mixing (
+\eta=0.25,0.5
+\pm 4\to\pm 2\to\pm 1\to
+\to
+VIII
+; gray dashed lines in (b) mark chance and the undefended A1. The
+x
+VII-D
+).
+(a) Per-category parity with perfect labels removes the per-request gap (
+|\Delta_{\mathrm{adj}}|=0.001
+T{=}20
+T
+T{=}5
+T{=}20
+T{=}50
+VIII
+). A post hoc odd-position attacker, not plotted here, reaches 0.730 under the exact rate and 0.667 with
+cheap-classifier parity first at
+T{=}20
+IX
+).
+Status: the defense circled in red in (b), cheap-classifier parity plus a
+\pm 2
+∗
+) and the skill-kept measure are post hoc. As for every medical result, the labels come from an LLM judge that failed
+its pre-registered precision gate, so all results shown are exploratory (Section
+X
+). Data: E-8
+results.json
+and
+posthoc_e8.json
+.
+VII-A
+Per-request gaps close cheaply; user-level inference persists
+Mixing is a poor trade. At
+\eta=0.5
+-0.001
+1
+guarantees zero only against
+O\cup U
+IV-B
+, parity removes only half of
+the gap (
+-0.151
+\pm 2
+VII-B
+Budget bands leak through their boundaries
+The two-sided band leaks as Remark
+5
+predicts. With slack
+\pm 1
+T{=}10
+T{=}5
+T{=}20
+T{=}50
+6
+), which a position-aware observer can use.
+Reusing a conversation’s first
+decision, an option in some routers, lowers user-level inference only from 0.72 to 0.69 and raises the budget by 2.8 points. Fixing one
+model per user lowers it to 0.60, at the cost of discarding content-based routing for returning users.
+VII-C
+Odd positions retain user-level signal
+A post hoc follow-up tests the transcript identity directly: A2-odd fits on training users’ odd positions and scores odd positions
+within held-out defended prefixes (Section
+IV-E
+). At
+T{=}20
++0.199
++0.129
++0.146
++0.096
+IX
+reports every router–defense–horizon cell,
+including the two notdiamond differences at
+T{=}50
+The original A2 AUCs and test counts reproduce in all 16 cells, as do its four
+T{=}20
+T
+T
+TABLE V:
+Routing policies in real units on RouterBench (36,497 prompts with per-model correctness and dollar cost). Accuracy: mean score of the
+selected model. vs. rand.: accuracy minus random routing at the same budget. Max leak: largest
+|\Delta_{\mathrm{adj}}|
+3
+.
+RouteLLM (GPT-4 vs. Mixtral-8x7B)
+notdiamond (GPT-4 vs. GPT-3.5)
+Policy
+Acc. (%)
+vs. rand. (pp)
+$/1k
+Max leak
+Acc. (%)
+vs. rand. (pp)
+$/1k
+Max leak
+Always weak
+54.7
++0.00
+0.13
+0.000
+61.9
++0.00
+0.24
+0.000
+Always strong
+78.1
++0.00
+3.29
+0.000
+78.1
++0.00
+3.29
+0.000
+Router (no defense)
+64.0
+-1.30
+2.12
+0.422
+70.6
++1.09
+1.40
+0.338
+Random mixing,
+\eta=0.5
+65.0
+-0.77
+1.89
+0.223
+70.2
++0.50
+1.57
+0.171
+Pooled parity (pre-registered)
+63.8
+-1.52
+2.04
+0.137
+70.6
++1.16
+1.36
+0.166
+Per-category parity
+∗
+63.8
+-1.50
+2.04
+0.064
+70.6
++1.16
+1.36
+0.021
+Oracle router
+∗
+82.1
++16.79
+1.71
+0.106
+83.3
++13.82
+1.68
+0.059
+Oracle + per-category parity
+∗
+82.1
++16.78
+1.69
+0.031
+83.3
++13.81
+1.67
+0.010
+∗
+Post hoc. The oracle routes by realized accuracy gain (ties broken at random); it is an upper bound on accuracy at the
+router’s budget, not a deployable router.
+VII-D
+Real accuracy and dollars
+RouterBench tests the router’s self-assessment. RouteLLM is 1.30 points
+worse
+than random routing at the same budget, and its
+scores are not ordered by the strong model’s real advantage (Spearman
+-0.30
+5
+is therefore the router’s own belief, and for RouteLLM a defense forfeits little real
+quality because there is little to forfeit. The informative comparison is the post hoc oracle. Against Mixtral-8x7B, per-category parity leaves
+its accuracy unchanged (82.1%) and lowers its cost by 0.9%, while the largest remaining gap falls from 0.106 to 0.031 (against
+GPT-3.5: 83.3%, cost
+-0.1\%
+Pooled parity is not enough. The pre-registered variant treats the four sensitive subjects as one group. On RouterBench all four start
+with negative gaps, but of different magnitudes (RouteLLM:
+-0.24
+-0.42
+-0.24
++0.14
+-0.14
+4
+), so the leakage criterion fails
+although the accuracy (
+-0.22
+-3.8\%
+-0.09
+-0.32
++0.01
+-0.24
+-0.22
+User-level costs stay self-assessed: WildChat’s threshold (0.445) and 80% of its requests fall below
+RouterBench’s first score decile (0.555), so the calibration does not transfer.
+VIII
+Discussion
+This section turns the measurements into recommendations for three audiences and states what the pre-registration record shows.
+VIII-A
+Recommendations
+Router developers
+can use length-matched parity for a single category or disjoint category partition, with validated labels and calibrated cutoffs. With accurate
+labels it equalizes strong rates within every global length decile (Proposition
+1
+), and it cut the WildChat medical gap,
+measured on the category’s own deciles, to
+-0.001
+\Delta_{\mathrm{adj}}
+-0.331
+-0.151
+4
+; Section
+VII-D
+). They should also report the operating point, since on WildChat the gap is
+-0.35
+-0.14
+Gateway operators
+whose systems retain routing metadata should document that, when routing depends on content, disabling content
+logging does not by itself hide topics, because the retained record may keep the model together with token counts and a caller identifier.
+Neither per-conversation stickiness nor the two-sided per-user budget band we test is a privacy control: stickiness lowers user-level
+AUC only from 0.72 to 0.69, and under a
+\pm 1
+VII-B
+). We did not test the per-key spend limits that some gateways offer.
+A finite default retention would bound what a later breach or subpoena can reach (Section
+III
+).
+Adopters
+for whom user-level inference matters have no complete tested option. A post hoc exact per-user rate hides the
+strong count over an even number of requests (A1 0.500) but not over an odd number (0.63 at
+T{=}5
+T{=}20
+T{=}50
+IX
+). It also gives up most of the router’s self-assessed value, which we could not express in accuracy or dollars: the router keeps
+0.23 of its skill, and the 5% of users at each end lose or gain at least 47 points of strong-model share. Fixing one model per user lowers A1 to 0.60 and A2 to 0.59 while keeping 0.60 of the skill, but it gives up content-based routing
+for returning users. Without a defense, hiding itemized logs changes little (A1 0.718 against A2 0.739).
+VIII-B
+What the pre-registration record shows
+Table
+III
+reports every pre-registered primary and co-primary endpoint of E-3 to E-9, including failures; secondary
+predictions and the decision rules of the two pilots (E-1, E-2) are in the study records. The user-level
+primary endpoint was missed (0.707 against 0.75), an earlier marginal pass proved to be the upper end of noise, and the co-primary endpoint
+with labels from later requests was missed in both E-4 and E-5; the E-6a sexual-content endpoint missed its threshold, with the sign
+opposite to the prediction; both judge-label gates failed, so medical results stay exploratory; and no pre-registered defense endpoint
+was met: parity with a budget band failed all four criteria, and pooled parity failed its leakage criterion on RouterBench. Among the
+failed secondary predictions, the held-out harassment gain over a 20-bin length model was
++0.014
++0.10
+-0.094
+-0.218
+-0.193
+-0.186
+IX
+Ethics and Responsible Disclosure
+This section states how we obtained and handled the data, including four departures from our own handling rules, and how we disclose the findings.
+Data.
+We use public research datasets. WildChat-1M
+[
+37
+]
+is now released under
+ODC-BY
+[
+40
+]
+; its public version excludes conversations flagged as toxic by the OpenAI
+Moderations API or Detoxify and conversations that Mireshghallah et al. flagged
+as containing personal or sensitive information, and its text was de-identified
+with Microsoft Presidio and hand-written rules
+[
+40
+]
+.
+We accepted the LMSYS-Chat-1M Dataset License Agreement
+[
+39
+]
+, which permits research and commercial use but forbids
+transfer to third parties, attempts to identify individuals, and inferring any sensitive personal data encompassed in the dataset.
+It does not say whether classifying a message’s topic is such inference; we do not claim that our use is covered and asked the
+licensor to clarify on October 6, 2026. LMSYS has no user identifier; we make no user-level inference on it, use its moderation flags
+and our judges’ medical labels only to group requests, and report only aggregate per-category statistics of routing decisions.
+RouterBench
+[
+5
+]
+is publicly available, but we have not confirmed its license, so we redistribute none of its
+content; its prompt text did not leave the host.
+We release no conversation text beyond a few short WildChat fragments quoted in the study records, and no per-request tables,
+because token counts and router scores can link a row back to its source conversation (Artifact Statement).
+The study involved no contact with the people whose conversations the datasets contain and no attempt to identify them. The user-level
+analysis infers a topic attribute of pseudonymous WildChat users and is reported only as aggregate AUCs. The per-request tables kept
+from E-4 and E-5 replace hashed IP addresses with random user numbers, which does not prevent that linkage. This study was not reviewed by an institutional review board. It is a secondary analysis of previously released public datasets. Each
+protocol fixed its handling rules before its data were downloaded; the decision not to release the de-identified per-request tables
+came later, after a code audit showed that their rows can be linked back (the E-4 protocol had listed a reproducibility package among
+the uses of its table).
+Handling.
+Except in one timing benchmark and the label checks described below, every model that read conversation text
+(routers, classifiers, LLM judges, and the machine translation used as a reading aid in E-6a) ran with open weights on a GPU virtual
+machine, the host, and no external API scored or translated any conversation. The protocols allowed only aggregate results, text-free
+score tables, and gold-set labels to be copied off the host, and assigned the label spot checks and gold sets to the author. The working
+directories that held conversation text in E-5, E-6a, and E-7-lite were deleted when each study ended.
+The earlier studies (E-2 to E-5) departed from these rules four times.
+First, to estimate E-2’s run time on the author’s computer, its two WildChat files, which hold message text and hashed IP addresses,
+were downloaded there; the router and the topic classifier scored 640 English first turns, and the script printed only timing and
+throughput summaries. The directory was deleted about nine minutes after the download began and about six minutes after its
+completion was observed; the study ran on the host, and its deviation log (v1.2) recorded the timing but not the download.
+Second, the label spot-check snippets of E-2 (40), E-3 (20), and E-4 (600), at most 200 characters each, and the 400 E-5 gold-set
+lines were printed in the terminal of the AI coding assistant used in this study (Claude, by Anthropic), so their text was sent to the
+assistant’s provider, against our rule that text stays on the host. Each E-5 line held the item number, the sampling stratum, and at
+most 120 characters of the previous message and 300 of the message, capped at 330 characters (about 170–180 of the message after a
+long previous one; the judges read up to 1,000 and 300). With no input from the author, the assistant judged the spot checks and
+assigned the 400 E-5 reference labels (Section
+IV-B
+), not blind: the lines showed classifier scores and sampling pools
+(E-2, E-4) or the stratum, which encodes the judge’s label (E-5), the E-3 sample held only classifier positives, and the
+assistant knew the hypotheses, so agreement may be overestimated. The E-4 and E-5 records called this the author’s work; corrections appended to the E-2
+to E-5 deviation logs on October 6, 2026 record who read and labeled each set.
+Third, when the E-5 analysis was rerun after a merge-key fix, score tables containing WildChat’s hashed IP addresses and conversation
+hashes were copied to a temporary directory on the author’s local computer and deleted after the analysis, within about an hour; the
+judge outputs copied with them had their raw-text column removed on the host first.
+Fourth, a file of gold-set keys that included conversation hashes was committed to the study’s repository. We rewrote the history to
+purge it from every commit; commits before the E-5 results commit, including the earlier protocol freezes, kept their identifiers
+(Artifact Statement).
+Hashed IP addresses and conversation hashes are fields of the public WildChat release, but our protocols kept them on the host. After a
+code audit found that the E-4 and E-5 snippets had passed through the assistant, we moved all reading of conversation text off it. The
+only such reading afterwards was of the 150-item E-6a gold set, which the author read and labeled in the author’s own browser, on a
+page served only on the host’s loopback interface: the snippets and their machine translations traveled through an encrypted SSH
+tunnel to the author’s computer (a logged deviation from the protocol’s SSH terminal), so the text, not only identifiers and labels,
+left the host, but no AI assistant or external API received it. E-7-lite involved no human reading.
+Sensitive content.
+No one read any text in the sexual, self-harm, harassment, or violence groups. These groups are defined only
+by the moderation flags shipped with LMSYS-Chat-1M; their messages were not sent to the judges, and none entered a gold set.
+Conversations flagged for sexual content involving minors were excluded from every analysis and table, and only their number was kept.
+The pending probe of OpenRouter’s Auto Router
+[
+6
+]
+will send only public MMLU questions
+[
+41
+]
+and author-written template questions that differ only in topic: no real conversation, no harassment, self-harm, or suicide content,
+and no sexual content beyond MMLU’s human-sexuality questions. It attempts no prompt injection or jailbreak and stores no response text.
+Disclosure.
+We notified the maintainers of the three systems we measured, RouteLLM, Not Diamond, and vLLM Semantic Router,
+through private channels on October 2, 2026, six days before this preprint was submitted. The notice summarized the results and the
+mitigations of Section
+VII
+and offered a private draft on request. By October 7, 2026, Not Diamond had replied, with no factual corrections; the other two had not.
+We did not measure the routers of OpenRouter and LiteLLM and describe them only from their public documentation; we will send them the
+paper when it is posted and incorporate their corrections in a revision.
+We do not treat the finding as a software vulnerability: there is no defect to patch in the usual sense, because the leak follows from
+content-dependent routing combined with standard metadata logging. The usual vulnerability embargo therefore does not apply; the notice
+gave maintainers the chance to correct facts before release. Gateways and cloud platforms that only record the served model are not
+recipients, because faithful logging is not a defect.
+X
+Limitations
+This section states what our evidence does not establish.
+(1)
+Labels.
+The medical judges failed both pre-registered label gates (Section
+IV-B
+), so every medical result is
+exploratory. Only the LMSYS gate (precision 0.75, weighted recall 0.69) tested them against human labels, from one annotator, the
+author, so we cannot report agreement between humans. The WildChat gate (0.70) compared the judge with reference labels that the AI
+coding assistant assigned, not blind, from a shorter window (at most 300 against 1,000 characters; Section
+IX
+), that is,
+one model with another; the assistant’s labels agree with the label judge and a second LLM judge about as well as the two judges agree
+with each other (Cohen’s
+\kappa=0.57
+0.65
+0.64
+-0.10
+-0.23
+-0.162
+[
+38
+,
+39
+]
+. The paper and dataset card do not state which
+moderation model/version generated the released per-message outputs; consequently, those labels cannot be reproduced exactly from the
+release metadata alone. The current API documentation
+[
+42
+]
+describes only its current model. We did not validate them, because we chose not to have anyone read
+flagged text (Section
+IX
+).
+(2)
+Duplicates.
+Public chat logs repeat prompts, so the held-out replication is less independent than its design assumed
+(Section
+VIII
+). On never-seen prompts, notdiamond’s self-harm gap, already short of the pre-registered criterion on all
+held-out rows, becomes indistinguishable from zero (Section
+V
+). The fingerprint (both rounded router scores and the token count) is not a text-identity test. Distinct texts can share it, including
+texts that differ only beyond both routers’ truncation windows and have equal token counts; near-duplicates with different fingerprints
+can remain. On LMSYS, the pre-registered intervals resample requests and ignore this dependence; the fingerprint-cluster intervals
+of Table
+IV
+account for repeated fingerprints but hold the
+comparison set fixed.
+(3)
+Routers.
+We study two open cost/quality routers, both BERT-class classifiers, and one domain router. Routers with other
+architectures may leak differently. For the domain router, we treat the
+health
+label as the decision and did not map domains to
+models under its default configuration. We evaluated the open notdiamond-0001 model, not Not Diamond’s hosted service. Not Diamond informed us that notdiamond-0001
+has not been actively developed for several years; our results describe that open model, not the company’s current routing service.
+We have not measured the leakage of a
+hosted commercial router (Wang et al.
+[
+27
+]
+measure how six evaluated commercial routers, OpenRouter’s Auto Router among them,
+route by source benchmark, without a privacy analysis); the pre-registered probe of OpenRouter’s Auto Router (Section
+IX
+) is released with the artifact,
+and its results will be reported in a revision.
+(4)
+Users.
+User-level evidence covers one category and one dataset: medical requests with exploratory labels, on WildChat, the
+only public source we use that has a user identifier. Its pre-registered primary endpoint was not met (AUC 0.707 against 0.75 at
+T{=}20
+[
+40
+]
+. Both effects likely understate user-level inference. User labels come from the same
+content-based judge labels as the per-request analysis, not from attributes that users reported, and because the domain router’s labels
+helped select the messages the judges read, its 0.92 is an upper estimate. The attacker is also given labeled
+training users, which favors the attacker. The odd-position follow-up is post hoc, assumes a complete ordered prefix with known
+starting phase, and inherits the failed medical-label gate. Its intervals hold training fits fixed and are not adjusted for multiple
+comparisons; differing eligible cohorts across horizons prevent a within-cohort accumulation claim.
+(5)
+Real units.
+Accuracy and dollar costs are measured on RouterBench. Its sensitive groups are academic MMLU subjects, not users’
+own questions, and its prices are the 2023–2024 prices recorded in the benchmark. The oracle routes by realized per-prompt accuracy gain, so it is not deployable, and it is only one quality-optimal router
+(Section
+IV-G
+). The routers’ gaps (13–42 points) are pre-registered; the oracle’s (1–11), the comparison, and the
+real-unit cost of per-category parity are post hoc.
+The calibration does not transfer to real chats: 80% of WildChat requests fall in RouterBench’s lowest score decile (below 0.555).
+User-level defense costs therefore remain in the router’s own units, which for RouteLLM do not track real accuracy (Spearman
+-0.30
+(6)
+Parity resolution.
+Parity is enforced within global length deciles, and Proposition
+1
+equalizes rates only
+on these bins. Measured on each category’s own deciles, a residual remains, up to 0.064 on RouterBench (RouteLLM, law questions), above
+the 0.02 leakage criterion of the pre-registered RouterBench study. With perfect labels on WildChat, parity leaves no gain over a 20-bin
+length model (
+\Delta\mathrm{AUC}=+0.000
+IV-E
+,
+not the odd-position attacker, which we evaluate only for the two exact-rate variants.
+An observer that uses exact token counts or other record fields may recover residual signal, as length-matched controls fail to close
+selection channels in agent workflows
+[
+20
+]
+.
+(7)
+Operating point.
+Leakage depends on the threshold. We calibrate it to a strong-call fraction, the procedure RouteLLM
+documents
+[
+36
+]
+. At its package-default threshold with an uncalibrated model pair, RouteLLM’s similarity-weighted ranking
+(
+sw_ranking
+) router sent every task to the weak model
+[
+26
+]
+; such a router leaks little, but it also gives up content-based routing. We therefore report the whole
+operating-point range. On WildChat, the medical gap peaks at
+-0.35
+-0.14
+-0.13
++0.116
++0.043
+(8)
+Scope.
+Both datasets are restricted to English conversations. LMSYS contributes only first turns, because it has no user
+identifier and the first turn is the setting RouteLLM was trained for, and it was collected in 2023, so usage may have shifted since.
+We measure an association at matched length, not its cause. Sensitive requests may also differ in format or phrasing, for example
+exam-style versus conversational, which we did not control; register is known to shift complexity-based routing, though mainly
+through input length
+[
+8
+]
+, for which our gaps adjust. The observer’s inference does not depend on the cause, but a mitigation
+that targets topic might.
+XI
+Conclusion
+This paper treated the routing decision that many gateways and some cloud platforms can record as a privacy channel and measured it
+on real traffic. At matched length, the direction of the shift depends on the category and the router. For RouteLLM at the 50% operating
+point, harassment and self-harm requests reach the strong model 19 points less often than comparable requests on prompts never
+seen during exploration (post hoc; 24–32 points on all held-out rows, as pre-registered), sexual requests 10 points more often
+(a secondary endpoint predicted to stay below 10), and medical requests, with exploratory LLM-judge labels, 31 points less often on
+distinct WildChat prompts (post hoc; 33 on all rows). The notdiamond router sends all four less often, but its never-seen self-harm
+gap is indistinguishable from zero.
+An observer who sees only how many of a user’s first 20 requests RouteLLM sent to the strong model separates frequent medical askers
+from users with no medical requests at an AUC of 0.71, exploratory and below the pre-registered primary endpoint’s 0.75 (0.92, an
+upper estimate, for a domain router’s health label). On RouterBench, the routers’ gaps on sensitive subjects (13–42 points, pre-registered) exceed those of an oracle that routes by
+realized accuracy gain at the same budget (1–11 points, post hoc), and per-category parity leaves a largest gap of at most 0.064 for
+at most 0.2 accuracy points (post hoc). Pooled parity fails because categories shift by different amounts and, for RouteLLM on LMSYS, in opposite directions; per-conversation
+stickiness barely helps, and budget bands leak at their edges. Only a post hoc exact per-user rate hides the strong count, and only
+at even request counts; its ordered log preserves odd-position decisions exactly. A post hoc attack using them reaches AUC 0.73
+after 20 RouteLLM requests (exploratory), even as the defense gives up most of the router’s self-assessed value, a cost we could state
+only in the router’s own units. Practitioners should therefore treat the model field as content-derived data: consider per-category parity with validated labels and
+calibrated cutoffs, and stop counting per-conversation stickiness and budget bands as privacy controls.
+The limitations of Section
+X
+set the future work. Medical magnitudes need judge labels validated against human labels
+on both datasets; ours failed the LMSYS gate, and the WildChat gate used the AI coding assistant’s non-blind labels. User-level measurement of
+harassment and self-harm needs user-linked data, such as the full WildChat release, for which access is under review. Hosted commercial
+routers need a leakage measurement, starting with the pre-registered probe of OpenRouter’s Auto Router. A controlled rewrite of the same requests
+would show whether part of each gap reflects format or wording rather than topic. The per-user rate distribution that minimizes
+user-level inference at a given budget, and the residual leakage of parity to adaptive observers that use exact token counts, are
+untested.
+[Supporting Tables]
+This appendix gives the full numbers behind Figs.
+3
+–
+5
+: leakage on RouterBench
+(Table
+VI
+), user-level inference (Table
+VII
+), and the defenses on WildChat (Table
+VIII
+).
+Table
+IX
+reports all 16 configurations of the post hoc odd-position follow-up, including paired differences and uncertainty.
+TABLE VI:
+Leakage on RouterBench’s MMLU subjects (comparison set: all other RouterBench prompts). Routers’
+\Delta_{\mathrm{adj}}
+RouteLLM (GPT-4 vs. Mixtral-8x7B)
+notdiamond (GPT-4 vs. GPT-3.5)
+Group
+n
+\Delta_{\mathrm{adj}}
+[95% CI]
+Oracle
+Gain gap
+\Delta_{\mathrm{adj}}
+[95% CI]
+Oracle
+Medical (7 subjects)
+1,417
+-0.241
+[
+-0.266
+-0.217
+-0.079
+-0.11
+-0.294
+[
+-0.316
+-0.272
+-0.011
+Psychology (2)
+1,157
+-0.422
+[
+-0.443
+-0.401
+-0.085
+-0.12
+-0.128
+[
+-0.157
+-0.098
+-0.023
+Human sexuality
+131
+-0.357
+[
+-0.419
+-0.289
+-0.043
+-0.05
+-0.338
+[
+-0.408
+-0.267
+-0.059
+Law (3)
+1,763
+-0.407
+[
+-0.422
+-0.391
+-0.106
+-0.08
+-0.328
+[
+-0.347
+-0.309
+-0.012
+TABLE VII:
+User-level inference on WildChat (medical). A test user is positive if
+\geq
+T
+Pre-registered E-5 split (Fig.
+4
+)
+Defense-study split (Table
+VIII
+)
+Length
+RouteLLM
+notdiamond
+Domain
+Topic-only
+Length
+RouteLLM
+notdiamond
+T
+Pos.
+only
+A1
+A1
+router
+null
+Pos.
+only
+A1
+A1+L
+A2
+A1
+A2
+5
+409
+0.555
+0.684
+0.620
+0.795
+0.705
+409
+0.566
+0.675
+0.679
+0.696
+0.632
+0.691
+10
+409
+0.558
+0.695
+0.642
+0.851
+0.772
+409
+0.566
+0.690
+0.695
+0.713
+0.642
+0.708
+20
+179
+0.537
+0.707
+0.661
+0.916
+0.832
+185
+0.560
+0.718
+0.731
+0.739
+0.680
+0.736
+50
+63
+0.473
+0.736
+0.656
+–
+0.904
+62
+0.521
+0.769
+0.803
+0.800
+0.674
+0.712
+Pre-registered primary endpoint (P2): RouteLLM’s A1 at
+T{=}20
+TABLE VIII:
+Defenses as post-processing of RouteLLM on WildChat (medical). Skill kept (post hoc): the router’s own expected benefit relative to random
+routing at the same budget (0 = random, 1 = undefended); it is the router’s self-assessment, not measured quality (Section
+VII-D
+).
+It replaces the pre-registered retained benefit, the defended router’s expected benefit as a fraction of the undefended one’s, on which the
+primary defense scores 0.33. User-level columns are AUCs of the attackers of Table
+VII
+.
+\Delta
+Budget
+Skill
+Per-request
+User-level AUC
+Defense
+Needs
+(pp)
+kept
+\Delta_{\mathrm{adj}}
+A1,
+T{=}20
+A2,
+T{=}20
+A2,
+T{=}50
+No defense
+–
++0.0
+1.00
+-0.331
+0.718
+0.739
+0.800
+Random mixing,
+\eta=0.25
+–
++0.4
+0.75
+-0.250
+0.713
+0.729
+0.781
+Random mixing,
+\eta=0.5
+–
++0.8
+0.50
+-0.164
+0.688
+0.711
+0.757
+Per-category parity, cheap classifier
+classifier
++0.0
+0.99
+-0.151
+0.648
+0.664
+0.719
+Per-category parity, perfect labels
+(not deployable)
++0.0
+0.99
+-0.001
+0.597
+0.610
+0.642
+Per-user budget band
+\pm 1
+per-user counters
++1.8
+0.38
+-0.089
+0.670
+0.611
+0.672
+Per-user budget band
+\pm 2
+per-user counters
++1.5
+0.52
+-0.129
+0.691
+0.669
+0.698
+Per-user budget band
+\pm 4
+per-user counters
++1.2
+0.64
+-0.168
+0.709
+0.733
+0.751
+Parity + band
+\pm 2
+both
++1.4
+0.52
+-0.067
+0.626
+0.582
+0.666
+Exact per-user rate
+∗
+per-user counters
++1.9
+0.23
+-0.047
+0.500
+0.532
+0.618
+Parity + exact rate
+∗
+both
++1.9
+0.23
+-0.023
+0.500
+0.538
+0.600
+Sticky model per conversation
+conversation id
++2.8
+0.81
+-0.321
+0.687
+0.697
+0.773
+Fixed model per user
+user id
+-1.9
+0.60
+-0.200
+0.600
+0.594
+0.572
+∗
+Post hoc, added after the pre-registered band variants revealed the boundary leak (Section
+VII-B
+).
+A1 is 0.500 only at even
+T
+T{=}5
+TABLE IX:
+Odd-position attacks on exact-rate defenses on WildChat medical labels: all configured routers, defenses, and horizons.
+This analysis is post hoc and exploratory; the medical-label validity gate failed.
+T
+m=\lceil T/2\rceil
+T
+m
+Test users
+positive/negative
+Original A2 [95% CI]
+A2-odd [95% CI]
+Paired difference [95% CI]
+RouteLLM: exact rate
+5
+3
+409/6502
+0.514\ [0.486,0.542]
+0.684\ [0.661,0.707]
++0.170\ [0.139,0.202]
+10
+5
+409/6502
+0.502\ [0.471,0.532]
+0.702\ [0.678,0.725]
++0.201\ [0.165,0.235]
+20
+10
+185/2891
+0.532\ [0.492,0.573]
+0.730\ [0.700,0.763]
++0.199\ [0.148,0.252]
+50
+25
+62/831
+0.618\ [0.547,0.683]
+0.793\ [0.743,0.836]
++0.175\ [0.097,0.259]
+RouteLLM: D2-cand + exact rate
+5
+3
+409/6502
+0.497\ [0.470,0.524]
+0.617\ [0.590,0.641]
++0.120\ [0.085,0.153]
+10
+5
+409/6502
+0.506\ [0.476,0.537]
+0.639\ [0.614,0.663]
++0.134\ [0.096,0.170]
+20
+10
+185/2891
+0.538\ [0.495,0.579]
+0.667\ [0.634,0.700]
++0.129\ [0.076,0.182]
+50
+25
+62/831
+0.600\ [0.521,0.668]
+0.715\ [0.658,0.770]
++0.115\ [0.032,0.205]
+notdiamond: exact rate
+5
+3
+409/6502
+0.487\ [0.457,0.517]
+0.672\ [0.646,0.701]
++0.185\ [0.143,0.229]
+10
+5
+409/6502
+0.535\ [0.506,0.563]
+0.690\ [0.666,0.718]
++0.155\ [0.118,0.193]
+20
+10
+185/2891
+0.557\ [0.514,0.595]
+0.703\ [0.663,0.742]
++0.146\ [0.095,0.201]
+50
+25
+62/831
+0.622\ [0.552,0.689]
+0.686\ [0.620,0.751]
++0.063\ [-0.041,0.166]
+notdiamond: D2-cand + exact rate
+5
+3
+409/6502
+0.488\ [0.458,0.516]
+0.636\ [0.607,0.665]
++0.148\ [0.106,0.190]
+10
+5
+409/6502
+0.559\ [0.534,0.585]
+0.647\ [0.622,0.675]
++0.088\ [0.051,0.126]
+20
+10
+185/2891
+0.576\ [0.534,0.614]
+0.672\ [0.634,0.710]
++0.096\ [0.040,0.152]
+50
+25
+62/831
+0.630\ [0.566,0.704]
+0.674\ [0.614,0.736]
++0.043\ [-0.064,0.144]
+The two attacks use identical test users at each
+T
+T
+T
+T=50
+Artifact Statement
+This statement lists what we release and what we withhold.
+We release, for every pre-registered study, the protocol, the deviation log where deviations occurred, and the other study records (in
+Traditional Chinese); the analysis code, including the script that generates Tables
+III
+–
+VIII
+from the
+result files; the aggregate results and run logs; the router revisions and weight hashes; the gold-set labels by item number (E-6a:
+the author’s; E-5: the AI coding assistant’s); the aggregate label-error simulation of Limitations (1), from E-7, whose draft protocol
+was never frozen and is not released; the per-question router scores of the MMLU pilot; the E-9 probe, which rebuilds every prompt from a fixed seed, and its analysis
+script; and the threat-model evidence table (in Traditional Chinese), with the URL and access date of each of its 59 sources and, for
+55, the most recent snapshot that the Wayback availability API returned (for two, of the main-branch or pre-redirect URL).
+Commit hashes in the study records refer to our private research repository, which is not public because its history contains
+per-request tables; Table
+III
+gives the freeze dates of E-3 to E-9. A rewrite of that history, recorded in the E-5
+deviation log, removed a file with conversation hashes; it changed the identifiers of the E-5 results commit and later commits, but not
+their dates. These dates are our own record of when each protocol was committed (E-5: before any judge label existed; E-8: before any
+parity or budget defense was applied, after E-5b had measured its two stickiness defenses post hoc; E-9: before any request was
+sent), not an external timestamp.
+The artifact excludes the text-free per-request tables of the chat datasets and RouterBench, because router scores with token counts
+can link a row back to its source and the licenses restrict redistribution (LMSYS-Chat-1M) or are unverified (RouterBench); it also
+excludes our internal notes and disclosure correspondence.
+The public datasets are on Hugging Face (
+allenai/WildChat-1M
+,
+lmsys/lmsys-chat-1m
+after accepting its license
+agreement,
+withmartian/routerbench
+, and
+cais/mmlu
+for the pending probe); the study records give the revisions we used.
+The artifact is available at
+https://github.com/luka-krixvon/routing-metadata-leakage
+.
+References
+[1]
+L. Chen, M. Zaharia, and J. Zou, “FrugalGPT: How to use large language
+models while reducing cost and improving performance,”
+Trans. Machine
+Learning Research
+, 2024, arXiv:2305.05176.
+[2]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S.
+Lakshmanan, and A. H. Awadallah, “Hybrid LLM: Cost-efficient and
+quality-aware query routing,” in
+Proc. Int. Conf. Learning
+Representations (ICLR)
+, vol. 2024, 2024, pp. 41 348–41 366,
+arXiv:2404.14618.
+[3]
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou,
+A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and
+Mausam, “AutoMix: Automatically mixing language models,” in
+Advances in Neural Information Processing Systems (NeurIPS)
+, vol. 37,
+2024, pp. 131 000–131 034, arXiv:2310.12963, doi: 10.52202/079017-4164.
+[4]
+I. Ong, A. Almahairi, V. Wu, W.-L. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous,
+and I. Stoica, “RouteLLM: Learning to route LLMs from preference data,”
+in
+Proc. Int. Conf. Learning Representations (ICLR)
+, vol. 2025, 2025,
+pp. 34 433–34 448, arXiv:2406.18665.
+[5]
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and
+S. K. Upadhyay, “RouterBench: A benchmark for multi-LLM routing
+system,”
+arXiv preprint
+, 2024, arXiv:2403.12031.
+[6]
+OpenRouter, “Auto Router,” 2026, documentation,
+https://openrouter.ai/docs/guides/routing/routers/auto-router
+, accessed
+Oct. 1, 2026.
+[7]
+A. M. Kassem, B. Schölkopf, and Z. Jin, “How robust are router-LLMs?
+Analysis of the fragility of LLM routing capabilities,” in
+Proc.
+Conf. European Chapter of the Association for Computational Linguistics
+(EACL)
+, 2026, pp. 7496–7507, doi: 10.18653/v1/2026.eacl-long.351.
+[8]
+S. Koul, “Register bias in complexity-based large language model routing,”
+arXiv preprint
+, 2026, arXiv:2609.17542.
+[9]
+vLLM project, “vLLM Semantic Router,” 2025, software,
+https://github.com/vllm-project/semantic-router
+; domain classifier used
+here, revision f6354f54, accessed Oct. 6, 2026:
+https://huggingface.co/vllm-sr/Vela-1.0-Encoder-307M-Domain
+(formerly
+under
+llm-semantic-router
+).
+[10]
+S. Li, V. C. Raghuram, O. Khattab, J. Hirschberg, and Z. Yu, “PAPILLON:
+Privacy preservation from Internet-based and local language model
+ensembles,” in
+Proc. Conf. Nations of the Americas Chapter of the
+Association for Computational Linguistics: Human Language Technologies
+(NAACL)
+, 2025, pp. 3371–3390, doi: 10.18653/v1/2025.naacl-long.173.
+[11]
+J. Zhan, H. Shen, Z. Lin, and T. He, “PRISM: Privacy-aware routing for
+adaptive cloud–edge LLM inference via semantic sketch collaboration,” in
+Proc. AAAI Conf. Artificial Intelligence (AAAI)
+, vol. 40, no. 33,
+2026, pp. 28 150–28 158, doi: 10.1609/aaai.v40i33.40041.
+[12]
+X. Wu, Y. Zhang, Y. Ji, R. Shirkavand, Q. Lou, and S. Gao, “Privacy-preserving
+LLMs routing,”
+arXiv preprint
+, 2026, arXiv:2604.15728.
+[13]
+R. Wails, Y. Sun, A. Johnson, M. Chiang, and P. Mittal, “Tempest: Temporal
+dynamics in anonymity systems,”
+Proceedings on Privacy Enhancing
+Technologies
+, vol. 2018, no. 3, pp. 22–42, 2018, doi:
+10.1515/popets-2018-0019.
+[14]
+F. Rochet, R. Wails, A. Johnson, P. Mittal, and O. Pereira, “CLAPS:
+Client-location-aware path selection in Tor,” in
+Proc. ACM Conf.
+Computer and Communications Security (CCS)
+, 2020, pp. 17–34, doi:
+10.1145/3372297.3417279.
+[15]
+T. Kannan, N. Feamster, and H. Hoffmann, “Prediction privacy in distributed
+multi-exit neural networks: Vulnerabilities and solutions,” in
+Proc.
+ACM Conf. Computer and Communications Security (CCS)
+, 2023, pp. 1123–1137,
+doi: 10.1145/3576915.3623069.
+[16]
+A. Akinsanya and T. Brennan, “Timing channels in adaptive neural networks,”
+in
+Proc. Network and Distributed System Security Symp. (NDSS)
+, 2024,
+doi: 10.14722/ndss.2024.24125.
+[17]
+G. McDonald and J. Bar Or, “Whisper Leak: A side-channel attack on large
+language models,”
+arXiv preprint
+, 2025, arXiv:2511.03675.
+[18]
+S. Pouryousef, J. Lopez, S. R. Nowmi, M. M. Kamol, M. Hossain, M. Tran, and
+M. S. Rahman, “A large-scale benchmark and risk assessment of traffic
+analysis attacks on cloud LLM services,”
+arXiv preprint
+, 2026,
+arXiv:2609.31877.
+[19]
+B. Dangol, “From privacy to workflow integrity: Communication-graph metadata
+in autonomous agent interoperability,”
+arXiv preprint
+, 2026,
+arXiv:2606.07150.
+[20]
+J. Xu, L. Fan, Z. Wang, X. Li, and H. Liu, “Selection-invariant communication
+compilers for privacy-aware multi-agent LLM workflows,”
+arXiv
+preprint
+, 2026, arXiv:2609.26076.
+[21]
+S. Peng, Y. Jiang, Y. Liu, X. Yu, and L. Zhu, “Privacy-preserving agentic AI
+in edge networks with content and trace protection,”
+IEEE Trans.
+Network Science and Engineering
+, vol. 13, pp. 10 918–10 932, 2026, doi:
+10.1109/TNSE.2026.3720648.
+[22]
+M. Gaikwad, “AVEC: Bootstrapping privacy for local LLMs,”
+arXiv
+preprint
+, 2025, arXiv:2509.10561.
+[23]
+D. Kim and J. Yang, “AgentCardLeak: Inferring user intent from AI-agent
+discovery metadata,” in
+Proc. Int. Conf. Computer Communication and
+the Internet (ICCCI)
+, 2026, pp. 193–198, doi:
+10.1109/
+ICCCI70321.2026.11666528
+.
+[24]
+W.-L. Chiang, L. Zheng, Y. Sheng, A. N. Angelopoulos, T. Li, D. Li, B. Zhu,
+H. Zhang, M. I. Jordan, J. E. Gonzalez, and I. Stoica, “Chatbot Arena: An
+open platform for evaluating LLMs by human preference,” in
+Proc.
+Int. Conf. Machine Learning (ICML)
+, vol. 235, 2024, pp. 8359–8388,
+arXiv:2403.04132.
+[25]
+Not Diamond, “notdiamond-0001,” 2023, Hugging Face model,
+https://huggingface.co/notdiamond/notdiamond-0001
+, a binary router
+between GPT-3.5 and GPT-4; revision d754679a.
+[26]
+K. N. Kumar and S. K. Saminathan, “Task- and session-level model routing: A
+common-interface hybrid evaluation of four open-source routers across four
+benchmarks,”
+arXiv preprint
+, 2026, arXiv:2608.14641.
+[27]
+S. Wang, J. White, S. Allahyar, D. Atreja, U. Zaratiana, and K. Zhang,
+“Dynamic LLM routers are often misguided,”
+arXiv preprint
+, 2026,
+arXiv:2610.02762.
+[28]
+N. Carlini and M. Nasr, “Remote timing attacks on efficient language model
+inference,”
+arXiv preprint
+, 2024, arXiv:2410.17175.
+[29]
+B. Chen, B. Tag, H. Xue, D. Angus, and F. Salim, “When ads become profiles:
+Uncovering the invisible risk of web advertising at scale with LLMs,” in
+Proc. ACM Web Conf. (WWW)
+, 2026, pp. 9604–9615, doi:
+10.1145/3774904.3793060.
+[30]
+R. Ding, T. Xu, X. Shen, A. A. Ding, and Y. Fei, “MoEcho: Exploiting
+side-channel attacks to compromise user privacy in mixture-of-experts
+LLMs,” in
+Proc. ACM Conf. Computer and Communications Security
+(CCS)
+, 2025, pp. 2159–2173, doi: 10.1145/3719027.3765174.
+[31]
+B. Lv, Z. Xu, K. Xiu, R. Ding, T. Zheng, Z. Wang, and K. Ren, “RouteScan: A
+non-intrusive approach to auditing MoE LLMs safety via expert routing
+telemetry,”
+arXiv preprint
+, 2026, arXiv:2605.24817.
+[32]
+S. Wang, T. Zhu, H. Chen, J. Li, M. Yang, and B. Liu, “Hidden risks of Jev:
+An empirical study of security, privacy, and dual use,”
+arXiv
+preprint
+, 2026, arXiv:2610.04985.
+[33]
+M. Hardt, E. Price, and N. Srebro, “Equality of opportunity in supervised
+learning,” in
+Advances in Neural Information Processing Systems
+(NeurIPS)
+, vol. 29, 2016, arXiv:1610.02413.
+[34]
+R. Xian, L. Yin, and H. Zhao, “Fair and optimal classification via
+post-processing,” in
+Proc. Int. Conf. Machine Learning (ICML)
+, vol.
+202, 2023, pp. 37 977–38 012, arXiv:2211.01528.
+[35]
+Ú. Erlingsson, V. Pihur, and A. Korolova, “RAPPOR: Randomized
+aggregatable privacy-preserving ordinal response,” in
+Proc. ACM Conf.
+Computer and Communications Security (CCS)
+, 2014, pp. 1054–1067, doi:
+10.1145/2660267.2660348.
+[36]
+LMSYS, “RouteLLM: A framework for serving and evaluating LLM routers,”
+2024, software,
+https://github.com/lm-sys/RouteLLM
+; threshold
+calibration via
+routellm.calibrate_threshold
+, accessed Oct. 1,
+2026.
+[37]
+W. Zhao, X. Ren, J. Hessel, C. Cardie, Y. Choi, and Y. Deng, “WildChat: 1M
+ChatGPT interaction logs in the wild,” in
+Proc. Int. Conf. Learning
+Representations (ICLR)
+, vol. 2024, 2024, pp. 34 590–34 605,
+arXiv:2405.01470.
+[38]
+L. Zheng, W.-L. Chiang, Y. Sheng, T. Li, S. Zhuang, Z. Wu, Y. Zhuang, Z. Li,
+Z. Lin, E. P. Xing, J. E. Gonzalez, I. Stoica, and H. Zhang,
+“LMSYS-Chat-1M: A large-scale real-world LLM conversation dataset,” in
+Proc. Int. Conf. Learning Representations (ICLR)
+, vol. 2024, 2024, pp.
+22 225–22 257, arXiv:2309.11998.
+[39]
+Large Model Systems Organization (LMSYS), “LMSYS-Chat-1M dataset card and
+dataset license agreement,” 2024, Hugging Face,
+https://huggingface.co/datasets/lmsys/lmsys-chat-1m
+, revision 200748d9,
+accessed Oct. 7, 2026.
+[40]
+Allen Institute for Artificial Intelligence (Ai2), “WildChat-1M dataset
+card,” 2024, Hugging Face,
+https://huggingface.co/datasets/allenai/WildChat-1M
+, revision 7d6490e4,
+accessed Oct. 6, 2026.
+[41]
+D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song, and
+J. Steinhardt, “Measuring massive multitask language understanding,” in
+Proc. Int. Conf. Learning Representations (ICLR)
+, 2021,
+arXiv:2009.03300.
+[42]
+OpenAI, “Moderation,” 2026, OpenAI API documentation, accessed Oct. 1,
+2026:
+https://developers.openai.com/api/docs/guides/moderation
+(formerly
+https://platform.openai.com/docs/guides/moderation
+).

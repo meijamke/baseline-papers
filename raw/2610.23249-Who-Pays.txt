@@ -1,0 +1,2382 @@
+Who Pays for Efficient Inference? Confidence-Based Small-to-Large LLM Routing Across Tasks and Languages
+Md Sabbir Hossen
+Affiliation:
+Bangladesh University, Bangladesh
+Anichur Rahman
+Affiliation:
+Georgia Southern University, USA
+Pabon Shaha
+Affiliation:
+Bangladesh University, Bangladesh
+Airin Afroj Aishi
+Affiliation:
+Georgia Southern University, USA
+Andrew H. Sung
+Affiliation:
+University of Southern Mississippi, USA
+Correspondence:
+ar36248@georgiasouthern.edu
+;
+mrana@georgiasouthern.edu
+Md Shohel Rana
+Affiliation:
+Georgia Southern University, USA
+Abstract
+Small-to-large language model routing can reduce inference cost by escalating difficult inputs while retaining easier ones on a smaller model. Its success, however, depends on identifying examples that benefit from escalation, and the reliability of confidence across multilingual tasks remains unclear. We present a systematic evaluation of confidence-based routing across three model families, four languages, and three task types, covering 72 model, dataset, language, and scale configurations and 42,288 predictions. We compare global confidence routing with random routing, equal-quota confidence routing, and an oracle upper bound. Confidence identifies beneficial escalations on the Belebele reading comprehension and SIB-200 topic classification datasets, with mean correction-detection AUCs of 0.612 and 0.705. At 50% escalation, it improves over random routing by 1.40–4.67 percentage points on Belebele and 2.54–5.63 points on SIB-200. In contrast, the mean AUC on the MMLU-ProX-Lite knowledge and reasoning dataset is only 0.510, and routing provides no consistent improvement over random selection because small models often remain highly confident while incorrect. Global confidence routing also creates language escalation gaps up to 30.33 percentage points, whereas equal-quota routing removes this disparity with little aggregate accuracy cost. These results show that confidence routing is task-dependent and can allocate computation unevenly across languages. Code is available at
+GitHub
+.
+1
+Introduction
+Large language models provide strong performance across many natural language processing tasks
+(
+Brown et al., 2020
+;
+Chowdhery et al., 2023
+)
+but require substantial computational resources
+(
+Sheng et al., 2023
+;
+Kwon et al., 2023
+)
+. Smaller models are less expensive to deploy
+(
+Abdin et al., 2024
+;
+Liu et al., 2024
+)
+, although their more limited capacity can result in lower performance
+(
+Kaplan et al., 2020
+;
+Hoffmann et al., 2022
+)
+. Small-to-large routing addresses this trade-off by processing each query with a smaller model and escalating selected queries to a larger model
+(
+Ding et al., 2024
+;
+Chen et al., 2024
+)
+. An effective router can therefore preserve much of the larger model’s performance while reducing how frequently it is used
+(
+Aggarwal et al., 2024
+)
+.
+Figure 1:
+Confidence routing is task-dependent.
+Panel (a) reports correction-detection AUC, and (b) reports accuracy gain over random routing at 50% escalation. Colored points represent model families, while black diamonds denote their mean. Dashed lines indicate chance-level AUC and zero gain over random routing.
+A central challenge is determining which queries should be escalated
+(
+Gupta et al., 2024
+;
+Yue et al., 2024
+)
+. Existing approaches estimate query difficulty, learn model preferences, or use confidence signals produced by the smaller model
+(
+Ding et al., 2024
+;
+Ong et al., 2025
+;
+Shen et al., 2025
+)
+. Confidence is particularly practical because it can be derived directly from the smaller model’s outputs without requiring a separate routing model
+(
+Geng et al., 2024
+;
+Zhang et al., 2025
+)
+. However, this strategy assumes that low confidence identifies small-model errors that the larger model can correct
+(
+Miao and Fang, 2026
+;
+Luo et al., 2026
+)
+. Language models can remain highly confident while incorrect
+Geng et al. (2024)
+, and confidence may not reflect the benefit of consulting a larger model
+(
+Luo et al., 2026
+)
+. This concern is especially relevant in multilingual settings, where calibration varies across languages
+(
+Ahuja et al., 2022
+)
+and global confidence ranking may therefore allocate escalation unevenly.
+This motivates our primary research question:
+How reliably does small-model confidence identify multilingual inputs that benefit from escalation, and how do task type, model family, and language affect the resulting accuracy, computation, and allocation trade-offs?
+Figure
+1
+previews how the reliability and benefit of confidence routing vary across tasks.
+To answer this question, we conduct a controlled evaluation of Qwen3, Gemma 3, and Llama 3.2 using smaller and larger models across English, Bangla, Hindi, and Urdu. We evaluate reading comprehension, knowledge and reasoning, and topic classification using Belebele, MMLU-ProX-Lite, and SIB-200, resulting in 72 model, dataset, language, and scale configurations. We compare global confidence routing with random routing, equal-quota confidence routing, and an oracle upper bound through accuracy and escalation curves, correction detection, confidence quintiles, and language-level allocation analysis. This design provides a systematic multilingual assessment of when confidence predicts beneficial escalation, distinguishes routing utility from ordinary prediction uncertainty, and evaluates equal-quota routing as an allocation-aware alternative.
+2
+Related Work
+2.1
+LLM Routing and Cascading
+LLM routing reduces inference cost by assigning queries to models with
+different capability and cost levels.
+Ding et al. (2024)
+introduced Hybrid LLM, which predicts
+query difficulty to route inputs between smaller and larger models.
+Related frameworks used cascaded API calls or small-model
+self-verification to balance response quality and computational
+cost
+(
+Chen et al., 2024
+;
+Aggarwal et al., 2024
+)
+.
+Ong et al. (2025)
+subsequently trained routers from
+preference data, while
+Dekoninck et al. (2025)
+formally unified routing and cascading. More recent methods jointly
+select models and sampling budgets or learn explicit confidence signals
+for escalation
+(
+Ding et al., 2025
+;
+Chuang et al., 2025a
+;
+Chuang et al., 2025b
+)
+.
+RouterBench introduced a standardized framework for comparing multi-LLM
+routers
+Hu et al. (2024)
+. Its larger successor, LLMRouterBench,
+showed that several sophisticated routers do not consistently
+outperform simple baselines
+Li et al. (2026)
+. Other analyses
+similarly found that routing effectiveness can vary substantially
+across tasks, query categories, and evaluation
+settings
+(
+Srivatsa et al., 2024
+;
+Kassem et al., 2026
+)
+.
+2.2
+Confidence and Multilingual Calibration
+Confidence estimation provides a natural signal for deciding whether a
+prediction should be accepted or escalated.
+Geng et al. (2024)
+organized existing methods into
+probability-based, consistency-based, self-evaluation, and verbalized
+confidence approaches.
+Jiang et al. (2021)
+found
+that generative language models were poorly calibrated on
+question-answering tasks. Subsequent studies showed that LLMs possess some ability to evaluate their answers and recognize the boundaries of their knowledge, although this ability does not transfer reliably across tasks
+(
+Kadavath et al., 2022
+;
+Yin et al., 2023
+)
+.
+Confidence reliability is especially challenging in multilingual settings.
+Ahuja et al. (2022)
+observed
+greater miscalibration in low-resource languages and languages
+typologically distant from English.
+Yang et al. (2024)
+likewise found that multilingual QA
+models were generally less well calibrated outside English, although
+multilingual calibration examples could partially reduce these errors.
+These findings question whether confidence can serve as a universally
+reliable routing signal.
+2.3
+Multilingual Evaluation and Disparity
+Ahuja et al. (2024)
+demonstrated substantial
+performance variation across languages, models, and task types in a
+large-scale multilingual evaluation.
+Chang et al. (2024)
+further showed that multilingual
+training can benefit low-resource languages under limited data but
+become harmful when model capacity is constrained. Related fairness
+studies found that cross-language disparities depend jointly on the
+task, model, language, and available
+supervision
+(
+Hu et al., 2023
+;
+Cabello Piqueras and Søgaard, 2022
+)
+.
+Hu et al. (2025)
+additionally showed that higher
+aggregate performance does not necessarily imply smaller language
+disparities.
+Singh et al. (2025)
+demonstrated that
+translated benchmarks can preserve English-centric cultural assumptions
+and alter multilingual model rankings.
+3
+Experimental Design
+3.1
+Datasets and Languages
+We evaluate three multilingual benchmarks: Belebele for reading comprehension
+(
+Bandarkar et al., 2024
+)
+, MMLU-ProX-Lite for knowledge and reasoning
+(
+Xuan et al., 2025
+)
+, and SIB-200 for topic classification
+(
+Adelani et al., 2024
+)
+. Table
+1
+summarizes their evaluated splits and sample counts per language. Our evaluation includes English, Bangla, Hindi, and Urdu, covering four scripts: Latin, Bengali, Devanagari, and Arabic. Across six models, the evaluation contains 42,288 predictions and 21,144 paired small-to-large comparisons. Additional dataset and preprocessing details are provided in Appendix
+A
+.
+Dataset
+Task
+Split
+N
+Belebele
+Reading comprehension
+Test
+900
+MMLU-ProX-Lite
+Knowledge and reasoning
+Val. + test
+658
+SIB-200
+Topic classification
+Test
+204
+Table 1:
+Datasets used in this study and the number of examples evaluated per language.
+3.2
+Model Families
+We evaluate three instruction-tuned model families: Qwen3
+Yang et al. (2025)
+, Gemma 3
+Team et al. (2025)
+, and Llama 3.2
+Grattafiori et al. (2024)
+. For each family, we select a smaller model containing 1B to 1.7B parameters and a larger model containing 3B to 4B parameters. Pairing models from the same family provides a controlled comparison of model capacity while reducing variation arising from differences in architecture, tokenizer, and training procedure. Including three distinct families allows us to examine whether routing behavior generalizes beyond a particular model family.
+Routing is performed only between models belonging to the same family. A query initially processed by the smaller Qwen3 model, for example, may only be escalated to the larger Qwen3 model. This design isolates the effect of model scale within each family and avoids introducing additional variation through cross-family routing. Table
+2
+summarizes the model pairs used in our experiments.
+Family
+Small model
+Large model
+Qwen3
+Qwen3-1.7B
+Qwen3-4B
+Gemma 3
+gemma-3-1b-it
+gemma-3-4b-it
+Llama 3.2
+Llama-3.2-1B-Instruct
+Llama-3.2-3B-Instruct
+Table 2:
+Small and large models used for each family and paired within the same family for routing
+3.3
+Multiple-Choice Scoring
+We evaluate all tasks using deterministic next-token multiple-choice scoring. Each example is converted into a prompt containing its input and candidate answers. We apply the model family’s instruction or chat template; for Qwen3, explicit reasoning mode is disabled. The model is not allowed to freely generate an answer. Instead, we extract the next-token logit associated with each valid symbolic answer label.
+Let
+\mathcal{Y}_{i}
+i
+z_{i,c}
+c
+p_{i}(c)=\frac{\exp(z_{i,c})}{\sum_{c^{\prime}\in\mathcal{Y}_{i}}\exp(z_{i,c^{\prime}})}.
+(1)
+The predicted label is
+\hat{y}_{i}=\arg\max_{c\in\mathcal{Y}_{i}}p_{i}(c).
+(2)
+This constrained scoring procedure avoids variation from decoding and eliminates failures caused by extracting labels from unconstrained generated text.
+Our primary confidence signal is the probability margin between the highest- and second-highest-scoring candidates:
+m_{i}=p_{i}(c_{i}^{(1)})-p_{i}(c_{i}^{(2)}),
+(3)
+where
+c_{i}^{(1)}
+c_{i}^{(2)}
+3.4
+Implementation and Numerical Precision
+All models are evaluated with batch size one, a maximum input length of 4,096 tokens, and random seed 42. We resolve and record the exact Hugging Face revision SHA for every checkpoint to support reproducibility. Predictions are cached at the example level so interrupted evaluations can resume without recomputing completed examples.
+Experiments were conducted using NVIDIA Tesla T4 GPUs. Most checkpoints were evaluated in FP16. However, Gemma 3 4B produced non-finite logits in FP16 on MMLU-ProX-Lite and SIB-200. We therefore re-evaluated these configurations in FP32 across two T4 GPUs. We additionally restricted the output computation to the final token position, which substantially reduced memory use without changing the resulting prediction. A separate numerical check confirmed finite logits and agreement between full-sequence and final-token-only scoring. The Belebele Gemma 3 4B outputs were retained because their original FP16 logits were finite and passed the validation checks.
+Because these evaluations involve different numerical precisions and device placements, we use escalation rate, rather than measured wall-clock latency, as the principal cost axis. We consequently interpret the results as accuracy–escalation trade-offs and do not make cross-model latency claims.
+We additionally measure system efficiency on 1,200 matched inputs per family using two NVIDIA Tesla T4 GPUs, batch size one, five warm-up examples, and three repetitions. We report latency, throughput, GPU energy, and GPU-hours. Model loading is excluded, while routing overhead is included. Gemma 3 4B uses FP32, whereas the remaining models use FP16. Appendix
+B.7
+provides the complete protocol.
+4
+Routing Methodology
+We simulate a cascaded inference system in which every input is first scored by a small model. A routing policy then decides whether to accept the small model’s prediction or escalate the input to the corresponding larger model. All routing experiments are computed from paired small- and large-model predictions on the same examples.
+4.1
+Routing Objective
+For example
+i
+s_{i}=\mathbb{I}\left[\hat{y}^{\,\mathrm{small}}_{i}=y_{i}\right]
+(4)
+denote small-model correctness, and let
+l_{i}=\mathbb{I}\left[\hat{y}^{\,\mathrm{large}}_{i}=y_{i}\right]
+(5)
+denote large-model correctness. A routing decision
+r_{i}\in\{0,1\}
+a_{i}(r_{i})=(1-r_{i})s_{i}+r_{i}l_{i}.
+(6)
+Thus, the routed system uses the small-model prediction when
+r_{i}=0
+r_{i}=1
+For a set of
+N
+A(\mathbf{r})=\frac{1}{N}\sum_{i=1}^{N}a_{i}(r_{i}),
+(7)
+and the realized escalation rate is
+\rho(\mathbf{r})=\frac{1}{N}\sum_{i=1}^{N}r_{i}.
+(8)
+At a target budget
+b
+K_{b}=\operatorname{round}(bN)
+(9)
+examples for escalation. We report complete routing curves for
+b\in\{0,0.1,\ldots,1.0\}
+4.2
+Routing Policies
+We compare four principal routing policies.
+Global confidence routing.
+We pool the four languages within each dataset–family pair and rank all examples by the small model’s confidence margin in ascending order. At budget
+b
+K_{b}
+r_{i}^{\mathrm{conf}}(b)=\mathbb{I}\left[i\in\operatorname{BottomK}\left(\{m_{j}\}_{j=1}^{N},K_{b}\right)\right].
+(10)
+This policy represents a practical global router that requires neither ground-truth labels nor a learned routing model. However, it may allocate different escalation rates to different languages if their confidence distributions differ.
+Equal-quota confidence routing.
+To enforce allocation parity, we assign approximately the same escalation fraction to every language. For language
+\ell
+N_{\ell}
+K_{b,\ell}=\operatorname{round}(bN_{\ell})
+(11)
+examples with the lowest within-language confidence margins. This produces approximately equal language-level escalation rates by construction. Importantly, equal allocation does not guarantee equal accuracy or equal improvements across languages.
+Random routing.
+Random routing uniformly selects
+K_{b}
+Oracle routing.
+We define the per-example gain from escalation as
+g_{i}=l_{i}-s_{i}.
+(12)
+Oracle routing ranks examples by
+g_{i}
+Because a large model can occasionally change a correct small-model answer into an incorrect one,
+g_{i}
+-1
+4.3
+Evaluation Metrics and Confidence Diagnostics
+We use accuracy as the primary measure of model and routing performance. We report small-model accuracy, large-model accuracy, and routed accuracy, calculated separately for each language and macro averaged across English, Bangla, Hindi, and Urdu. We use the realized escalation rate as the principal cost measure and report accuracy across budgets from 0% to 100%, with statistical comparisons focused on the 25% and 50% budgets.
+A useful confidence score should identify examples on which escalation corrects a small-model error. We define the correction indicator as
+c_{i}=\mathbb{I}[s_{i}=0\land l_{i}=1].
+(13)
+We measure how well low confidence predicts
+c_{i}=1
+-m_{i}
+We divide examples into confidence quintiles and measure small-model accuracy and error rate within each quintile. This analysis reveals whether errors are concentrated among uncertain examples or whether the model remains confidently wrong.
+4.4
+Cross-Lingual Allocation Metrics
+For each language
+\ell
+\rho_{\ell}
+A_{\ell}
+\Delta_{\mathrm{esc}}=\max_{\ell}\rho_{\ell}-\min_{\ell}\rho_{\ell}.
+(14)
+We further report worst-language accuracy
+A_{\mathrm{worst}}=\min_{\ell}A_{\ell}
+(15)
+and the best–worst language accuracy gap
+\Delta_{A}=\max_{\ell}A_{\ell}-\min_{\ell}A_{\ell}.
+(16)
+These metrics distinguish allocation parity from outcome parity. In particular, equal-quota routing guarantees a near-zero escalation gap, but it does not necessarily equalize language-level accuracy because the models’ initial accuracies and the benefits of escalation can differ by language.
+4.5
+Statistical Inference
+We estimate uncertainty using 5,000 paired clustered-bootstrap repetitions. Within each dataset–family pair, resampling is performed over example IDs, keeping the corresponding language versions of an example in the same bootstrap cluster. This preserves both the pairing between routing policies and the dependence among parallel multilingual examples.
+At the 25% and 50% budgets, we estimate paired differences between global confidence routing and (i) random routing and (ii) equal-quota confidence routing. For the random baseline, we use the per-example outcome averaged over 100 random routing repetitions. We report percentile-based 95% confidence intervals. These intervals are nominal and are not adjusted for multiple comparisons.
+5
+Results
+This section provides a comprehensive analysis of confidence-based small-to-large routing across tasks, model families, and languages. We examine routing headroom, accuracy and efficiency trade-offs, confidence reliability, and the distribution of large-model access across languages.
+Figure 2:
+Accuracy as a function of the escalation budget, macro-averaged over four languages. Confidence routes the lowest-margin examples, while equal quota applies confidence ranking separately within each language. Random routing provides the cost-matched baseline. The oracle uses the observed small-to-large correctness transition and is therefore an unattainable upper bound. Confidence provides consistent gains on Belebele and SIB-200 but remains close to random routing on MMLU-ProX-Lite.
+5.1
+Large Models Provide Task-Dependent Routing Headroom
+Table
+3
+reports the macro-average accuracy over the four evaluation languages. The large model outperformed its corresponding small model in every dataset, family combination. However, the magnitude of this improvement varied considerably across tasks. On Belebele, replacing the small model with the large model improved accuracy by 25.81–32.64 percentage points. The corresponding improvement on SIB-200 ranged from 9.07 points for Qwen3 to 32.60 points for Gemma 3.
+The gains were substantially smaller on MMLU-ProX-Lite, ranging from 8.51 to 10.22 points. Moreover, even the large models obtained only 23.59–29.29% accuracy on this benchmark. Thus, MMLU-ProX-Lite presents a different routing regime: escalation offers measurable headroom, but the large model also fails on most examples.
+Dataset
+Family
+Small
+Large
+\Delta
+AUC
+Belebele
+Qwen3
+48.67
+74.47
++25.81
+0.673
+Gemma 3
+39.00
+71.64
++32.64
+0.589
+Llama 3.2
+36.89
+63.47
++26.58
+0.574
+MMLU-ProX-Lite
+Qwen3
+20.78
+29.29
++8.51
+0.499
+Gemma 3
+15.73
+25.95
++10.22
+0.488
+Llama 3.2
+14.78
+23.59
++8.81
+0.544
+SIB-200
+Qwen3
+75.25
+84.31
++9.07
+0.801
+Gemma 3
+53.55
+86.15
++32.60
+0.609
+Llama 3.2
+57.35
+83.21
++25.86
+0.704
+Table 3:
+Macro-average accuracy across English, Bangla, Hindi, and Urdu.
+\Delta
+5.2
+Confidence Routing Is Strongly Task-Dependent
+Figure
+2
+presents the complete accuracy, escalation trade-off. Confidence routing consistently outperformed random escalation on Belebele and SIB-200, whereas its advantage was small or absent on MMLU-ProX-Lite. The contrast remains visible across model families and escalation budgets, indicating that routing effectiveness is determined primarily by the task rather than by a single model family.
+At a 50% escalation budget, confidence routing significantly outperformed random routing for all three model families on Belebele and SIB-200 (Table
+4
+). The paired-bootstrap improvement was 1.40–4.67 points on Belebele and 2.54–5.63 points on SIB-200. In contrast, confidence routing did not significantly outperform random routing for Qwen3 or Gemma 3 on MMLU-ProX-Lite. Only Llama 3.2 showed a small improvement of 1.14 points (95% CI: 0.11–2.20).
+Dataset
+Family
+Confidence acc.
+\Delta
+\Delta
+Oracle acc.
+Belebele
+Qwen3
+66.31
++4.67^{*}
+[3.53, 5.82]
++0.69^{*}
+[0.06, 1.31]
+79.39
+Gemma 3
+58.03
++2.73^{*}
+[1.46, 3.98]
+-0.19
+-0.56
+78.28
+Llama 3.2
+51.58
++1.40^{*}
+[0.34, 2.50]
+-0.33
+-1.03
+72.36
+MMLU-ProX-Lite
+Qwen3
+24.89
+-0.15
+-1.07
+-0.38^{*}
+[
+-0.76
+-0.04
+36.21
+Gemma 3
+19.87
+-0.99
+-2.11
+-0.08
+-0.34
+33.66
+Llama 3.2
+20.33
++1.14^{*}
+[0.11, 2.20]
+-0.11
+-0.53
+32.67
+SIB-200
+Qwen3
+83.21
++3.52^{*}
+[1.94, 5.16]
+-0.25
+-0.86
+87.87
+Gemma 3
+72.18
++2.54^{*}
+[0.14, 4.96]
++0.25
+-0.25
+88.73
+Llama 3.2
+75.98
++5.63^{*}
+[3.24, 8.02]
+0.00
+-0.61
+87.99
+Table 4:
+Routing results at a 50% escalation budget. Accuracy and differences are reported in percentage points. Differences and 95% confidence intervals are obtained from 5,000 paired bootstrap samples over parallel example IDs. Green and red cells indicate significant positive and negative differences, respectively.
+∗
+indicates that the interval excludes zero. EQ denotes equal-quota confidence routing.
+The oracle results show that the failure on MMLU-ProX-Lite cannot be explained solely by a lack of correctable examples. At 50% escalation, oracle accuracy reached 32.67–36.21%, compared with 19.87–24.89% under confidence routing. Thus, substantial routing headroom remains, but the small model’s confidence does not reliably identify the examples on which escalation is beneficial.
+The measured system results confirm that escalation rate generally translates into realized savings, although the relationship is model dependent. At 25% escalation, confidence routing reduces wall time by 27.5–58.2% and energy by 26.3–62.6% relative to large-only inference. At 50%, however, savings fall to 0.9–32.3% for wall time and
+-0.5
+C.6
+and
+C.7
+.
+5.3
+Why Confidence Fails on Multilingual Reasoning
+To examine the source of this task dependence, we treat a small-model error that is corrected by the large model as a positive routing event. Figure
+3
+reports the AUC obtained when small-model confidence is used to detect these events. Averaged over model families, the correction-detection AUC was 0.612 on Belebele and 0.705 on SIB-200. In contrast, the average AUC on MMLU-ProX-Lite was only 0.510, close to chance.
+This failure was consistent across families. MMLU-ProX-Lite AUC was 0.488 for Gemma 3, 0.499 for Qwen3, and 0.544 for Llama 3.2. Therefore, although the large models corrected 15.43–17.93% of all MMLU-ProX-Lite examples, these corrections were not concentrated among the examples assigned low confidence by the small model.
+Figure 3:
+Correction-detection AUC using low small-model confidence as the routing score. Bars show means across languages, error bars show standard deviations across languages, points show individual languages, and the dashed line denotes chance performance.
+The confidence-bin analysis provides further evidence of confident failure. In the highest-confidence quintile of MMLU-ProX-Lite, the small-model error rate remained 63.45% for Qwen3, 76.89% for Gemma 3, and 86.17% for Llama 3.2. Furthermore, only 15.59–21.89% of these high-confidence errors were corrected by the corresponding large model. Confidence therefore captures neither small-model correctness nor the conditional benefit of escalation reliably on this task.
+Small and large models also frequently failed on the same reasoning questions. Both models were incorrect on 63.79–67.33% of MMLU-ProX-Lite examples, compared with 20.61–27.64% on Belebele and 11.27–12.13% on SIB-200. This high co-failure rate explains the low absolute MMLU-ProX-Lite accuracy, while the near-chance AUC explains why the remaining correctable errors are difficult to route.
+5.4
+Language Allocation and Routing Disparity
+Global confidence ranking did not distribute escalations uniformly across languages. At a nominal 50% budget, the difference between the most- and least-escalated language ranged from 3.43 to 30.33 percentage points across the nine dataset, family settings (Table
+5
+). The largest gaps occurred for Qwen3 on Belebele (30.33 points) and SIB-200 (25.49 points), and for Llama 3.2 on Belebele (25.78 points).
+Equal-quota routing eliminates this allocation disparity by construction. Its aggregate accuracy was statistically indistinguishable from global confidence routing in seven of the nine settings in Table
+4
+. The two exceptions were Qwen3: global confidence was 0.69 points better on Belebele, whereas equal quota was 0.38 points better on MMLU-ProX-Lite. However, equal allocation did not consistently reduce the final language accuracy gap. Resource parity and outcome parity should therefore be reported as separate properties of a routing policy.
+Dataset
+Family
+Esc. gap
+Worst-language accuracy
+Confidence
+Confidence
+Equal quota
+Belebele
+Qwen3
+30.33
+58.11
+56.33
+Gemma 3
+8.67
+50.44
+50.22
+Llama 3.2
+25.78
+43.78
+42.67
+MMLU-ProX-Lite
+Qwen3
+11.25
+21.28
+21.43
+Gemma 3
+4.56
+16.87
+16.87
+Llama 3.2
+10.49
+18.09
+17.78
+SIB-200
+Qwen3
+25.49
+80.39
+79.41
+Gemma 3
+3.43
+66.67
+66.67
+Llama 3.2
+3.92
+68.63
+68.63
+Table 5:
+Language allocation at 50% escalation. Esc. gap is the highest-minus-lowest language escalation rate under global confidence routing, with darker shading indicating greater disparity. The final columns report worst-language accuracy under global confidence and equal-quota routing. Equal quota has zero escalation gap by construction.
+Table
+6
+makes the language-level allocation consequences explicit. Although the nominal global budget is 50%, English received an average escalation rate of only 43.98% and was the least-escalated language in five of the nine settings. Equal-quota routing increased its mean routed accuracy from 61.11% to 62.46%, corresponding to a 1.35-point improvement. In contrast, Bangla, Hindi, and Urdu received average escalation rates at or above the nominal budget, and global routing provided small mean accuracy advantages of 0.26–0.56 points over equal quota.
+Allocation
+Routed accuracy (%)
+Language
+Least
+(of 9)
+Mean esc.
+rate (%)
+Global
+EQ
+\Delta
+English
+5/9
+43.98
+61.11
+62.46
+-1.35
+Bangla
+3/9
+53.04
+49.06
+48.50
++0.56
+Hindi
+0/9
+50.85
+51.86
+51.60
++0.26
+Urdu
+1/9
+52.14
+47.91
+47.56
++0.36
+Table 6:
+Who pays for efficient inference?
+Language-level allocation and routed accuracy at 50% escalation, averaged across nine dataset and model family settings.
+\Delta
+These results provide a more precise answer to
+who pays for efficient inference
+. In aggregate, English bears the clearest allocation and accuracy cost under global confidence routing. However, this pattern is not universal: Bangla received the fewest escalations in three settings and Urdu in one, while Hindi was never the least-escalated language. The burden therefore shifts across dataset and model family settings rather than following a fixed distinction between high-resource and low-resource languages. Moreover, the comparatively small differences between global and equal-quota accuracy show that removing allocation disparity generally requires little aggregate language-level performance sacrifice.
+6
+Conclusion
+This research shows that small-to-large escalation provides substantial but task-dependent accuracy and efficiency gains. Confidence identified beneficial escalations for reading comprehension and topic classification, but was nearly uninformative for multilingual reasoning, where small models frequently remained confident while incorrect. At 25% escalation, confidence routing reduced measured wall time by 27.5–58.2% and energy by 26.3–62.6% relative to large-only inference, although these benefits diminished substantially at 50% escalation. Global confidence routing also distributed large-model access unevenly, producing language escalation gaps of up to 30.33 percentage points, whereas equal-quota routing removed this disparity with little aggregate accuracy cost. These results answer the question posed by the title,
+who pays for efficient inference?
+No single language consistently bears the allocation cost. Instead, the burden depends on the interaction among task, model family, language, and confidence distribution rather than a fixed division between high-resource and low-resource languages. Equal-quota routing guarantees equal access to the larger model, but does not necessarily eliminate differences in final language performance, confirming that allocation parity and outcome parity are distinct properties. Overall, confidence should not be treated as a task-independent or language-neutral routing signal. Future work should estimate escalation benefit and incorporate multilingual allocation into routing decisions.
+7
+Limitations
+Our evaluation is limited to three open model families between 1B and 4B parameters. The findings may not generalize to substantially larger or proprietary models, mixture-of-experts architectures, or model pairs with different capability gaps. The unequal parameter increases within each family may also affect the available routing headroom.
+We study four languages and three multiple-choice benchmarks covering reading comprehension, knowledge and reasoning, and topic classification. These settings do not represent broader linguistic diversity or free-form tasks such as dialogue, summarization, and translation. Moreover, our confidence measure is the probability margin between the two highest-scoring answer labels. Other uncertainty signals or confidence derived from unrestricted generation may behave differently.
+We use escalation rate as the primary policy-level cost measure and supplement it with system measurements using sequential, batch-size-one inference on two NVIDIA Tesla T4 GPUs. The measured efficiency may differ under batching, concurrent serving, queueing, communication overhead, model loading, or other hardware. Energy includes both allocated GPUs, while GPU-hours are reported instead of vendor-dependent monetary cost. Gemma 3 4B uses FP32, so absolute efficiency should not be compared directly across families.
+Finally, our analysis uses offline paired predictions from both models. This enables controlled comparisons but does not reproduce every aspect of live deployment. The oracle uses ground-truth correctness only as a diagnostic upper bound and is not deployable.
+References
+Abdin
+et al.
+(2024)
+M. I. Abdin, S. A. Jacobs, A. A. Awan, J. Aneja, A. Awadallah, H. Hassan Awadalla, N. Bach, A. Bahree, A. Bakhtiari, H. Behl, A. Benhaim, M. Bilenko, J. Bjorck, S. Bubeck, M. Cai, C. C. T. Mendes, W. Chen, V. Chaudhary, P. Chopra, A. D. Giorno, G. de Rosa, M. Dixon, R. Eldan, D. Iter, A. Goswami, S. Gunasekar, E. Haider, J. Hao, R. J. Hewett, J. Huynh, M. Javaheripi, X. Jin, P. Kauffmann, N. Karampatziakis, D. Kim, M. Khademi, L. Kurilenko, J. R. Lee, Y. T. Lee, Y. Li, C. Liang, W. Liu, X. (. Lin, Z. Lin, P. Madan, A. Mitra, H. Modi, A. Nguyen, B. Norick, B. Patra, D. Perez-Becker, T. Portet, R. Pryzant, H. Qin, M. Radmilac, C. Rosset, S. Roy, O. Saarikivi, A. Saied, A. Salim, M. Santacroce, S. Shah, N. Shang, H. Sharma, X. Song, O. Ruwase, X. Wang, R. Ward, G. Wang, P. Witte, M. Wyatt, C. Xu, J. Xu, W. Xu, S. Yadav, F. Yang, Z. Yang, D. Yu, C. Zhang, C. Zhang, J. Zhang, L. L. Zhang, Y. Zhang, Y. Zhang, and X. Zhou
+Phi-3 technical report: a highly capable language model locally on your phone
+.
+Technical report
+Technical Report
+MSR-TR-2024-12
+,
+Microsoft
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Adelani
+et al.
+(2024)
+D. I. Adelani, H. Liu, X. Shen, N. Vassilyev, J. O. Alabi, Y. Mao, H. Gao, and E. A. Lee
+SIB-200: a simple, inclusive, and big evaluation dataset for topic classification in 200+ languages and dialects
+.
+In
+Proceedings of the 18th Conference of the European Chapter of the Association for Computational Linguistics (Volume 1: Long Papers)
+,
+Y. Graham and M. Purver (Eds.)
+,
+St. Julian’s, Malta
+,
+pp. 226–245
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§A.1
+,
+§3.1
+.
+Aggarwal
+et al.
+(2024)
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and M. Mausam
+AutoMix: automatically mixing language models
+.
+In
+Advances in Neural Information Processing Systems
+,
+A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang (Eds.)
+,
+Vol.
+37
+,
+pp. 131000–131034
+.
+External Links:
+Document
+,
+Link
+Cited by:
+§1
+,
+§2.1
+.
+Ahuja
+et al.
+(2022)
+K. Ahuja, S. Sitaram, S. Dandapat, and M. Choudhury
+On the calibration of massively multilingual language models
+.
+In
+Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing
+,
+Y. Goldberg, Z. Kozareva, and Y. Zhang (Eds.)
+,
+Abu Dhabi, United Arab Emirates
+,
+pp. 4310–4323
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§1
+,
+§2.2
+.
+Ahuja
+et al.
+(2024)
+S. Ahuja, D. Aggarwal, V. Gumma, I. Watts, A. Sathe, M. Ochieng, R. Hada, P. Jain, M. Ahmed, K. Bali, and S. Sitaram
+MEGAVERSE: benchmarking large language models across languages, modalities, models and tasks
+.
+In
+Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers)
+,
+K. Duh, H. Gomez, and S. Bethard (Eds.)
+,
+Mexico City, Mexico
+,
+pp. 2598–2637
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§2.3
+.
+Bandarkar
+et al.
+(2024)
+L. Bandarkar, D. Liang, B. Muller, M. Artetxe, S. N. Shukla, D. Husa, N. Goyal, A. Krishnan, L. Zettlemoyer, and M. Khabsa
+The belebele benchmark: a parallel reading comprehension dataset in 122 language variants
+.
+In
+Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)
+,
+L. Ku, A. Martins, and V. Srikumar (Eds.)
+,
+Bangkok, Thailand
+,
+pp. 749–775
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§A.1
+,
+§3.1
+.
+Brown
+et al.
+(2020)
+T. Brown, B. Mann, N. Ryder, M. Subbiah, J. D. Kaplan, P. Dhariwal, A. Neelakantan, P. Shyam, G. Sastry, A. Askell, S. Agarwal, A. Herbert-Voss, G. Krueger, T. Henighan, R. Child, A. Ramesh, D. Ziegler, J. Wu, C. Winter, C. Hesse, M. Chen, E. Sigler, M. Litwin, S. Gray, B. Chess, J. Clark, C. Berner, S. McCandlish, A. Radford, I. Sutskever, and D. Amodei
+Language models are few-shot learners
+.
+In
+Advances in Neural Information Processing Systems
+,
+H. Larochelle, M. Ranzato, R. Hadsell, M.F. Balcan, and H. Lin (Eds.)
+,
+Vol.
+33
+,
+pp. 1877–1901
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Cabello Piqueras and Søgaard (2022)
+L. Cabello Piqueras and A. Søgaard
+Are pretrained multilingual models equally fair across languages?
+.
+In
+Proceedings of the 29th International Conference on Computational Linguistics
+,
+N. Calzolari, C. Huang, H. Kim, J. Pustejovsky, L. Wanner, K. Choi, P. Ryu, H. Chen, L. Donatelli, H. Ji, S. Kurohashi, P. Paggio, N. Xue, S. Kim, Y. Hahm, Z. He, T. K. Lee, E. Santus, F. Bond, and S. Na (Eds.)
+,
+Gyeongju, Republic of Korea
+,
+pp. 3597–3605
+.
+External Links:
+Link
+Cited by:
+§2.3
+.
+Chang
+et al.
+(2024)
+T. A. Chang, C. Arnett, Z. Tu, and B. K. Bergen
+When is multilinguality a curse? language modeling for 250 high- and low-resource languages
+.
+In
+Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing
+,
+Y. Al-Onaizan, M. Bansal, and Y. Chen (Eds.)
+,
+Miami, Florida, USA
+,
+pp. 4074–4096
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§2.3
+.
+Chen
+et al.
+(2024)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance
+.
+Transactions on Machine Learning Research
+.
+Note:
+Featured Certification
+External Links:
+ISSN 2835-8856
+,
+Link
+Cited by:
+§1
+,
+§2.1
+.
+Chowdhery
+et al.
+(2023)
+A. Chowdhery, S. Narang, J. Devlin, M. Bosma, G. Mishra, A. Roberts, P. Barham, H. W. Chung, C. Sutton, S. Gehrmann, P. Schuh, K. Shi, S. Tsvyashchenko, J. Maynez, A. Rao, P. Barnes, Y. Tay, N. Shazeer, V. Prabhakaran, E. Reif, N. Du, B. Hutchinson, R. Pope, J. Bradbury, J. Austin, M. Isard, G. Gur-Ari, P. Yin, T. Duke, A. Levskaya, S. Ghemawat, S. Dev, H. Michalewski, X. Garcia, V. Misra, K. Robinson, L. Fedus, D. Zhou, D. Ippolito, D. Luan, H. Lim, B. Zoph, A. Spiridonov, R. Sepassi, D. Dohan, S. Agrawal, M. Omernick, A. M. Dai, T. S. Pillai, M. Pellat, A. Lewkowycz, E. Moreira, R. Child, O. Polozov, K. Lee, Z. Zhou, X. Wang, B. Saeta, M. Diaz, O. Firat, M. Catasta, J. Wei, K. Meier-Hellstern, D. Eck, J. Dean, S. Petrov, and N. Fiedel
+PaLM: scaling language modeling with pathways
+.
+Journal of Machine Learning Research
+24
+(
+240
+),
+pp. 1–113
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Chuang
+et al.
+(2025a)
+Y. Chuang, P. K. Sarma, P. Gopalan, J. Boccio, S. Bolouki, X. Hu, and H. Zhou
+Learning to route LLMs with confidence tokens
+.
+In
+Proceedings of the 42nd International Conference on Machine Learning
+,
+A. Singh, M. Fazel, D. Hsu, S. Lacoste-Julien, F. Berkenkamp, T. Maharaj, K. Wagstaff, and J. Zhu (Eds.)
+,
+Proceedings of Machine Learning Research
+, Vol.
+267
+,
+pp. 10859–10878
+.
+External Links:
+Link
+Cited by:
+§2.1
+.
+Chuang
+et al.
+(2025b)
+Y. Chuang, L. Yu, G. Wang, L. Zhang, Z. Liu, X. Cai, Y. Sui, V. Braverman, and X. Hu
+Confident or seek stronger: exploring uncertainty-based on-device llm routing from benchmarking to generalization
+.
+External Links:
+2502.04428
+,
+Link
+Cited by:
+§2.1
+.
+Dekoninck
+et al.
+(2025)
+J. Dekoninck, M. Baader, and M. Vechev
+A unified approach to routing and cascading for LLMs
+.
+In
+Proceedings of the 42nd International Conference on Machine Learning
+,
+A. Singh, M. Fazel, D. Hsu, S. Lacoste-Julien, F. Berkenkamp, T. Maharaj, K. Wagstaff, and J. Zhu (Eds.)
+,
+Proceedings of Machine Learning Research
+, Vol.
+267
+,
+pp. 12987–13010
+.
+External Links:
+Link
+Cited by:
+§2.1
+.
+Ding
+et al.
+(2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. Awadallah
+Hybrid LLM: cost-efficient and quality-aware query routing
+.
+In
+The Twelfth International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+§1
+,
+§1
+,
+§2.1
+.
+Ding
+et al.
+(2025)
+D. Ding, A. Mallick, S. Zhang, C. Wang, D. Madrigal, M. D. C. H. Garcia, M. Xia, L. V. S. Lakshmanan, Q. Wu, and V. Rühle
+BEST-route: adaptive llm routing with test-time optimal compute
+.
+External Links:
+2506.22716
+,
+Link
+Cited by:
+§2.1
+.
+Geng
+et al.
+(2024)
+J. Geng, F. Cai, Y. Wang, H. Koeppl, P. Nakov, and I. Gurevych
+A survey of confidence estimation and calibration in large language models
+.
+In
+Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers)
+,
+K. Duh, H. Gomez, and S. Bethard (Eds.)
+,
+Mexico City, Mexico
+,
+pp. 6577–6595
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§1
+,
+§2.2
+.
+Grattafiori
+et al.
+(2024)
+A. Grattafiori, A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman, A. Mathur, A. Schelten, A. Vaughan, A. Yang, A. Fan, A. Goyal, A. Hartshorn, A. Yang, A. Mitra, A. Sravankumar, A. Korenev, A. Hinsvark, A. Rao, A. Zhang, A. Rodriguez, A. Gregerson, A. Spataru, B. Roziere, B. Biron, B. Tang, B. Chern, C. Caucheteux, C. Nayak, C. Bi, C. Marra, C. McConnell, C. Keller, C. Touret, C. Wu, C. Wong, C. C. Ferrer, C. Nikolaidis, D. Allonsius, D. Song, D. Pintz, D. Livshits, D. Wyatt, D. Esiobu, D. Choudhary, D. Mahajan, D. Garcia-Olano, D. Perino, D. Hupkes, E. Lakomkin, E. AlBadawy, E. Lobanova, E. Dinan, E. M. Smith, F. Radenovic, F. Guzmán, F. Zhang, G. Synnaeve, G. Lee, G. L. Anderson, G. Thattai, G. Nail, G. Mialon, G. Pang, G. Cucurell, H. Nguyen, H. Korevaar, H. Xu, H. Touvron, I. Zarov, I. A. Ibarra, I. Kloumann, I. Misra, I. Evtimov, J. Zhang, J. Copet, J. Lee, J. Geffert, J. Vranes, J. Park, J. Mahadeokar, J. Shah, J. van der Linde, J. Billock, J. Hong, J. Lee, J. Fu, J. Chi, J. Huang, J. Liu, J. Wang, J. Yu, J. Bitton, J. Spisak, J. Park, J. Rocca, J. Johnstun, J. Saxe, J. Jia, K. V. Alwala, K. Prasad, K. Upasani, K. Plawiak, K. Li, K. Heafield, K. Stone, K. El-Arini, K. Iyer, K. Malik, K. Chiu, K. Bhalla, K. Lakhotia, L. Rantala-Yeary, L. van der Maaten, L. Chen, L. Tan, L. Jenkins, L. Martin, L. Madaan, L. Malo, L. Blecher, L. Landzaat, L. de Oliveira, M. Muzzi, M. Pasupuleti, M. Singh, M. Paluri, M. Kardas, M. Tsimpoukelli, M. Oldham, M. Rita, M. Pavlova, M. Kambadur, M. Lewis, M. Si, M. K. Singh, M. Hassan, N. Goyal, N. Torabi, N. Bashlykov, N. Bogoychev, N. Chatterji, N. Zhang, O. Duchenne, O. Çelebi, P. Alrassy, P. Zhang, P. Li, P. Vasic, P. Weng, P. Bhargava, P. Dubal, P. Krishnan, P. S. Koura, P. Xu, Q. He, Q. Dong, R. Srinivasan, R. Ganapathy, R. Calderer, R. S. Cabral, R. Stojnic, R. Raileanu, R. Maheswari, R. Girdhar, R. Patel, R. Sauvestre, R. Polidoro, R. Sumbaly, R. Taylor, R. Silva, R. Hou, R. Wang, S. Hosseini, S. Chennabasappa, S. Singh, S. Bell, S. S. Kim, S. Edunov, S. Nie, S. Narang, S. Raparthy, S. Shen, S. Wan, S. Bhosale, S. Zhang, S. Vandenhende, S. Batra, S. Whitman, S. Sootla, S. Collot, S. Gururangan, S. Borodinsky, T. Herman, T. Fowler, T. Sheasha, T. Georgiou, T. Scialom, T. Speckbacher, T. Mihaylov, T. Xiao, U. Karn, V. Goswami, V. Gupta, V. Ramanathan, V. Kerkez, V. Gonguet, V. Do, V. Vogeti, V. Albiero, V. Petrovic, W. Chu, W. Xiong, W. Fu, W. Meers, X. Martinet, X. Wang, X. Wang, X. E. Tan, X. Xia, X. Xie, X. Jia, X. Wang, Y. Goldschlag, Y. Gaur, Y. Babaei, Y. Wen, Y. Song, Y. Zhang, Y. Li, Y. Mao, Z. D. Coudert, Z. Yan, Z. Chen, Z. Papakipos, A. Singh, A. Srivastava, A. Jain, A. Kelsey, A. Shajnfeld, A. Gangidi, A. Victoria, A. Goldstand, A. Menon, A. Sharma, A. Boesenberg, A. Baevski, A. Feinstein, A. Kallet, A. Sangani, A. Teo, A. Yunus, A. Lupu, A. Alvarado, A. Caples, A. Gu, A. Ho, A. Poulton, A. Ryan, A. Ramchandani, A. Dong, A. Franco, A. Goyal, A. Saraf, A. Chowdhury, A. Gabriel, A. Bharambe, A. Eisenman, A. Yazdan, B. James, B. Maurer, B. Leonhardi, B. Huang, B. Loyd, B. D. Paola, B. Paranjape, B. Liu, B. Wu, B. Ni, B. Hancock, B. Wasti, B. Spence, B. Stojkovic, B. Gamido, B. Montalvo, C. Parker, C. Burton, C. Mejia, C. Liu, C. Wang, C. Kim, C. Zhou, C. Hu, C. Chu, C. Cai, C. Tindal, C. Feichtenhofer, C. Gao, D. Civin, D. Beaty, D. Kreymer, D. Li, D. Adkins, D. Xu, D. Testuggine, D. David, D. Parikh, D. Liskovich, D. Foss, D. Wang, D. Le, D. Holland, E. Dowling, E. Jamil, E. Montgomery, E. Presani, E. Hahn, E. Wood, E. Le, E. Brinkman, E. Arcaute, E. Dunbar, E. Smothers, F. Sun, F. Kreuk, F. Tian, F. Kokkinos, F. Ozgenel, F. Caggioni, F. Kanayet, F. Seide, G. M. Florez, G. Schwarz, G. Badeer, G. Swee, G. Halpern, G. Herman, G. Sizov, Guangyi, Zhang, G. Lakshminarayanan, H. Inan, H. Shojanazeri, H. Zou, H. Wang, H. Zha, H. Habeeb, H. Rudolph, H. Suk, H. Aspegren, H. Goldman, H. Zhan, I. Damlaj, I. Molybog, I. Tufanov, I. Leontiadis, I. Veliche, I. Gat, J. Weissman, J. Geboski, J. Kohli, J. Lam, J. Asher, J. Gaya, J. Marcus, J. Tang, J. Chan, J. Zhen, J. Reizenstein, J. Teboul, J. Zhong, J. Jin, J. Yang, J. Cummings, J. Carvill, J. Shepard, J. McPhie, J. Torres, J. Ginsburg, J. Wang, K. Wu, K. H. U, K. Saxena, K. Khandelwal, K. Zand, K. Matosich, K. Veeraraghavan, K. Michelena, K. Li, K. Jagadeesh, K. Huang, K. Chawla, K. Huang, L. Chen, L. Garg, L. A, L. Silva, L. Bell, L. Zhang, L. Guo, L. Yu, L. Moshkovich, L. Wehrstedt, M. Khabsa, M. Avalani, M. Bhatt, M. Mankus, M. Hasson, M. Lennie, M. Reso, M. Groshev, M. Naumov, M. Lathi, M. Keneally, M. Liu, M. L. Seltzer, M. Valko, M. Restrepo, M. Patel, M. Vyatskov, M. Samvelyan, M. Clark, M. Macey, M. Wang, M. J. Hermoso, M. Metanat, M. Rastegari, M. Bansal, N. Santhanam, N. Parks, N. White, N. Bawa, N. Singhal, N. Egebo, N. Usunier, N. Mehta, N. P. Laptev, N. Dong, N. Cheng, O. Chernoguz, O. Hart, O. Salpekar, O. Kalinli, P. Kent, P. Parekh, P. Saab, P. Balaji, P. Rittner, P. Bontrager, P. Roux, P. Dollar, P. Zvyagina, P. Ratanchandani, P. Yuvraj, Q. Liang, R. Alao, R. Rodriguez, R. Ayub, R. Murthy, R. Nayani, R. Mitra, R. Parthasarathy, R. Li, R. Hogan, R. Battey, R. Wang, R. Howes, R. Rinott, S. Mehta, S. Siby, S. J. Bondu, S. Datta, S. Chugh, S. Hunt, S. Dhillon, S. Sidorov, S. Pan, S. Mahajan, S. Verma, S. Yamamoto, S. Ramaswamy, S. Lindsay, S. Lindsay, S. Feng, S. Lin, S. C. Zha, S. Patil, S. Shankar, S. Zhang, S. Zhang, S. Wang, S. Agarwal, S. Sajuyigbe, S. Chintala, S. Max, S. Chen, S. Kehoe, S. Satterfield, S. Govindaprasad, S. Gupta, S. Deng, S. Cho, S. Virk, S. Subramanian, S. Choudhury, S. Goldman, T. Remez, T. Glaser, T. Best, T. Koehler, T. Robinson, T. Li, T. Zhang, T. Matthews, T. Chou, T. Shaked, V. Vontimitta, V. Ajayi, V. Montanez, V. Mohan, V. S. Kumar, V. Mangla, V. Ionescu, V. Poenaru, V. T. Mihailescu, V. Ivanov, W. Li, W. Wang, W. Jiang, W. Bouaziz, W. Constable, X. Tang, X. Wu, X. Wang, X. Wu, X. Gao, Y. Kleinman, Y. Chen, Y. Hu, Y. Jia, Y. Qi, Y. Li, Y. Zhang, Y. Zhang, Y. Adi, Y. Nam, Yu, Wang, Y. Zhao, Y. Hao, Y. Qian, Y. Li, Y. He, Z. Rait, Z. DeVito, Z. Rosnbrick, Z. Wen, Z. Yang, Z. Zhao, and Z. Ma
+The llama 3 herd of models
+.
+External Links:
+2407.21783
+,
+Link
+Cited by:
+§3.2
+.
+Gupta
+et al.
+(2024)
+N. Gupta, H. Narasimhan, W. Jitkrittum, A. S. Rawat, A. K. Menon, and S. Kumar
+Language model cascades: token-level uncertainty and beyond
+.
+In
+International Conference on Learning Representations
+,
+B. Kim, Y. Yue, S. Chaudhuri, K. Fragkiadaki, M. Khan, and Y. Sun (Eds.)
+,
+Vol.
+2024
+,
+pp. 4147–4180
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Hoffmann
+et al.
+(2022)
+J. Hoffmann, S. Borgeaud, A. Mensch, E. Buchatskaya, T. Cai, E. Rutherford, D. de Las Casas, L. A. Hendricks, J. Welbl, A. Clark, T. Hennigan, E. Noland, K. Millican, G. van den Driessche, B. Damoc, A. Guy, S. Osindero, K. Simonyan, E. Elsen, O. Vinyals, J. Rae, and L. Sifre
+An empirical analysis of compute-optimal large language model training
+.
+In
+Advances in Neural Information Processing Systems
+,
+S. Koyejo, S. Mohamed, A. Agarwal, D. Belgrave, K. Cho, and A. Oh (Eds.)
+,
+Vol.
+35
+,
+pp. 30016–30030
+.
+External Links:
+Document
+,
+Link
+Cited by:
+§1
+.
+Hu
+et al.
+(2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-llm routing system
+.
+External Links:
+2403.12031
+,
+Link
+Cited by:
+§2.1
+.
+Hu
+et al.
+(2025)
+S. Hu, I. Vulić, and A. Korhonen
+Quantifying language disparities in multilingual large language models
+.
+In
+Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing
+,
+C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng (Eds.)
+,
+Suzhou, China
+,
+pp. 4003–4018
+.
+External Links:
+Link
+,
+Document
+,
+ISBN 979-8-89176-332-6
+Cited by:
+§2.3
+.
+Hu
+et al.
+(2023)
+S. Hu, H. Zhou, M. Yuan, M. Gritta, G. Zhang, I. Iacobacci, A. Korhonen, and I. Vulić
+A systematic study of performance disparities in multilingual task-oriented dialogue systems
+.
+In
+Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing
+,
+H. Bouamor, J. Pino, and K. Bali (Eds.)
+,
+Singapore
+,
+pp. 6825–6851
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§2.3
+.
+Jiang
+et al.
+(2021)
+Z. Jiang, J. Araki, H. Ding, and G. Neubig
+How can we know when language models know? on the calibration of language models for question answering
+.
+Transactions of the Association for Computational Linguistics
+9
+,
+pp. 962–977
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§2.2
+.
+Kadavath
+et al.
+(2022)
+S. Kadavath, T. Conerly, A. Askell, T. Henighan, D. Drain, E. Perez, N. Schiefer, Z. Hatfield-Dodds, N. DasSarma, E. Tran-Johnson, S. Johnston, S. El-Showk, A. Jones, N. Elhage, T. Hume, A. Chen, Y. Bai, S. Bowman, S. Fort, D. Ganguli, D. Hernandez, J. Jacobson, J. Kernion, S. Kravec, L. Lovitt, K. Ndousse, C. Olsson, S. Ringer, D. Amodei, T. Brown, J. Clark, N. Joseph, B. Mann, S. McCandlish, C. Olah, and J. Kaplan
+Language models (mostly) know what they know
+.
+External Links:
+2207.05221
+,
+Link
+Cited by:
+§2.2
+.
+Kaplan
+et al.
+(2020)
+J. Kaplan, S. McCandlish, T. Henighan, T. B. Brown, B. Chess, R. Child, S. Gray, A. Radford, J. Wu, and D. Amodei
+Scaling laws for neural language models
+.
+External Links:
+2001.08361
+,
+Link
+Cited by:
+§1
+.
+Kassem
+et al.
+(2026)
+A. M. Kassem, B. Schölkopf, and Z. Jin
+How robust are router-LLMs? analysis of the fragility of LLM routing capabilities
+.
+In
+Proceedings of the 19th Conference of the European Chapter of the Association for Computational Linguistics (Volume 1: Long Papers)
+,
+V. Demberg, K. Inui, and L. Marquez (Eds.)
+,
+Rabat, Morocco
+,
+pp. 7496–7507
+.
+External Links:
+Link
+,
+Document
+,
+ISBN 979-8-89176-380-7
+Cited by:
+§2.1
+.
+Kwon
+et al.
+(2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with pagedattention
+.
+In
+Proceedings of the 29th Symposium on Operating Systems Principles
+,
+SOSP ’23
+,
+New York, NY, USA
+,
+pp. 611–626
+.
+External Links:
+ISBN 9798400702297
+,
+Link
+,
+Document
+Cited by:
+§1
+.
+Li
+et al.
+(2026)
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, Z. Wang, and S. Hu
+LLMRouterBench: a massive benchmark and unified framework for llm routing
+.
+External Links:
+2601.07206
+,
+Link
+Cited by:
+§2.1
+.
+Liu
+et al.
+(2024)
+Z. Liu, C. Zhao, F. Iandola, C. Lai, Y. Tian, I. Fedorov, Y. Xiong, E. Chang, Y. Shi, R. Krishnamoorthi, L. Lai, and V. Chandra
+MobileLLM: optimizing sub-billion parameter language models for on-device use cases
+.
+In
+Proceedings of the 41st International Conference on Machine Learning
+,
+R. Salakhutdinov, Z. Kolter, K. Heller, A. Weller, N. Oliver, J. Scarlett, and F. Berkenkamp (Eds.)
+,
+Proceedings of Machine Learning Research
+, Vol.
+235
+,
+pp. 32431–32454
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Luo
+et al.
+(2026)
+Y. Luo, H. Liu, D. Lin, K. Chang, C. Wang, B. Li, Q. Du, T. Xiao, and J. Zhu
+RouteLMT: learned sample routing for hybrid llm translation deployment
+.
+External Links:
+2604.22520
+,
+Link
+Cited by:
+§1
+.
+Miao and Fang (2026)
+Q. Miao and Z. Fang
+Selective deferred routing: enabling cost-efficient collaboration between local SLMs and remote LLMs
+.
+In
+Proceedings of the 43rd International Conference on Machine Learning
+,
+T. Zhang, M. Dudik, M. Jaggi, A. Agarwal, S. Li, D. Schuurmans, J. Zhu, F. Berkenkamp, H. Dong, and A. Bietti (Eds.)
+,
+Proceedings of Machine Learning Research
+, Vol.
+306
+,
+pp. 88615–88636
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Ong
+et al.
+(2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. Kadous, and I. Stoica
+RouteLLM: learning to route llms from preference data
+.
+In
+International Conference on Learning Representations
+,
+Y. Yue, A. Garg, N. Peng, F. Sha, and R. Yu (Eds.)
+,
+Vol.
+2025
+,
+pp. 34433–34448
+.
+External Links:
+Link
+Cited by:
+§1
+,
+§2.1
+.
+Shen
+et al.
+(2025)
+Y. Shen, Y. Liu, Z. Huang, R. Yin, X. Zheng, and X. Huang
+SATER: a self-aware and token-efficient approach to routing and cascading
+.
+In
+Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing
+,
+C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng (Eds.)
+,
+Suzhou, China
+,
+pp. 10515–10529
+.
+External Links:
+Link
+,
+Document
+,
+ISBN 979-8-89176-332-6
+Cited by:
+§1
+.
+Sheng
+et al.
+(2023)
+Y. Sheng, L. Zheng, B. Yuan, Z. Li, M. Ryabinin, B. Chen, P. Liang, C. Re, I. Stoica, and C. Zhang
+FlexGen: high-throughput generative inference of large language models with a single GPU
+.
+In
+Proceedings of the 40th International Conference on Machine Learning
+,
+A. Krause, E. Brunskill, K. Cho, B. Engelhardt, S. Sabato, and J. Scarlett (Eds.)
+,
+Proceedings of Machine Learning Research
+, Vol.
+202
+,
+pp. 31094–31116
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Singh
+et al.
+(2025)
+S. Singh, A. Romanou, C. Fourrier, D. I. Adelani, J. G. Ngui, D. Vila-Suero, P. Limkonchotiwat, K. Marchisio, W. Q. Leong, Y. Susanto, R. Ng, S. Longpre, S. Ruder, W. Ko, A. Bosselut, A. Oh, A. Martins, L. Choshen, D. Ippolito, E. Ferrante, M. Fadaee, B. Ermis, and S. Hooker
+Global MMLU: understanding and addressing cultural and linguistic biases in multilingual evaluation
+.
+In
+Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)
+,
+W. Che, J. Nabende, E. Shutova, and M. T. Pilehvar (Eds.)
+,
+Vienna, Austria
+,
+pp. 18761–18799
+.
+External Links:
+Link
+,
+Document
+,
+ISBN 979-8-89176-251-0
+Cited by:
+§2.3
+.
+Srivatsa
+et al.
+(2024)
+K. A. Srivatsa, K. K. Maurya, and E. Kochmar
+Harnessing the power of multiple minds: lessons learned from LLM routing
+.
+In
+Proceedings of the Fifth Workshop on Insights from Negative Results in NLP
+,
+S. Tafreshi, A. Akula, J. Sedoc, A. Drozd, A. Rogers, and A. Rumshisky (Eds.)
+,
+Mexico City, Mexico
+,
+pp. 124–134
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§2.1
+.
+Team
+et al.
+(2025)
+G. Team, A. Kamath, J. Ferret, S. Pathak, N. Vieillard, R. Merhej, S. Perrin, T. Matejovicova, A. Ramé, M. Rivière, L. Rouillard, T. Mesnard, G. Cideron, J. Grill, S. Ramos, E. Yvinec, M. Casbon, E. Pot, I. Penchev, G. Liu, F. Visin, K. Kenealy, L. Beyer, X. Zhai, A. Tsitsulin, R. Busa-Fekete, A. Feng, N. Sachdeva, B. Coleman, Y. Gao, B. Mustafa, I. Barr, E. Parisotto, D. Tian, M. Eyal, C. Cherry, J. Peter, D. Sinopalnikov, S. Bhupatiraju, R. Agarwal, M. Kazemi, D. Malkin, R. Kumar, D. Vilar, I. Brusilovsky, J. Luo, A. Steiner, A. Friesen, A. Sharma, A. Sharma, A. M. Gilady, A. Goedeckemeyer, A. Saade, A. Feng, A. Kolesnikov, A. Bendebury, A. Abdagic, A. Vadi, A. György, A. S. Pinto, A. Das, A. Bapna, A. Miech, A. Yang, A. Paterson, A. Shenoy, A. Chakrabarti, B. Piot, B. Wu, B. Shahriari, B. Petrini, C. Chen, C. L. Lan, C. A. Choquette-Choo, C. Carey, C. Brick, D. Deutsch, D. Eisenbud, D. Cattle, D. Cheng, D. Paparas, D. S. Sreepathihalli, D. Reid, D. Tran, D. Zelle, E. Noland, E. Huizenga, E. Kharitonov, F. Liu, G. Amirkhanyan, G. Cameron, H. Hashemi, H. Klimczak-Plucińska, H. Singh, H. Mehta, H. T. Lehri, H. Hazimeh, I. Ballantyne, I. Szpektor, I. Nardini, J. Pouget-Abadie, J. Chan, J. Stanton, J. Wieting, J. Lai, J. Orbay, J. Fernandez, J. Newlan, J. Ji, J. Singh, K. Black, K. Yu, K. Hui, K. Vodrahalli, K. Greff, L. Qiu, M. Valentine, M. Coelho, M. Ritter, M. Hoffman, M. Watson, M. Chaturvedi, M. Moynihan, M. Ma, N. Babar, N. Noy, N. Byrd, N. Roy, N. Momchev, N. Chauhan, N. Sachdeva, O. Bunyan, P. Botarda, P. Caron, P. K. Rubenstein, P. Culliton, P. Schmid, P. G. Sessa, P. Xu, P. Stanczyk, P. Tafti, R. Shivanna, R. Wu, R. Pan, R. Rokni, R. Willoughby, R. Vallu, R. Mullins, S. Jerome, S. Smoot, S. Girgin, S. Iqbal, S. Reddy, S. Sheth, S. Põder, S. Bhatnagar, S. R. Panyam, S. Eiger, S. Zhang, T. Liu, T. Yacovone, T. Liechty, U. Kalra, U. Evci, V. Misra, V. Roseberry, V. Feinberg, V. Kolesnikov, W. Han, W. Kwon, X. Chen, Y. Chow, Y. Zhu, Z. Wei, Z. Egyed, V. Cotruta, M. Giang, P. Kirk, A. Rao, K. Black, N. Babar, J. Lo, E. Moreira, L. G. Martins, O. Sanseviero, L. Gonzalez, Z. Gleicher, T. Warkentin, V. Mirrokni, E. Senter, E. Collins, J. Barral, Z. Ghahramani, R. Hadsell, Y. Matias, D. Sculley, S. Petrov, N. Fiedel, N. Shazeer, O. Vinyals, J. Dean, D. Hassabis, K. Kavukcuoglu, C. Farabet, E. Buchatskaya, J. Alayrac, R. Anil, Dmitry, Lepikhin, S. Borgeaud, O. Bachem, A. Joulin, A. Andreev, C. Hardin, R. Dadashi, and L. Hussenot
+Gemma 3 technical report
+.
+External Links:
+2503.19786
+,
+Link
+Cited by:
+§3.2
+.
+Xuan
+et al.
+(2025)
+W. Xuan, R. Yang, H. Qi, Q. Zeng, Y. Xiao, A. Feng, D. Liu, Y. Xing, J. Wang, F. Gao, J. Lu, Y. Jiang, H. Li, X. Li, K. Yu, R. Dong, S. Gu, Y. Li, X. Xie, F. Juefei-Xu, F. Khomh, O. Yoshie, Q. Chen, D. Teodoro, N. Liu, R. Goebel, L. Ma, E. Marrese-Taylor, S. Lu, Y. Iwasawa, Y. Matsuo, and I. Li
+MMLU-ProX: a multilingual benchmark for advanced large language model evaluation
+.
+In
+Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing
+,
+C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng (Eds.)
+,
+Suzhou, China
+,
+pp. 1513–1532
+.
+External Links:
+Link
+,
+Document
+,
+ISBN 979-8-89176-332-6
+Cited by:
+§A.1
+,
+§3.1
+.
+Yang
+et al.
+(2025)
+A. Yang, A. Li, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Gao, C. Huang, C. Lv, C. Zheng, D. Liu, F. Zhou, F. Huang, F. Hu, H. Ge, H. Wei, H. Lin, J. Tang, J. Yang, J. Tu, J. Zhang, J. Yang, J. Yang, J. Zhou, J. Zhou, J. Lin, K. Dang, K. Bao, K. Yang, L. Yu, L. Deng, M. Li, M. Xue, M. Li, P. Zhang, P. Wang, Q. Zhu, R. Men, R. Gao, S. Liu, S. Luo, T. Li, T. Tang, W. Yin, X. Ren, X. Wang, X. Zhang, X. Ren, Y. Fan, Y. Su, Y. Zhang, Y. Zhang, Y. Wan, Y. Liu, Z. Wang, Z. Cui, Z. Zhang, Z. Zhou, and Z. Qiu
+Qwen3 technical report
+.
+External Links:
+2505.09388
+,
+Link
+Cited by:
+§3.2
+.
+Yang
+et al.
+(2024)
+Y. Yang, S. Dan, D. Roth, and I. Lee
+On the calibration of multilingual question answering llms
+.
+External Links:
+2311.08669
+,
+Link
+Cited by:
+§2.2
+.
+Yin
+et al.
+(2023)
+Z. Yin, Q. Sun, Q. Guo, J. Wu, X. Qiu, and X. Huang
+Do large language models know what they don’t know?
+.
+External Links:
+2305.18153
+,
+Link
+Cited by:
+§2.2
+.
+Yue
+et al.
+(2024)
+M. Yue, J. Zhao, M. Zhang, L. Du, and Z. Yao
+Large language model cascades with mixture of thought representations for cost-efficient reasoning
+.
+In
+International Conference on Learning Representations
+,
+B. Kim, Y. Yue, S. Chaudhuri, K. Fragkiadaki, M. Khan, and Y. Sun (Eds.)
+,
+Vol.
+2024
+,
+pp. 21691–21728
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Zhang
+et al.
+(2025)
+T. Zhang, A. Mehradfar, D. Dimitriadis, and S. Avestimehr
+Leveraging uncertainty estimation for efficient llm routing
+.
+External Links:
+2502.11021
+,
+Link
+Cited by:
+§1
+.
+Appendix
+Appendix A
+Additional Dataset Details
+A.1
+Dataset Descriptions
+Belebele
+is a parallel multilingual reading comprehension benchmark
+(
+Bandarkar et al., 2024
+)
+. Each example contains a passage, a question, and four candidate answers. We use the complete test split, which provides 900 examples per language. Because equivalent content is available across the selected languages, the benchmark supports controlled comparisons of model performance and routing behavior across languages.
+MMLU-ProX-Lite
+is a multilingual knowledge and reasoning benchmark derived from multiple-choice academic questions
+(
+Xuan et al., 2025
+)
+. We use the Lite configuration and combine its validation and test partitions, producing 658 examples per language. This combination is appropriate for our primary routing policies because they neither learn parameters nor select thresholds using ground-truth labels. Oracle routing uses labels only as a diagnostic upper bound and is never treated as a deployable method.
+SIB-200
+is a multilingual topic classification benchmark covering a broad range of languages and scripts
+(
+Adelani et al., 2024
+)
+. We use the complete test split, which contains 204 examples per language. We formulate each example as a constrained choice among symbolic answer labels corresponding to the available topic categories. This formulation allows SIB-200 to follow the same deterministic scoring and routing procedure used for the other benchmarks.
+A.2
+Dataset Preparation and Pairing
+Each dataset was converted to a common JSON Lines representation containing the dataset and task identifiers, example ID, language code, question or input text, optional context, answer choices, symbolic choice labels, and correct label. Belebele uses its test split, MMLU-ProX-Lite combines the validation and test splits, and SIB-200 uses its test split. The expected number of examples was checked during preprocessing: 900 per language for Belebele, 658 for MMLU-ProX-Lite, and 204 for SIB-200. The same processed examples and symbolic labels were supplied to both model sizes within a family.
+Small and large predictions were joined using dataset, family, language, and example ID. Routing analyses were performed only after verifying a one-to-one match between the two model outputs. This produced 21,144 paired small-large comparisons, corresponding to 42,288 individual predictions. Parallel language versions retain a shared question or example identity where available, enabling the statistical procedure to preserve cross-language dependence.
+Appendix B
+Implementation and Reproducibility Details
+This section provides implementation details omitted from the main paper for space. The evaluation pipeline was designed to preserve exact pairing between the small and large models, record the provenance of every prediction, and permit interrupted GPU runs to resume without changing the evaluated examples.
+B.1
+Reproducibility and Experiment Management
+All experiments use a common configuration-driven pipeline that separates model, dataset, inference, and routing settings from the evaluation logic. The same scoring procedure is applied across model families, sizes, datasets, and languages. Model repository revisions are resolved and recorded before evaluation, while the Git commit and software environment are preserved with the results. Table
+7
+summarizes the recorded experimental environment.
+Component
+Version or platform
+PyTorch
+2.10.0+cu128
+Transformers
+4.57.6
+Accelerate
+1.13.0
+Datasets
+4.8.5
+Hugging Face Hub
+0.36.2
+CUDA runtime
+12.8
+Environment
+Kaggle
+Hardware
+NVIDIA Tesla T4 GPUs
+Table 7:
+Software and hardware environment used for model evaluation.
+B.2
+Prompt Construction and Answer Scoring
+We use task-specific prompts with a common constrained-answer instruction. For Belebele, the prompt contains the passage, question, and four answer choices and asks the model to return one symbolic label. For MMLU-ProX-Lite, it contains the question and available choices without a passage. For SIB-200, the input text and topic names are presented as a constrained topic-classification problem. The model’s native instruction template is then applied with generation-prompt tokens enabled. Qwen3 thinking mode is disabled so that all families are evaluated through the same direct-answer interface.
+We score each example from the next-token logits rather than generating free-form text. Every symbolic answer label is first verified to correspond to exactly one tokenizer token, using the plain label or its space-prefixed form when necessary. Let
+z_{ij}
+j
+i
+p_{ij}=\frac{\exp(z_{ij})}{\sum_{k\in\mathcal{Y}_{i}}\exp(z_{ik})},
+(17)
+where
+\mathcal{Y}_{i}
+m_{i}=p_{i(1)}-p_{i(2)}.
+(18)
+This construction compares confidence only among valid task choices and avoids variation caused by unconstrained answer parsing.
+B.3
+Model Inference
+Models and tokenizers were loaded from Hugging Face using the exact repository revision returned at evaluation time, and the revision hash was written into every result row. All models were placed in evaluation mode and scored under
+torch.inference_mode()
+. Inputs were truncated to at most 4,096 tokens, inference used a batch size of one, and key-value caching was disabled. No sampling or text generation was performed. On the NVIDIA T4 environment, models ordinarily used float16, while hardware supporting bfloat16 could select that datatype automatically. Each output row additionally records the model identifier, revision, datatype, seed, software environment, input-token count, and measured latency.
+Gemma 3 4B required a precision-specific correction. Its float16 forward pass produced nonfinite vocabulary logits on the affected MMLU-ProX-Lite and SIB-200 evaluations. We therefore reran those configurations in float32 across two GPUs, with the language-model layers distributed by the automatic device map. Because only the final position is required, the corrected implementation requests one output-logit position for this model. It also explicitly tests that every selected answer logit is finite and stops the evaluation if this condition is violated. The corrected files were accepted only when they contained the expected number of unique examples, recorded float32 as the datatype, and contained finite confidence values. All analyses use these corrected outputs.
+Figure 4:
+Accuracy difference between oracle and confidence routing. Positive gaps at intermediate budgets show that confidence leaves useful correction opportunities unidentified.
+Figure 5:
+Small-model error rate by confidence decile, averaged across languages. Error falls clearly with confidence on Belebele and SIB-200, but remains high and comparatively flat on MMLU-ProX-Lite.
+B.4
+Routing Implementation
+For every dataset and model family, the four languages are concatenated before global routing. At budget
+b
+\mathrm{round}(bN)
+N
+m_{i}
+l_{i}-s_{i}
+Setting
+Value
+Random seed
+42
+Maximum input length
+4,096 tokens
+Evaluation batch size
+1
+Checkpoint interval
+25 examples
+Routing budgets
+0.0 to 1.0 by 0.1
+Random-routing repetitions
+100
+Bootstrap repetitions
+5,000
+Table 8:
+Principal evaluation and analysis settings.
+Routing curves are evaluated from zero to full escalation in increments of 0.1. For an escalated example, routed correctness is taken from the large model; otherwise it is taken from the small model. Stable sorting is used for confidence and oracle rankings so that ties have deterministic behavior. The principal fixed-budget comparisons use 25% and 50% escalation. Table
+8
+summarizes the main implementation settings.
+B.5
+Uncertainty Estimation
+The final comparisons use 5,000 paired clustered-bootstrap repetitions. Within each dataset and family, resampling is performed over the shared example or question IDs, and all corresponding language versions are retained in the same sampled cluster. The routed outcomes of the compared policies therefore remain paired, while dependence among parallel multilingual examples is preserved. For the random baseline, the outcome associated with each example is first averaged over the 100 random-routing repetitions. We report the observed paired accuracy difference and the 2.5th and 97.5th percentiles of the bootstrap distribution. The intervals are nominal and are not adjusted for multiple comparisons.
+English
+Bangla
+Hindi
+Urdu
+Mean
+Dataset
+Family
+Small
+Large
+Small
+Large
+Small
+Large
+Small
+Large
+Small
+Large
+Belebele
+Qwen3
+72.22
+88.33
+38.78
+69.22
+43.00
+70.44
+40.67
+69.89
+48.67
+74.47
+Gemma 3
+50.22
+87.00
+36.89
+67.56
+36.11
+68.44
+32.78
+63.56
+39.00
+71.64
+Llama 3.2
+48.67
+84.56
+30.11
+53.44
+36.89
+59.78
+31.89
+56.11
+36.89
+63.47
+MMLU-ProX-Lite
+Qwen3
+29.94
+37.99
+16.72
+25.84
+17.02
+25.99
+19.45
+27.36
+20.78
+29.29
+Gemma 3
+17.63
+31.00
+13.83
+22.04
+15.81
+26.29
+15.65
+24.47
+15.73
+25.95
+Llama 3.2
+13.98
+32.83
+14.44
+19.15
+16.72
+21.43
+13.98
+20.97
+14.78
+23.59
+SIB-200
+Qwen3
+78.43
+86.76
+73.04
+83.33
+76.47
+85.29
+73.04
+81.86
+75.25
+84.31
+Gemma 3
+59.31
+88.24
+54.41
+86.27
+55.88
+85.29
+44.61
+84.80
+53.55
+86.15
+Llama 3.2
+70.59
+88.73
+50.98
+79.41
+59.31
+84.80
+48.53
+79.90
+57.35
+83.21
+Table 9:
+Accuracy (%) of the small and large models by dataset, family, and language. Mean denotes the unweighted average across the four languages.
+Dataset
+Family
+Comparison
+25% escalation
+50% escalation
+Belebele
+Qwen3
+Confidence
+-
++3.29\ [+2.27,+4.34]
++4.67\ [+3.53,+5.82]
+Global confidence
+-
++0.58\ [+0.06,+1.08]
++0.69\ [+0.06,+1.31]
+Gemma 3
+Confidence
+-
++1.89\ [+0.83,+2.95]
++2.73\ [+1.46,+3.98]
+Global confidence
+-
+-0.31\ [-0.64,+0.03]
+-0.19\ [-0.56,+0.14]
+Llama 3.2
+Confidence
+-
++0.95\ [-0.03,+1.89]
++1.40\ [+0.34,+2.50]
+Global confidence
+-
+-0.33\ [-0.83,+0.22]
+-0.33\ [-1.03,+0.36]
+MMLU-ProX-Lite
+Qwen3
+Confidence
+-
++0.05\ [-0.76,+0.82]
+-0.15\ [-1.07,+0.76]
+Global confidence
+-
++0.11\ [-0.15,+0.38]
+-0.38\ [-0.76,-0.04]
+Gemma 3
+Confidence
+-
++0.11\ [-0.81,+1.10]
+-0.99\ [-2.11,+0.13]
+Global confidence
+-
++0.04\ [+0.00,+0.11]
+-0.08\ [-0.34,+0.19]
+Llama 3.2
+Confidence
+-
++0.73\ [-0.18,+1.64]
++1.14\ [+0.11,+2.20]
+Global confidence
+-
++0.11\ [-0.19,+0.42]
+-0.11\ [-0.53,+0.30]
+SIB-200
+Qwen3
+Confidence
+-
++3.75\ [+1.86,+5.64]
++3.52\ [+1.94,+5.16]
+Global confidence
+-
+-0.25\ [-1.10,+0.61]
+-0.25\ [-0.86,+0.49]
+Gemma 3
+Confidence
+-
++3.94\ [+1.77,+6.19]
++2.54\ [+0.14,+4.96]
+Global confidence
+-
++0.61\ [-0.12,+1.35]
++0.25\ [-0.25,+0.74]
+Llama 3.2
+Confidence
+-
++6.27\ [+3.90,+8.66]
++5.63\ [+3.24,+8.02]
+Global confidence
+-
++0.25\ [-0.37,+0.86]
++0.00\ [-0.61,+0.61]
+Table 10:
+Paired accuracy differences in percentage points between confidence routing and the random and equal-quota baselines, with 95% clustered-bootstrap confidence intervals. Positive values favor the first policy named in each comparison. Green and red cells indicate statistically significant positive and negative differences, respectively.
+B.6
+Checkpointing and Result Validation
+Evaluation results are checkpointed every 25 newly scored examples. When a run resumes, completed example IDs are loaded from the existing CSV and skipped. Before final saving, duplicate example IDs are removed while retaining the most recent completed record. This design allowed long model and language runs to be divided across Kaggle sessions without changing their predictions or example ordering.
+The final analysis begins from a frozen canonical result archive rather than searching across earlier outputs. It checks the expected dataset size, uniqueness of example IDs, availability of both model sizes, agreement of task metadata, and finiteness of confidence values. Smoke-test files carrying limit suffixes and invalid Gemma 3 4B backups are excluded. Intermediate tables, figures, and statistical comparisons are regenerated deterministically from the paired prediction table, preserving a direct path from each reported aggregate to its underlying examples.
+B.7
+System Efficiency Setup
+We measure system efficiency using the same deterministic sample of 1,200 inputs for every model family. The sample contains 100 examples from each of the twelve dataset and language combinations, covering three datasets and four languages. All measurements use two NVIDIA Tesla T4 GPUs with batch size one. Each model processes five warm-up examples before measurement, and every condition is repeated three times. CUDA execution is synchronized around each timed inference operation.
+Small-only inference processes all inputs with the smaller model, while large-only inference processes all inputs with the larger model. Routing is implemented as a sequential cascade in which the smaller model first evaluates all inputs and the larger model subsequently evaluates only the selected subset. At 25% and 50% escalation, the larger model therefore processes 300 and 600 examples, respectively. Model loading, checkpoint download, and dataset preparation are excluded because they represent one-time rather than per-query costs.
+English
+Bangla
+Hindi
+Urdu
+Dataset
+Family
+Esc.
+Acc.
+Esc.
+Acc.
+Esc.
+Acc.
+Esc.
+Acc.
+Belebele
+Qwen3
+28.33
+81.56
+55.33
+58.11
+58.67
+64.33
+57.67
+61.22
+Gemma 3
+49.67
+71.11
+45.44
+53.00
+54.11
+57.56
+50.78
+50.44
+Llama 3.2
+41.89
+68.33
+67.67
+47.56
+42.56
+46.67
+47.89
+43.78
+MMLU-ProX-Lite
+Qwen3
+46.96
+33.89
+55.93
+22.49
+52.43
+21.28
+44.68
+21.88
+Gemma 3
+48.33
+23.10
+48.63
+16.87
+50.15
+20.36
+52.89
+19.15
+Llama 3.2
+44.83
+24.47
+55.32
+19.00
+47.26
+19.76
+52.58
+18.09
+SIB-200
+Qwen3
+34.80
+85.29
+52.45
+81.37
+52.45
+85.78
+60.29
+80.39
+Gemma 3
+51.96
+75.49
+48.53
+74.51
+49.02
+72.06
+50.49
+66.67
+Llama 3.2
+49.02
+86.76
+48.04
+68.63
+50.98
+78.92
+51.96
+69.61
+Table 11:
+Language-level escalation rate and routed accuracy (%) under global confidence routing at the nominal 50% budget. Blue and orange cells indicate escalation below and above the nominal budget, respectively, with darker shading indicating larger deviations; unshaded cells are within two percentage points of 50%.
+Per-example latency includes prompt construction, tokenization, device transfer, and the model forward pass. For routing policy
+\pi
+i
+L_{i}^{\pi}=L_{i}^{S}+z_{i}^{\pi}L_{i}^{L},
+(19)
+where
+L_{i}^{S}
+L_{i}^{L}
+z_{i}^{\pi}\in\{0,1\}
+System wall time additionally includes the measured routing-policy overhead:
+T_{\pi}=T_{S}+T_{L,\pi}+T_{\mathrm{rank},\pi},
+(20)
+where
+T_{S}
+T_{L,\pi}
+T_{\mathrm{rank},\pi}
+Q_{\pi}=\frac{N}{T_{\pi}},
+(21)
+where
+N=1{,}200
+GPU power is sampled from both allocated GPUs every 50 ms using NVML. Total energy is estimated through trapezoidal integration:
+E_{\mathrm{Wh}}=\frac{1}{3600}\sum_{j=1}^{m-1}\frac{P_{j}+P_{j+1}}{2}\left(t_{j+1}-t_{j}\right).
+(22)
+where
+P_{j}
+t_{j}
+Wall-time and energy savings are calculated relative to large-only inference within the same family:
+S_{T}(\pi)=1-\frac{T_{\pi}}{T_{L}},\qquad S_{E}(\pi)=1-\frac{E_{\pi}}{E_{L}},
+(23)
+where
+T_{L}
+E_{L}
+H_{\pi}=\frac{2T_{\pi}}{3600},
+(24)
+because two GPUs are allocated throughout the benchmark. We do not assign a fixed monetary price because the experiments are conducted on Kaggle and cloud rates vary across providers and purchasing arrangements. Given a price of
+p
+C_{\pi}=pH_{\pi}
+Qwen3 and Llama 3.2 are evaluated in FP16. Gemma 3 1B is also evaluated in FP16, whereas Gemma 3 4B uses FP32 to avoid the invalid logits observed under FP16. Absolute efficiency should therefore not be compared directly across model families. Within-family policy comparisons remain valid because they use the same models, precision settings, examples, and hardware.
+Appendix C
+Additional Results
+This appendix provides the complete numerical breakdowns and complementary analyses underlying the principal results. All values are computed from the canonical corrected result package. In particular, the Gemma 3 4B results for MMLU-ProX-Lite and SIB-200 use the corrected float32 evaluations. Results are reported for English (En), Bangla (Bn), Hindi (Hi), and Urdu (Ur). Unless stated otherwise, aggregate values are macro-averaged across the four languages.
+To avoid duplicating the main paper, this section reports only detailed language-level results, additional budget comparisons, diagnostic analyses, and complete system-efficiency measurements.
+C.1
+Model Accuracy by Language
+Table
+9
+reports small and large model accuracy for every dataset, family, and language. The larger model improves accuracy in all 36 dataset, family, and language comparisons, although the magnitude of improvement varies substantially. The largest differences occur on Belebele and SIB-200, while both model sizes remain comparatively weak on MMLU-ProX-Lite.
+C.2
+Fixed-Budget Statistical Comparisons
+Table
+10
+reports paired accuracy differences using 5,000 clustered-bootstrap repetitions. Relative to random routing, confidence routing produces clear gains on Belebele and SIB-200. The improvements are statistically significant for Qwen3 and Gemma 3 at both Belebele budgets, while Llama 3.2 reaches significance at the 50% budget. All SIB-200 comparisons are statistically significant, with gains ranging from 3.75 to 6.27 percentage points at 25% escalation and from 2.54 to 5.63 points at 50%. In contrast, most MMLU-ProX-Lite confidence intervals include zero, indicating no reliable advantage over random routing. The only exception is Llama 3.2 at 50% escalation, which improves accuracy by 1.14 points with a 95% confidence interval of
+[+0.11,+2.20]
+Differences between global confidence and equal-quota confidence routing are substantially smaller. Qwen3 on Belebele is the only setting in which global confidence routing consistently achieves a statistically significant advantage at both budgets, improving accuracy by 0.58 and 0.69 points. Most remaining confidence intervals include zero, suggesting that enforcing equal language quotas generally has little effect on aggregate accuracy. On MMLU-ProX-Lite, equal-quota routing significantly outperforms global confidence routing for Qwen3 at 50% escalation by 0.38 points, while the remaining differences are statistically uncertain. These findings show that equal-quota routing can remove cross-language allocation disparities without consistently sacrificing overall accuracy. Figure
+4
+further shows that useful correction opportunities remain beyond those identified by confidence.
+C.3
+Confidence Reliability and Error Analysis
+The language-specific AUC values in Table
+12
+confirm that confidence reliability varies within as well as across tasks. MMLU-ProX-Lite remains near chance for most family and language combinations. By contrast, SIB-200 produces stronger AUC values, particularly for Qwen3, and Belebele lies between these regimes. Figure
+5
+summarizes error rates across confidence deciles, while Figure
+6
+examines the MMLU-ProX-Lite failure mode in greater detail.
+Dataset
+Family
+En
+Bn
+Hi
+Ur
+Mean
+Belebele
+Qwen3
+0.785
+0.618
+0.653
+0.637
+0.673
+Gemma 3
+0.604
+0.585
+0.592
+0.577
+0.589
+Llama 3.2
+0.664
+0.547
+0.539
+0.545
+0.574
+MMLU-
+ProX-Lite
+Qwen3
+0.496
+0.494
+0.506
+0.499
+0.499
+Gemma 3
+0.472
+0.495
+0.491
+0.495
+0.488
+Llama 3.2
+0.580
+0.581
+0.534
+0.482
+0.544
+SIB-200
+Qwen3
+0.840
+0.802
+0.830
+0.732
+0.801
+Gemma 3
+0.630
+0.636
+0.592
+0.577
+0.609
+Llama 3.2
+0.794
+0.660
+0.677
+0.683
+0.704
+Table 12:
+Correction-detection AUC by language. Gray denotes weak or near-chance AUC below 0.55, while increasing green intensity indicates stronger correction detection.
+Figure 6:
+MMLU-ProX-Lite small-model error and correction rates across confidence quintiles. High-confidence examples retain high error rates, and correction opportunities are not concentrated consistently in the lowest-confidence quintiles.
+C.4
+Correction and Regression Transitions
+Figure
+7
+decomposes each small-to-large comparison into four outcomes. MMLU-ProX-Lite contains the largest proportion of examples missed by both models, ranging from 63.79% to 67.33%. Nevertheless, its correction rates remain nontrivial, confirming that the failure of confidence routing is not caused by an absence of correctable examples. Instead, the confidence ordering does not reliably distinguish them.
+Figure 7:
+Distribution of small-to-large correctness transitions across datasets and model families.
+C.5
+Language-Level Allocation and Outcomes
+Table
+11
+gives the complete language-level allocation and accuracy results for global confidence routing at a nominal 50% budget. Because examples are ranked globally, individual language escalation rates can deviate considerably from 50%. The largest difference appears for Qwen3 on SIB-200, where Urdu receives a 60.29% escalation rate, and English receives 34.80%.
+Family
+Policy
+Wall time (s)
+Throughput
+Energy (Wh)
+GPU-hours
+Time saved
+Energy saved
+Qwen
+Small only
+169.1\pm 3.4
+7.10
+5.23
+0.094
+58.9%
+58.6%
+Qwen
+Confidence, 25%
+290.7\pm 3.6
+4.13
+8.93
+0.161
+29.4%
+29.4%
+Qwen
+Equal quota, 25%
+285.3\pm 3.5
+4.21
+8.77
+0.159
+30.7%
+30.6%
+Qwen
+Random, 25%
+275.4\pm 3.5
+4.36
+8.50
+0.153
+33.1%
+32.7%
+Qwen
+Confidence, 50%
+399.0\pm 2.9
+3.01
+12.26
+0.222
+3.1%
+3.0%
+Qwen
+Equal quota, 50%
+386.0\pm 3.5
+3.11
+11.87
+0.214
+6.3%
+6.1%
+Qwen
+Random, 50%
+372.3\pm 3.0
+3.22
+11.46
+0.207
+9.6%
+9.3%
+Qwen
+Large only
+411.8\pm 0.1
+2.91
+12.64
+0.229
+0.0%
+0.0%
+Gemma
+Small only
+86.9\pm 1.1
+13.80
+1.93
+0.048
+84.2%
+88.6%
+Gemma
+Confidence, 25%
+230.4\pm 0.9
+5.21
+6.34
+0.128
+58.2%
+62.6%
+Gemma
+Equal quota, 25%
+230.1\pm 0.9
+5.21
+6.33
+0.128
+58.2%
+62.6%
+Gemma
+Random, 25%
+222.9\pm 1.2
+5.38
+6.10
+0.124
+59.5%
+64.0%
+Gemma
+Confidence, 50%
+373.0\pm 1.2
+3.22
+10.71
+0.207
+32.3%
+36.8%
+Gemma
+Equal quota, 50%
+373.7\pm 1.4
+3.21
+10.70
+0.208
+32.1%
+36.8%
+Gemma
+Random, 50%
+364.8\pm 1.2
+3.29
+10.46
+0.203
+33.7%
+38.3%
+Gemma
+Large only
+550.5\pm 3.5
+2.18
+16.94
+0.306
+0.0%
+0.0%
+Llama
+Small only
+102.5\pm 2.6
+11.71
+3.35
+0.057
+58.6%
+57.1%
+Llama
+Confidence, 25%
+179.5\pm 2.6
+6.69
+5.76
+0.100
+27.5%
+26.3%
+Llama
+Equal quota, 25%
+169.1\pm 2.7
+7.10
+5.44
+0.094
+31.6%
+30.4%
+Llama
+Random, 25%
+168.9\pm 2.7
+7.10
+5.46
+0.094
+31.7%
+30.2%
+Llama
+Confidence, 50%
+245.1\pm 2.7
+4.90
+7.86
+0.136
+0.9%
+-0.5
+Llama
+Equal quota, 50%
+235.6\pm 2.4
+5.09
+7.55
+0.131
+4.8%
+3.5%
+Llama
+Random, 50%
+229.4\pm 2.7
+5.23
+7.38
+0.127
+7.3%
+5.7%
+Llama
+Large only
+247.4\pm 0.1
+4.85
+7.82
+0.137
+0.0%
+0.0%
+Table 13:
+Complete system efficiency measurements over 1,200 inputs per family. Wall time is reported as mean
+\pm
+C.6
+Complete System Efficiency Results
+Table
+13
+reports the complete measurements. At 25% escalation, confidence routing reduced wall time by 29.4% for Qwen, 58.2% for Gemma, and 27.5% for Llama relative to large-only inference. The corresponding energy reductions were 29.4%, 62.6%, and 26.3%. Throughput increased from 2.91 to 4.13 examples per second for Qwen, from 2.18 to 5.21 for Gemma, and from 4.85 to 6.69 for Llama.
+Efficiency gains were substantially smaller at 50% escalation. Qwen retained wall-time and energy savings of only 3.1% and 3.0%, while Llama retained a 0.9% wall-time reduction and consumed 0.5% more energy than large-only inference. Gemma retained larger savings of 32.3% in wall time and 36.8% in energy because its FP32 large model was considerably more expensive than its FP16 small model.
+Confidence routing was sometimes more expensive than equal-quota or random routing at the same escalation rate because the selected subsets differed in computational difficulty. At the 25% budget, confidence-selected inputs contained an average of 457 tokens for Qwen and 454 for Llama, compared with 415 and 408 tokens under random routing. For Gemma, the corresponding averages were 215 and 200 tokens. Equal escalation rates therefore do not necessarily produce equal latency or energy consumption.
+Negative savings indicate that a routed policy consumed more time or energy than the corresponding large-only baseline.
+C.7
+Tail Latency
+Table
+14
+distinguishes average efficiency from tail behavior. At 25% escalation, confidence routing reduced both mean and 95th-percentile latency relative to large-only inference for every family. At 50%, however, the 95th-percentile latency exceeded large-only inference for Qwen and Llama. Escalated inputs incur both small-model and large-model computation, and confidence tends to select longer inputs for these families. Routing can therefore reduce average computation without guaranteeing lower tail latency.
+Family
+Policy
+Mean
+P50
+P95
+Qwen
+Small only
+140.4
+75.3
+401.2
+Confidence, 25%
+241.5
+111.8
+882.0
+Confidence, 50%
+331.7
+169.1
+1151.7
+Large only
+342.5
+199.4
+1082.2
+Gemma
+Small only
+72.1
+70.9
+80.6
+Confidence, 25%
+191.5
+72.5
+751.8
+Confidence, 50%
+310.2
+214.8
+792.0
+Large only
+458.3
+423.1
+905.4
+Llama
+Small only
+85.0
+48.3
+267.1
+Confidence, 25%
+149.0
+68.7
+585.7
+Confidence, 50%
+203.6
+102.5
+795.1
+Large only
+205.6
+127.3
+630.3
+Table 14:
+Mean, median, and 95th-percentile routed latency in milliseconds, averaged across three repetitions.
