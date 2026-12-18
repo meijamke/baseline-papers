@@ -38,7 +38,7 @@
 
 ## 4. 关键结论（一句话）
 
-**「延迟」维度是文献分水岭**：级联/RL 与 agent 多步类论文（RLCascadeRouter、Hera、CoordRoute、GraphPlanner、RouteWeaver、RIVET、Handoff、CERA-MoA 等）几乎**只优化「质量×成本」，延迟要么未定义、要么仅作报告/约束项**；只有**端边云系统类**（ConsRoute、HybridInfer）与 **ProgRouter** 才把延迟纳入指标（质量-成本-延迟 或 质量-能耗-时间）。「端端=质量-延迟」显式帕累托**无任何论文直接给出**——这正是你 edge-router/AgentRouter 的差异化空间。详见 `INDEX.md` 逐篇 Q/C/L 三列。
+**「延迟」维度存在 latency-aware 文献（前期欠采样，勿当结论）**：级联/RL 与 agent 多步类论文（RLCascadeRouter、Hera、CoordRoute、GraphPlanner、RouteWeaver、RIVET、Handoff、CERA-MoA 等）中，不少确实**只优化「质量×成本」，延迟未定义或仅作报告/约束项**；端边云系统类（ConsRoute、HybridInfer）与 **ProgRouter** 把延迟纳入指标（质量-成本-延迟 或 质量-能耗-时间）。但延迟维度并非文献稀少——**存在 latency-aware 文献（RouterWorld 2610.26511、PACE 2609.10372 等）**，本调研前期因检索关键词缺漏而欠采样，**需专项检索 + device-router-bench 补测**后再下结论。详见 `INDEX.md` 逐篇 Q/C/L 三列。
 
 ## 5. 目录结构
 

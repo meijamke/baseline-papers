@@ -176,3 +176,4 @@
 3. **现成的"帕累托"数值度量**：AIQ（CodeRouteBench）、cost-performance hypervolume（PISA）、CARS（CoSTA）。
 4. **直接对口 xrouter-bandit 的近半年 bandit 工作**：Ballad（DAG 信用传播）、ADP-HT（预算 + K-bit 尾成本）、PBShareRouter（共享预算 primal-dual）。
 5. **多轮/agentic 路由近半年最强证据**：CoSTA（历史上下文）、Relay-Router（prefix-cache 计费）、RIVET（response-informed，团队已吸收）。
+6. **延迟维度存在 latency-aware 文献**：RouterWorld 2610.26511（★★「延迟一等」）、PACE 2609.10372 等；本调研前期因检索关键词缺漏而欠采样，**需专项检索 + device-router-bench 补测**后再下结论。
