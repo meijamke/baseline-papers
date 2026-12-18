@@ -1,0 +1,288 @@
+Server-Side Sparse Assignment for Federated Mixture-of-Experts
+Xue Zheng and Aylin Yener
+Affiliation: Department of Electrical and Computer Engineering
+The Ohio State University, Columbus, OH, USA
+zheng.1822@osu.edu yener@ece.osu.edu
+Abstract
+Large language models (LLMs) are increasingly recognized for their remarkable capabilities; federated learning (FL) offers a promising framework for collaboratively fine-tuning LLMs on edge devices while achieving data privacy. However, edge devices are inherently heterogeneous: clients may exhibit diverse data distributions and resource constraints, including limited memory and computation budgets. Recent federated Mixture-of-Experts (MoE) approaches address these challenges by using sparse expert activation or partial expert loading. However, existing partial-expert methods rely on heuristic full-pool observations or prioritize system-wide load balance, without guarantees for recovering client-specific relevant experts from partial observations. We propose -MoE, a server-side sparse expert assignment framework that estimates client-specific expert relevance from partial observations and refines assignments through an exploit–explore mechanism. We also establish relevance-estimation error and exact Top-
+© 2026 IEEE. Personal use of this material is permitted.
+Permission from IEEE must be obtained for all other uses, in any current or
+future media, including reprinting/republishing this material for advertising
+or promotional purposes, creating new collective works, for resale or
+redistribution to servers or lists, or reuse of any copyrighted component
+of this work in other works.
+I Introduction
+Federated learning (FL)  [1] is increasingly considered a promising framework for deploying large language models (LLMs) on edge devices while preserving data privacy. Recent advances in LLMs increasingly exploit sparsely activated
+Mixture-of-Experts (MoE) architectures, as exemplified by Mixtral,
+OLMoE, DeepSeek-V3, and Qwen3 [2, 3, 4, 5]. However, deploying such models on heterogeneous edge devices remains fundamentally challenging due to limited memory, computation, and communication resources. In practice, many edge devices cannot store or access the full model or expert pool during local fine-tuning.
+Several approaches have been proposed to enable efficient on-device deployment.
+Parameter-efficient fine-tuning methods such as LoRA and local adapters reduce training overhead but still require loading the full backbone model locally [6, 7, 8].
+Split learning reduces local memory usage but introduces substantial communication overhead due to repeated transmission of intermediate activations [9].
+In contrast, Mixture-of-Experts (MoE) architectures offer a different form of efficiency by activating only a small subset of experts for each input [10]. In practice, edge devices also face heterogeneous task-dependent workloads. For example, mobile phones may focus on conversational assistants, office computers on productivity tasks, and autonomous vehicles on speech and navigation functions. Due to limited local memory and computation budgets, many devices cannot store or fine-tune full MoE models locally. This motivates a promising direction for edge deployment: instead of loading the full model, fine-tune task-relevant expert subsets and reuse the learned preferences to deploy compact, personalized sub-MoEs for fully local inference.
+However, existing federated MoE fine-tuning approaches primarily focus on sparse activation while still assuming full expert visibility [11, 12, 13, 14], without considering memory constraints and task-specific device settings. Although some recent works explore partial expert loading, FedMoE assigns experts based on early-stage usage similarity, while FLEX-MoE uses client–expert performance feedback and an optimization-based allocation algorithm to balance expert utilization.
+However, FedMoE relies on heuristic early-stage routing signals, while FLEX-MoE primarily focuses on load balancing; neither provides theoretical guarantees for
+client-specific relevance estimation or exact subset recovery under partial observations [15, 16, 17].
+How to reliably allocate experts under strict subset constraints remains largely unexplored.
+Restricting clients to only a subset of experts fundamentally changes the MoE learning.
+Under partial expert visibility, routing decisions are no longer updated over the full expert pool, and the observed routing statistics become incomplete and biased.
+Moreover, expert–client relevance evolves throughout training due to evolving model parameters and heterogeneous client objectives.
+Consequently, the server must identify suitable experts for each client using only partial and temporally evolving observations, while avoiding premature specialization or allocation collapse during early training.
+To address these challenges, we propose -MoE (Server-Side Sparse MoE) framework in which the server selects and assigns a subset of experts to each client at every communication round, enabling local training under partial expert visibility. We formulate expert allocation as a latent relevance estimation problem under partial observations and iteratively refine subset
+assignment through an exploit–explore strategy. Exploration decays from broad initial coverage to a small persistent level, and relevance is estimated over a sliding window, limiting the influence of unreliable early observations and tracking evolving client–expert relevance. We also present theoretical analysis and experiments for
+•
+Server-side relevance learning under partial expert visibility.
+We study federated MoE with strict subset constraints.
+We formulate server-side expert assignment as an online relevance-learning problem under censored and time-varying expert observations. Unlike prior methods based on cross-client usage similarity or directly observed accuracy/loss scores, our formulation learns latent client–expert relevance from partial and time-varying observations.
+•
+Relevance estimation and subset recovery algorithm.
+We propose
+•
+Empirical validation.
+On CIFAR-100,
+Related Work.
+For federated LLM fine-tuning, some methods use LoRA-based adaptation to reduce training overhead, but still require loading the full model locally [6, 7]. Split learning reduces local memory usage at the cost of increased communication overhead due to repeated transmission of intermediate activations [9].
+Recently, MoE has been explored in FL and falls into two relevant groups: full-visibility and partial-visibility of experts. Full-visibility methods retain the complete expert pool locally and apply sparse routing or activation-aware aggregation after local selection. They mainly focus on personalization and heterogeneity rather than local resource constraints [11, 12, 13, 14]. Resource-aware extensions such as UB-SMoE and [18, 19]. However, they do not consider strict memory limitations. To address memory constraints, recent works consider loading only a subset of experts. FedMoE constructs personalized sub-MoEs under client memory constraints. It first collects full-pool activation statistics from resource-rich clients to initialize sub-MoEs for constrained clients, and subsequently adds or removes experts using similarity-based recommendations when local performance stops improving [15]. FLEX-MoE operationalizes this design by maximizing accuracy/loss score subject to load-balancing constraints, primarily preventing expert collapse and under-utilization [17]. However, relevant to each client’s data under a given local expert-access budget. Unlike FedMoE [15], [17], which emphasizes system-wide load balance, personalized expert subsets. In addition,
+II System Model and Problem Formulation
+II-A Federated MoE System Model
+We consider a federated MoE system consisting of a central server and
+II-A1 Subset-based expert allocation
+At communication round
+II-A2 Client-side MoE computation
+Given the subset
+(1)
+The representation is
+II-A3 Local personalization
+Each client maintains a local adaptation module parameterized by
+We emphasize that this component is not the focus of our analysis; our theoretical and algorithmic developments concentrate on the server-side allocation of shared experts.
+II-B Federated Learning Objective
+We consider an FL setting in which clients have heterogeneous data distributions and potentially different tasks. Each client
+Subset-based expert allocation introduces several challenges.
+1) Due to client heterogeneity, different clients may require different expert subsets, making expert selection nontrivial.
+2) Early-stage allocation suffers from limited information, which may lead to suboptimal assignments and allocation collapse.
+3) The learning process is non-stationary: expert parameters and routing evolve over time, while relevance must be estimated from partial observations, making consistent selection difficult.
+III Server-side Sparse Assignment Framework
+We propose II-B.
+The key idea is to maintain a client-specific relevance estimate for each expert and iteratively refine subset assignment through an exploit–explore mechanism.
+III-1 Stage 1: Server-side Expert Assignment
+To handle client heterogeneity, the server maintains relevance estimates
+To mitigate unreliable estimates in early stages, we adopt an exploit–explore strategy:
+(i) Exploitation: select the top-Exploration: sample the remaining
+(2)
+Importantly, the size of the exploration set, I: Balanced coverage.
+All available slots are used for exploration, i.e., II: Exploration decay.
+After the covering all of experts, III: Stable tracking.
+After the decay stage, the server retains a minimum number
+III-2 Stage 2: Local Update and Server Aggregation
+Client
+(3)
+and relevance statistics average routing weight in (1) over local samples. The client sends
+(4)
+where
+(5)
+IV Theoretical Results
+In this section, we analyze the estimation error of the proposed relevance estimator 1, and establish conditions under which the optimal top-relevance quantity that captures the expected usefulness of each expert under partial observations.
+Our goal is to accurately estimate these relevance scores and recover the corresponding top-.
+We define the latent relevance of expert
+Assumption 1 (Lipschitz continuity).
+For all
+Assumption 2 (Minimum assignment probability).
+There exists
+Assumption 1 is mild because the router is typically
+a lightweight neural network with bounded parameters and Lipschitz
+activations; hence its routing weights, and their conditional
+expectations, are locally Lipschitz in
+Theorem 1 (Relevance estimation error bound).
+Suppose Assumptions 1,2 hold. Then for any
+To simplify notation, we define
+Here the
+Theorem 2 (Exact top-.
+Let
+Proof of Theorem 1.
+Step 1 (Sampling error).
+Since
+[20], with probability at least Step 2 (Drift error).
+The second term captures temporal variation of relevance:
+1,
+Proof of Theorem 2.
+By Theorem 1 and a union bound over all experts,
+Discussion.
+In Theorem 1 the estimation error consists of two components: a sampling error and a drift error.
+The sampling error is due to partial observation and is controlled by the assignment probability
+Theorem 2 shows that correct top-
+V Experimental Results
+Experimental setup.
+We use CIFAR-100 [21], which contains 100 fine
+classes grouped into 20 coarse superclasses. 10 clients form 5 strongly
+non-IID task groups, with 2 clients and 4 coarse classes per group. Each
+client contains 5,000 training samples and 1,000 test samples. Each client performs 12 mini-batch
+updates with batch size 128 in every communication round, corresponding to
+1,536 processed training examples per client per round. The model
+consists of a CNN feature extractor and projection parameterized by
+I reports the mean and standard deviation
+over seeds 0–9.
+Baselines and controlled variants.
+Random-5, [17] performs resource-balanced assignment
+using accuracy feedback, allocates five experts, and aggregates the shared
+backbone during training. Full-20 FedAvg [1] and
+[19] synchronize all 20 experts. Unlike FedAvg,
+Experimental Results and Discussion.
+Server-side vs. local expert selection. Figure 1 shows routing weight distributions under local-only and federated expert fine-tuning. Under local-only training, expert usage exhibits clear task-dependent specialization, where clients with similar data select similar experts, and this selection matches the pretrained checkpoint. Under FL, such preferences are partially preserved, but expert usage becomes less diverse due to aggregation-induced collapse toward dominant experts.
+Figure 2 shows that, under partial expert
+visibility, the estimated relevance 1.
+With Full-20 FedAvg, clients independently perform local Top-5 selection from
+the complete expert pool. Consequently, their local routers may
+repeatedly select the same experts that become dominant during early
+training, concentrating updates on a small subset and causing expert
+collapse. In contrast,
+Accuracy and communication comparison.
+Table I compares methods with five- and
+20-expert access. Under the five-expert budget,
+VI Conclusion and Future Work
+We studied federated MoE settings in which clients access only a limited subset
+of experts, formulated server-side subset allocation under partial expert
+visibility, and proposed
+Acknowledgment
+This work was supported in part by the National Science Foundation under Grant CNS-2112471.
+References
+[1]
+B. McMahan, E. Moore, D. Ramage, S. Hampson, and B. A. y. Arcas (2017)
+Communication-Efficient Learning of Deep Networks from Decentralized Data.
+In Proceedings of the 20th International Conference on Artificial Intelligence and Statistics,  A. Singh and J. Zhu (Eds.),
+Proceedings of Machine Learning Research, Vol. 54, pp. 1273–1282.
+External Links: Link
+Cited by: §I,
+§V.
+[2]
+A. Q. Jiang et al. (2024)
+Mixtral of experts.
+External Links: 2401.04088,
+Document,
+Link
+Cited by: §I.
+[3]
+N. Muennighoff et al. (2025)
+OLMoE: open mixture-of-experts language models.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: §I.
+[4]
+DeepSeek-AI (2024)
+DeepSeek-V3 technical report.
+External Links: 2412.19437,
+Document,
+Link
+Cited by: §I.
+[5]
+A. Yang et al. (2025)
+Qwen3 technical report.
+External Links: 2505.09388,
+Document,
+Link
+Cited by: §I.
+[6]
+E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang, and W. Chen (2022)
+LoRA: low-rank adaptation of large language models.
+In ICLR 2022,
+External Links: Link
+Cited by: §I,
+§I.
+[7]
+X. Yi, C. Hu, B. Cai, H. Huang, Y. Chen, and K. Wang (2025)
+FedALoRA: adaptive local lora aggregation for personalized federated learning in llm.
+IEEE Internet of Things Journal 12 (24), pp. 51854–51865.
+External Links: Document
+Cited by: §I,
+§I.
+[8]
+F. Busacca, S. Mangione, G. Neglia, I. Tinnirello, S. Palazzo, and F. Restuccia (2024)
+FedLoRa: iot spectrum sensing through fast and energy-efficient federated learning in lora networks.
+In 2024 IEEE 21st International Conference on Mobile Ad-Hoc and Smart Systems (MASS),
+Vol. , pp. 295–303.
+External Links: Document
+Cited by: §I.
+[9]
+X. Liu, L. Xu, X. Wu, S. Zhang, and L. Wang (2024)
+Split-fl: an efficient online federated learning framework with constrained computation and streaming data.
+In 2024 IEEE International Conference on Communications Workshops (ICC Workshops),
+Vol. , pp. 661–666.
+External Links: Document
+Cited by: §I,
+§I.
+[10]
+N. Shazeer, A. Mirhoseini, K. Maziarz, A. Davis, Q. Le, G. Hinton, and J. Dean (2017)
+OUTRAGEOUSLY large neural networks: the sparsely-gated mixture-of-experts layer.
+In International Conference on Learning Representations,
+External Links: Document,
+Link
+Cited by: §I.
+[11]
+M. Reisser et al. (2021)
+Federated mixture of experts.
+In arXiv preprint arXiv:2107.06724,
+Cited by: §I,
+§I.
+[12]
+C. Dun, M. H. Garcia, G. Zheng, A. H. Awadallah, R. Sim, A. Kyrillidis, and D. Dimitriadis (2023)
+Fedjets: efficient just-in-time personalization with federated mixture of experts.
+arXiv preprint arXiv:2306.08586.
+Cited by: §I,
+§I.
+[13]
+L. Yi, H. Yu, G. Wang, X. Liu, and Q. Hu (2026)
+PFedMoE: data-level personalization with mixture of experts in model-heterogeneous personalized federated learning.
+IEEE Transactions on Knowledge and Data Engineering 38 (3), pp. 1905–1918.
+External Links: Document
+Cited by: §I,
+§I.
+[14]
+J. Luo, C. Chen, and S. Wu (2025)
+Mixture of experts made personalized: federated prompt learning for vision-language models.
+In International Conference on Learning Representations,
+Vol. 2025, pp. 58061–58080.
+Cited by: §I,
+§I.
+[15]
+H. Mei, D. Cai, A. Zhou, S. Wang, and M. Xu (2024)
+FedMoE: personalized federated learning via heterogeneous mixture of experts.
+External Links: 2408.11304,
+Link
+Cited by: §I,
+§I.
+[16]
+X. Chen, B. Zhang, X. Zhou, M. Sun, S. Zhang, S. Zhang, and G. Y. Li (2026)
+Efficient training of large-scale ai models through federated mixture-of-experts: a system-level approach.
+IEEE Communications Magazine 64 (4), pp. 90–96.
+External Links: Document
+Cited by: §I.
+[17]
+B. Zhang, X. Chen, S. Zhang, S. Zhang, X. Zhou, J. Zhang, and M. Sun (2025)
+FLEX-MoE: federated mixture-of-experts with load-balanced expert assignment for edge computing.
+arXiv preprint arXiv:2512.23070.
+External Links: 2512.23070
+Cited by: §I,
+§I,
+§V.
+[18]
+V. Tran, H. Nguyen-Le, M. Dzaferagic, and M. Ruffini (2026)
+Universally balanced sparse mixture-of-experts for resource-adaptive federated fine-tuning of foundation models.
+In ICML 2026,
+Cited by: §I.
+[19]
+V. Tran, L. H. Khiem, and Q. Pham (2025)
+Revisiting Sparse Mixture of Experts for Resource-Adaptive Federated Fine-Tuning Foundation Models.
+In ICLR 2025 Workshops: MCDC,
+External Links: Link
+Cited by: §I,
+§V.
+[20]
+K. Azuma (1967)
+Weighted sums of certain dependent random variables.
+Tohoku Mathematical Journal 19 (3), pp. 357–367.
+External Links: Document
+Cited by: §IV.
+[21]
+A. Krizhevsky (2009)
+Learning multiple layers of features from tiny images.
+Technical report
+University of Toronto.
+Cited by: §V.

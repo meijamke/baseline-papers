@@ -1,0 +1,951 @@
+Learning to Route and Schedule LLMs from User Retrials via Contextual Queueing Bandits
+Seoungbin Bae
+Affiliation: Department of Industrial & Systems Engineering, KAIST
+Email: sbbae31@kaist.ac.kr
+Junyoung Son
+Affiliation: Graduate School of Data Science, KAIST
+Email: jun.son@kaist.ac.kr
+Dabeen Lee
+Affiliation: Department of Mathematical Sciences, Seoul National University
+Email: dabeenl@snu.ac.kr
+Abstract
+Explosive demands for LLMs often cause user queries to accumulate in server queues, requiring efficient routing (query-LLM matching) and scheduling (query prioritization) mechanisms. Several online algorithms are being deployed, but they overlook the following two key challenges inherent to conversational LLM services: (1) unsatisfied users may retry queries, increasing the server backlog, and (2) requests for “explicit" feedback, such as ratings, degrade user experiences.
+In this paper, we develop a joint routing and scheduling algorithm that leverages “implicit" feedback inferred from user retrial behaviors.
+The key idea is to propose and study the framework of contextual queueing bandits with multinomial logit feedback (CQB-MNL). CQB-MNL models query retrials, as well as context-based learning for user preferences over LLMs.
+Our algorithm, anytime CQB (ACQB), achieves efficient learning while maintaining queue stability by combining Thompson sampling with forced exploration at a decaying rate.
+We show that ACQB simultaneously achieves a cumulative regret of SPROUT, EmbedLLM, and RouterBench), and real user conversation logs (WildChat-1M) confirm that our methods improve routing, scheduling, and queue stability against strong online and offline-trained baselines.
+1 Introduction
+Recent advances in large language models (LLMs) have revolutionized various domains, driving explosive demands for LLM-based applications (Achiam et al., 2023; Team et al., 2023; Grattafiori et al., 2024).
+However, running LLMs is computationally intensive and resource-demanding.
+Therefore, a flood of user queries, coupled with limited server capacity, inevitably leads to significant query accumulation in system queues.
+Hence, efficient query routing and scheduling is crucial to ensure high-quality user experiences and system sustainability (Kwon et al., 2023; Agrawal et al., 2024).
+To mitigate such system congestion, LLM routing and scheduling frameworks have emerged as necessary components.
+In a typical system of multiple LLMs with varying types and levels of capabilities, performance, and costs, the system must decide which model to serve a given query (routing) and in what order to process backlogged queries (scheduling) (Mitzenmacher and Shahout, 2025).
+The first approaches have relied on policies learned offline (Ong et al., 2024; Feng et al., 2024; Fu et al., 2024), but these methods often fail to adapt to the dynamic and non-stationary nature of online environments.
+This limitation has motivated the adoption of online learning frameworks (Chiang et al., 2025; Jitkrittum et al., 2025), which learn optimal policies through sequential interactions with the environment.
+However, existing online learning approaches are often limited in practice as they overlook two key challenges inherent to conversational LLM services.
+First, they fail to account for the subsequent impact of user dissatisfaction.
+When users encounter unsatisfactory responses, they often retry queries.
+This retrial behavior increases server backlog, exacerbating congestion.
+This introduces a trade-off between exploration and system stability: exploring potentially sub-optimal models may induce user retrials that increase queue length.
+Second, most algorithms rely on explicit user feedback (e.g., ratings, preference information) to update their policies.
+In practice, however, such feedback is sparse, as users are often reluctant to provide it.
+Furthermore, mandating explicit feedback can disrupt conversation flows and degrade user experiences.
+In this paper, we address these challenges by presenting a novel formulation for the joint routing and scheduling problem via contextual queueing bandits with multinomial logit feedback (CQB-MNL).
+Specifically, CQB-MNL considers a discrete-time queueing system with Figure 1). Here, the case (Agrawal et al., 2019; Oh and Iyengar, 2019). Basically, the user accepts one of
+However, an online learning algorithm for CQB-MNL requires exploration, which may involve suggesting suboptimal models, and as a result, it inherits the risk of triggering retrials, causing system congestion. Therefore, we need an algorithm that cleverly balances exploration and system stability. To address this requirement, we propose an algorithm, anytime CQB (ACQB), that achieves efficient learning of the underlying MNL model while maintaining queue stability. The main backbone of ACQB is Thompson sampling for MNL, while it enforces uniform exploration steps.
+Our contributions are summarized as follows:
+•
+We introduce CQB-MNL, a novel online learning framework designed to address the two critical challenges inherent to online learning for LLM routing and scheduling: system congestion due to user dissatisfaction triggering retrials and impracticality of relying on explicit feedback.
+•
+We propose ACQB for CQB-MNL that allows efficient learning of the unknown MNL model while guaranteeing queue stability. In each time step, Thompson sampling or uniform exploration is performed. Here, the probability of running uniform exploration decreases as time goes on.
+•
+ACQB is an “anytime" algorithm suitable for continuous LLM services. It works without prior knowledge of the time horizon or the traffic slackness parameter. These parameters are usually unavailable a priori. We establish that ACQB simultaneously achieves a cumulative regret of
+•
+For experiments, we employ disjoint parameterization to capture individual LLM-specific characteristics (Section 4.1). Moreover, we refine query embeddings via contrastive learning. Experiments on synthetic data and offline routing datasets (EmbedLLM, SPROUT, RouterBench) demonstrate that our methods consistently outperform queueing bandit baselines and offline-trained routing baselines. We also test the scheduling component of our method on real user conversation logs from WildChat-1M by replaying timestamped conversations, where retrials are extracted from repeated or highly similar queries by the same user.
+2 Problem formulation
+In this section, we formulate the online learning of LLM routing and scheduling with users’ retrials as a contextual queueing bandit problem. We consider a discrete-time queueing environment with a single queue and
+We characterize user satisfaction through follow-up behavior. If the user is satisfied—specifically, accepting the answer in the single-response setting (
+and the queue length evolves according to
+We model the user choice probability using the MNL model (Agrawal et al., 2019; Oh and Iyengar, 2019). The agent observes a binary choice vector
+Finally, we assume the arrival
+We evaluate the performance of the agent using two key measures: (i) queue length regret and (ii) cumulative regret. Let
+where
+Lastly, we introduce the assumptions as follows:
+Assumption 1.
+for all
+Assumption 2.
+There exist
+Assumption 3.
+The features of newly arriving jobs are assumed to be independently and identically distributed (i.i.d.) from an unknown distribution
+Assumption 4.
+There exists some traffic slackness
+Assumption 1 states that the norms of the feature vector Assumption 2 introduces problem-dependent parameters that control the local behavior of Assumption 3 imposes a regularity assumption on the underlying distribution. Assumption 4 specifies a traffic slack condition to guarantee stability, which is standard in the queueing bandit literature (Krishnasamy et al., 2016; Bae et al., 2026).
+3 Algorithm for contextual queueing bandits with multinomial logit feedback
+In this section, we introduce our proposed algorithm, ACQB, which is illustrated in Algorithm 1. The algorithm consists of two branches: (i) random exploration and (ii) a Thompson sampling-based optimistic rule. Let (Oh and Iyengar, 2019): (Line 6) sample
+where
+After assigning the query
+(1)
+Now we introduce our main results, which provide the queue length regret and cumulative regret bound of Algorithm 1. The proof sketches are provided in Appendix D, and the full proofs are deferred to Appendix E.
+Theorem 5.
+For any large Condition 20), we have
+Theorem 6.
+For any
+Comparison with previous works.
+Closely related works in queueing bandits literature include Krishnasamy et al. (2016); Kim and Oh (2024); Bae et al. (2026).
+First, Krishnasamy et al. (2016) pioneered the analysis of queue length regret.
+However, their multi-armed bandit (MAB)-based framework ignores query contexts and assumes fixed departure rates, making it unsuitable for our setting.
+Later, Kim and Oh (2024) address contexts but restrict it to a single fixed type per queue, unlike our arbitrary setting, and they lack an analysis of queue length regret.
+The most comparable study is Algorithm 1 of Bae et al. (2026), which accommodates arbitrary contexts and analyzes queue length regret. Notably, it yields a tighter leading term of Algorithm 1.
+The heavier dependence on Remark 15). Finally, their model considers only the logistic function, requiring non-trivial extension to the MNL model.
+4 Algorithmic extensions
+We introduce two algorithmic adaptations designed to address the challenges of real-world deployment and to enhance performance.
+4.1 Capturing LLM heterogeneity via disjoint parameterization
+Many prior works (Chiang et al., 2025; Shirkavand et al., 2025) use a joint feature vector (Reimers and Gurevych, 2019; Sentence-Transformers, 2021), constructing
+Therefore, for the experiments, we adopt a disjoint parameter model to bypass the reliance on manual feature engineering. In this setting, the query context Section B.1.
+Remark 7.
+Notice that this disjoint parameterization is a specific instance of the shared parameter setting used in our theoretical analysis. Let
+4.2 Utility-aligned query embeddings via contrastive learning
+Standard query encoders are typically trained to align representations with linguistic semantics (Reimers and Gurevych, 2019), resulting in an embedding space where proximity reflects categorical or paraphrase-level similarity (Chiang et al., 2025).
+However, effective multi-LLM routing requires embeddings to capture utility alignment rather than semantic closeness.
+That is, two queries should be considered similar if they exhibit similar routing utilities (i.e., performance-cost trade-offs) across varying LLMs, even if they are semantically distinct (Chen et al., 2024).
+To address this, we propose ACQB-CL (Algorithms 2 and 3), which realigns the query representation space. Specifically, given a raw prompt (Oord et al., 2018) on an offline dataset to cluster queries with similar utilities while separating divergent ones.
+Comprehensive details regarding offline data construction, pair selection, and the precise loss formulation are provided in Section B.2.
+5 Experiments
+In this section, we empirically evaluate the performance of our proposed algorithms.
+5.1 Experiments on synthetic data
+Experimental setup.
+We generate random instances for (Krishnasamy et al., 2021); and (v) the contextual queueing bandit algorithm (Algorithm 1 from Bae et al. (2026)). To the best of our knowledge, aside from these queueing bandit-based approaches, no other existing baselines are capable of learning from user retrials (implicit feedback).
+For the Section B.3.
+Performance comparison.
+As shown in Figure 3, ACQB has lower queue length and cumulative regret values than the baselines. To isolate the scheduling rule, we also fix the routing rule of ACQB and replace only the scheduling policy with FIFO, round-robin over the least-served jobs (RR), or random scheduling. Figure 3 shows that ACQB scheduling has lower queue length regret than these variants.
+Table 1 reports throughput and wall-clock time. ACQB achieves higher throughput at both 11
+1
+https://benchlm.ai/llm-speed The near-zero W.C. entries for Q-ThS, Q-UCB, and RAND are rounded values with very small but nonzero overheads. Details of the scheduling variants and additional experiments with varying Sections B.3 and C.1.
+Exploration variants.
+ACQB triggers random exploration only when a new query arrives, which preserves i.i.d. arriving contexts in the eigenvalue-growth argument. In Section C.2, we compare this design with heuristic variants that trigger exploration independently of arrivals and select the exploration query by FIFO, LIFO, round-robin over the least-served
+queries, or random scheduling.
+5.2 Experiments on offline routing datasets
+We next evaluate ACQB and ACQB-CL through simulations on offline LLM routing datasets. We use three datasets: SPROUT-o3mini (14 LLMs) (Somerstep et al., 2025), EmbedLLM (112 LLMs) (Zhuang et al., 2024), and RouterBench (11 LLMs) (Hu et al., 2024).
+All datasets include benchmark-specific correctness scores (e.g., exact-match or graded accuracy) and inference costs. For RouterBench, we use the provided cost metadata, while for EmbedLLM and SPROUT-o3mini, we construct the cost map using reports from (Shirkavand et al., 2025; Somerstep et al., 2025).
+For the query embedding, we adopt the sentence-transformers/all-MiniLM-L6-v2  (Sentence-Transformers, 2021) as the backbone query encoder (
+Modeling departure and choice probabilities.
+For every LLM Section B.5.
+Performance comparison.
+We benchmark ACQB and ACQB-CL under varying load conditions. We set the arrival rates to (Somerstep et al., 2025), KNN (Hu et al., 2024), MLP (Hu et al., 2024), ROUTERDC (Chen et al., 2024), UMR (Jitkrittum et al., 2025), and ZERO (Hu et al., 2024). Details of these baselines are provided in Section B.3.
+Figure 4 shows the queue length and cumulative regrets on SPROUT-o3mini. ACQB and ACQB-CL have lower queue length regret than the baselines across arrival rates, and ACQB-CL also has lower cumulative regret than ACQB in most settings. Table 2 reports the queue-length gap and throughput on all three offline routing datasets. ACQB-CL has the lowest mean queue-length gap in all reported cases, and ACQB has the second-lowest gap in most cases. Additional results are provided in Section C.3.
+5.3 Experiments on a real LLM conversation dataset
+We additionally test the scheduling component on real user conversation logs from WildChat-1M (Zhao et al., 2024). Since publicly available logs from real multi-LLM services are unavailable, we use the conversations served by gpt-4-1106-preview and hold routing fixed.
+Retrials are not explicitly labeled in WildChat-1M. We infer retrial chains by sorting conversations by inferred user arrival time and linking two consecutive unresolved conversations from the same hashed IP when their first prompts are identical or have cosine similarity at least paraphrase-multilingual-mpnet-base-v2 embeddings. The user arrival time is estimated by subtracting the response time from the logged response timestamp.
+We replay the inferred chains in a discrete-time single-server queue with arrival rate Section B.4. As shown in Figure 5 and Table 3, ACQB has lower queue length regret and higher throughput than the other scheduling rules. At
+6 Conclusion
+In this work, we introduce contextual queueing bandits with MNL feedback (CQB-MNL), an online learning framework for joint LLM routing and scheduling from user retrials.
+We propose anytime CQB (ACQB), which achieves sublinear cumulative regret and decaying queue length regret without prior knowledge of the time horizon or the traffic slackness parameter.
+To make the method practical for heterogeneous LLMs, we use disjoint parameterization and refine query embeddings through contrastive learning.
+Experiments on synthetic data, offline routing datasets, and real user conversation logs show that ACQB improves routing, scheduling, and queue stability against online and offline-trained baselines.
+Our feedback model focuses on retrials captured through the MNL outside option; extending the model to richer retrial mechanisms involving latency, interface design, reformulation effort, and user patience is an important direction for future work.
+References
+Abeille et al. (2021)
+M. Abeille, L. Faury, and C. Calauzènes
+Instance-wise minimax-optimal algorithms for logistic bandits.
+In International Conference on Artificial Intelligence and Statistics,
+pp. 3691–3699.
+Cited by: Appendix A.
+Abramowitz and Stegun (1948)
+M. Abramowitz and I. A. Stegun
+Handbook of mathematical functions with formulas, graphs, and mathematical tables.
+Vol. 55,  US Government printing office.
+Cited by: Lemma 38.
+Achiam et al. (2023)
+J. Achiam, S. Adler, S. Agarwal, L. Ahmad, I. Akkaya, F. L. Aleman, D. Almeida, J. Altenschmidt, S. Altman, S. Anadkat, et al.
+Gpt-4 technical report.
+arXiv preprint arXiv:2303.08774.
+Cited by: §1.
+Agrawal et al. (2024)
+A. Agrawal, N. Kedia, A. Panwar, J. Mohan, N. Kwatra, B. Gulavani, A. Tumanov, and R. Ramjee
+Taming .
+In 18th USENIX symposium on operating systems design and implementation (OSDI 24),
+pp. 117–134.
+Cited by: §1.
+Agrawal et al. (2019)
+S. Agrawal, V. Avadhanula, V. Goyal, and A. Zeevi
+Mnl-bandit: a dynamic learning approach to assortment selection.
+Operations Research 67 (5), pp. 1453–1485.
+Cited by: Appendix A,
+§1,
+§2.
+Ao et al. (2025)
+R. Ao, G. Luo, D. Simchi-Levi, and X. Wang
+Optimizing llm inference: fluid-guided online scheduling with memory constraints.
+arXiv preprint arXiv:2504.11320.
+Cited by: Appendix A.
+Bae et al. (2026)
+S. Bae, G. Kang, and D. Lee
+Queue length regret bounds for contextual queueing bandits.
+arXiv preprint arXiv:2601.19300.
+Cited by: Appendix A,
+Appendix A,
+item (v),
+item (v),
+§2,
+§3,
+§5.1,
+Remark 15.
+Bae and Lee (2025)
+S. Bae and D. Lee
+Neural logistic bandits.
+arXiv preprint arXiv:2505.02069.
+Cited by: Appendix A.
+Chen et al. (2024)
+S. Chen, W. Jiang, B. Lin, J. Kwok, and Y. Zhang
+Routerdc: query-based router by dual contrastive learning for assembling large language models.
+Advances in Neural Information Processing Systems 37, pp. 66305–66328.
+Cited by: §B.3,
+§4.2,
+§5.2.
+Chiang et al. (2025)
+C. Chiang, T. Ishida, and M. Sugiyama
+LLM routing with dueling feedback.
+arXiv preprint arXiv:2510.00841.
+Cited by: Appendix A,
+§1,
+§4.1,
+§4.2.
+Choudhury et al. (2021)
+T. Choudhury, G. Joshi, W. Wang, and S. Shakkottai
+Job dispatching policies for queueing systems with unknown service rates.
+In Proceedings of the Twenty-second International Symposium on Theory, Algorithmic Foundations, and Protocol Design for Mobile Networks and Mobile Computing,
+pp. 181–190.
+Cited by: Appendix A.
+Feng et al. (2024)
+T. Feng, Y. Shen, and J. You
+Graphrouter: a graph-based router for llm selections.
+arXiv preprint arXiv:2410.03834.
+Cited by: Appendix A,
+§1.
+Filippi et al. (2010)
+S. Filippi, O. Cappe, A. Garivier, and C. Szepesvári
+Parametric bandits: the generalized linear case.
+Advances in neural information processing systems 23.
+Cited by: Appendix A.
+Fu et al. (2024)
+Y. Fu, S. Zhu, R. Su, A. Qiao, I. Stoica, and H. Zhang
+Efficient llm scheduling by learning to rank.
+Advances in Neural Information Processing Systems 37, pp. 59006–59029.
+Cited by: Appendix A,
+§1.
+Grattafiori et al. (2024)
+A. Grattafiori, A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman, A. Mathur, A. Schelten, A. Vaughan, et al.
+The llama 3 herd of models.
+arXiv preprint arXiv:2407.21783.
+Cited by: §1.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+Routerbench: a benchmark for multi-llm routing system.
+arXiv preprint arXiv:2403.12031.
+Cited by: §B.3,
+§5.2,
+§5.2.
+Jaillet et al. (2025)
+P. Jaillet, J. Jiang, K. Mellou, M. Molinaro, C. Podimata, and Z. Zhou
+Online scheduling for llm inference with kv cache constraints.
+arXiv preprint arXiv:2502.07115.
+Cited by: Appendix A.
+Jitkrittum et al. (2025)
+W. Jitkrittum, H. Narasimhan, A. S. Rawat, J. Juneja, C. Wang, Z. Wang, A. Go, C. Lee, P. Shenoy, R. Panigrahy, et al.
+Universal model routing for efficient llm inference.
+arXiv preprint arXiv:2502.08773.
+Cited by: Appendix A,
+§B.3,
+§1,
+§5.2.
+Jun et al. (2021)
+K. Jun, L. Jain, B. Mason, and H. Nassif
+Improved confidence bounds for the linear logistic model and applications to bandits.
+In International Conference on Machine Learning,
+pp. 5148–5157.
+Cited by: Appendix A.
+Kim and Oh (2024)
+J. Kim and M. Oh
+Queueing matching bandits with preference feedback.
+Advances in Neural Information Processing Systems 37, pp. 64649–64702.
+Cited by: Appendix A,
+Appendix A,
+§3.
+Krishnasamy et al. (2016)
+S. Krishnasamy, R. Sen, R. Johari, and S. Shakkottai
+Regret of queueing bandits.
+Advances in Neural Information Processing Systems 29.
+Cited by: Appendix A,
+§2,
+§3.
+Krishnasamy et al. (2021)
+S. Krishnasamy, R. Sen, R. Johari, and S. Shakkottai
+Learning unknown service rates in queues: a multiarmed bandit approach.
+Operations research 69 (1), pp. 315–330.
+Cited by: Appendix A,
+item (iii),
+item (iv),
+§5.1.
+Kwon et al. (2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with pagedattention.
+In Proceedings of the 29th symposium on operating systems principles,
+pp. 611–626.
+Cited by: §1.
+Lee and Oh (2025)
+J. Lee and M. Oh
+Improved online confidence bounds for multinomial logistic bandits.
+arXiv preprint arXiv:2502.10020.
+Cited by: Appendix A.
+Li et al. (2017)
+L. Li, Y. Lu, and D. Zhou
+Provably optimal algorithms for generalized linear contextual bandits.
+In International Conference on Machine Learning,
+pp. 2071–2080.
+Cited by: Appendix A,
+Proposition 39.
+Liang and Modiano (2018)
+Q. Liang and E. Modiano
+Minimizing queue length regret under adversarial network models.
+Proceedings of the ACM on Measurement and Analysis of Computing Systems 2 (1), pp. 1–32.
+Cited by: Appendix A.
+Lu et al. (2024)
+K. Lu, H. Yuan, R. Lin, J. Lin, Z. Yuan, C. Zhou, and J. Zhou
+Routing to the expert: efficient reward-guided ensemble of large language models.
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers),
+pp. 1964–1974.
+Cited by: Appendix A.
+Mitzenmacher and Shahout (2025)
+M. Mitzenmacher and R. Shahout
+Queueing, predictions, and large language models: challenges and open problems.
+Stochastic Systems 15 (3), pp. 195–219.
+Cited by: §1.
+Mohammadshahi et al. (2024)
+A. Mohammadshahi, A. R. Shaikh, and M. Yazdani
+Routoo: learning to route to large language models effectively.
+arXiv preprint arXiv:2401.13979.
+Cited by: Appendix A.
+Oh and Iyengar (2019)
+M. Oh and G. Iyengar
+Thompson sampling for multinomial logit contextual bandits.
+Advances in Neural Information Processing Systems 32.
+Cited by: Appendix A,
+Appendix J,
+Appendix J,
+§1,
+§2,
+§3,
+Lemma 30,
+Lemma 31,
+Lemma 32,
+Lemma 33,
+Lemma 34,
+Lemma 35,
+Lemma 36,
+Lemma 37.
+Ong et al. (2024)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+Routellm: learning to route llms with preference data.
+arXiv preprint arXiv:2406.18665.
+Cited by: Appendix A,
+§1.
+Oord et al. (2018)
+A. v. d. Oord, Y. Li, and O. Vinyals
+Representation learning with contrastive predictive coding.
+arXiv preprint arXiv:1807.03748.
+Cited by: §4.2.
+Reimers and Gurevych (2019)
+N. Reimers and I. Gurevych
+Sentence-bert: sentence embeddings using siamese bert-networks.
+In Proceedings of the 2019 conference on empirical methods in natural language processing and the 9th international joint conference on natural language processing (EMNLP-IJCNLP),
+pp. 3982–3992.
+Cited by: §4.1,
+§4.2.
+Sentence-Transformers (2021)
+Sentence-Transformers
+all-MiniLM-L6-v2.
+Note: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2Hugging Face model card
+Cited by: §4.1,
+§5.2.
+Shahout et al. (2024)
+R. Shahout, E. Malach, C. Liu, W. Jiang, M. Yu, and M. Mitzenmacher
+Don’t stop me now: embedding based scheduling for llms.
+arXiv preprint arXiv:2410.01035.
+Cited by: Appendix A.
+Shirkavand et al. (2025)
+R. Shirkavand, S. Gao, P. Yu, and H. Huang
+Cost-aware contrastive routing for llms.
+arXiv preprint arXiv:2508.12491.
+Cited by: §4.1,
+§5.2.
+Somerstep et al. (2025)
+S. Somerstep, F. M. Polo, A. F. M. de Oliveira, P. Mangal, M. Silva, O. Bhardwaj, M. Yurochkin, and S. Maity
+Carrot: a cost aware rate optimal router.
+arXiv preprint arXiv:2502.03261.
+Cited by: Appendix A,
+§B.3,
+§5.2,
+§5.2.
+Stahlbuhk et al. (2021)
+T. Stahlbuhk, B. Shrader, and E. Modiano
+Learning algorithms for minimizing queue length regret.
+IEEE Transactions on Information Theory 67 (3), pp. 1759–1781.
+Cited by: Appendix A.
+Team et al. (2023)
+G. Team, R. Anil, S. Borgeaud, J. Alayrac, J. Yu, R. Soricut, J. Schalkwyk, A. M. Dai, A. Hauth, K. Millican, et al.
+Gemini: a family of highly capable multimodal models.
+arXiv preprint arXiv:2312.11805.
+Cited by: §1.
+Wijewardena et al. (2025)
+M. Wijewardena, K. Asgari, and M. J. Neely
+Bandit-based rate adaptation for a single-server queue.
+arXiv preprint arXiv:2512.12016.
+Cited by: Appendix A.
+Wu and Silwal (2025)
+F. Wu and S. Silwal
+Efficient training-free online routing for high-volume multi-llm serving.
+arXiv preprint arXiv:2509.02718.
+Cited by: Appendix A.
+Yang et al. (2025)
+M. Yang, G. Wang, M. Luo, Y. Liu, C. Chen, H. Zhao, Y. Feng, Q. Chen, and M. Guo
+Justitia: fair and efficient scheduling for llm applications.
+arXiv preprint arXiv:2510.17015.
+Cited by: Appendix A.
+Zhang et al. (2025)
+Y. Zhang, S. Xu, P. Zhao, and M. Sugiyama
+Generalized linear bandits: almost optimal regret with one-pass update.
+arXiv preprint arXiv:2507.11847.
+Cited by: Appendix A.
+Zhao et al. (2024)
+W. Zhao, X. Ren, J. Hessel, C. Cardie, Y. Choi, and Y. Deng
+Wildchat: 1m chatgpt interaction logs in the wild.
+arXiv preprint arXiv:2405.01470.
+Cited by: §5.3.
+Zhuang et al. (2024)
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran
+Embedllm: learning compact representations of large language models.
+arXiv preprint arXiv:2410.02223.
+Cited by: §5.2.
+Appendix A Related work
+LLM routing and scheduling.
+LLM routing selects models to balance quality and cost, while LLM scheduling determines the service order of pending requests to minimize latency. Although substantial research has relied on supervised learning with offline datasets, such as Ong et al. (2024); Feng et al. (2024); Lu et al. (2024); Somerstep et al. (2025) for routing and Fu et al. (2024); Shahout et al. (2024); Yang et al. (2025) for scheduling, recent works have emerged that utilize online learning to address the high costs of offline annotation and the non-stationarity of real-world environments (Mohammadshahi et al., 2024; Wu and Silwal, 2025; Chiang et al., 2025; Jitkrittum et al., 2025; Jaillet et al., 2025; Ao et al., 2025).
+However, these methods neglect the interactive nature of LLMs, either ignoring congestion caused by retrials or disrupting user experience by requiring explicit feedback.
+Queueing bandits.
+The queueing bandit framework, originally designed to address routing problems in systems with unknown service rates, was introduced by Krishnasamy et al. (2016).
+This seminal work has inspired a significant body of research establishing queue stability—ensuring that expected queue lengths remain bounded—and deriving queue length regret bounds across various settings (Liang and Modiano, 2018; Stahlbuhk et al., 2021; Choudhury et al., 2021; Krishnasamy et al., 2021; Wijewardena et al., 2025).
+More recently, this framework has been extended to the contextual setting, incorporating job-specific features and adopting logistic models for departure dynamics (Kim and Oh, 2024; Bae et al., 2026).
+However, the approach of Kim and Oh (2024) is limited by a fixed context assumption. While Bae et al. (2026) accommodate heterogeneous contexts, their reliance on the time horizon and traffic slackness parameter hinders practical deployment.
+Logistic Bandits.
+Starting with the seminal work on generalized linear bandits (Filippi et al., 2010), the (multinomial) logistic bandit problem has been extensively studied due to its effectiveness in modeling discrete user choices and categorical feedback (Li et al., 2017; Agrawal et al., 2019; Oh and Iyengar, 2019; Jun et al., 2021; Abeille et al., 2021; Bae and Lee, 2025; Lee and Oh, 2025; Zhang et al., 2025).
+In this work, we adopt the MNL model for queue dynamics (Kim and Oh, 2024; Bae et al., 2026) and directly apply these analytical tools to bound the departure rate gap between the optimal policy and our proposed policy.
+Appendix B Experiment details
+B.1 Algorithm adaptation for disjoint parameterization
+In this section, we present the adaptation of Algorithm 1 to the disjoint parameterization setting, as outlined in Algorithm 2. Recall that while the query context
+Under this disjoint model, the agent maintains separate statistics for each server
+(2)
+where we replace the time horizon
+Regarding the maximum likelihood estimators, we define the regularized negative log-likelihood function as
+Then, we update the estimators
+(3)
+Finally, utilizing these separate statistics, the agent selects a query and an assortment as follows: If
+and select the pair maximizing this value (Line 10).
+B.2 Utility-aligned query embeddings via contrastive learning
+This section details the utility-based contrastive learning framework for ACQB-CL, extending the overview in Section 4.2. The goal of this offline phase is to train the projection head
+We begin the process by constructing a balanced offline dataset from the representation learning split. Specifically, we employ a model-balanced sampling strategy. For each available prompt Sprout data) from each group.
+This procedure ensures that the offline training set is composed of samples selected evenly across all candidate LLMs.
+Offline Training Algorithm.
+After sampling, we form the offline dataset as Algorithm 3 summarizes the procedure.
+At the beginning of each epoch, we compute the projected representation
+We then compute the pairwise utility similarity
+This metric is used for selecting positive and negative pairs. Given a pair of thresholds
+Any candidate
+Using the selected positive
+(4)
+Finally, we update the projection head parameters
+After offline pretraining, we freeze the projection head Algorithm 2.
+Experimental Settings.
+We use SPROUT-o3mini, EmbedLLM, and RouterBench. For contrastive pretraining of SPROUT-o3mini and train for 10 epochs; for EmbedLLM, we use 10 prompts per model (30 prompts per epoch) and train for 50 epochs.
+B.3 Baseline algorithms
+We compare our proposed ACQB and ACQB-CL algorithms against the following baselines:
+(i)
+Optimal Policy:
+The optimal policy has full access to the true set of disjoint parameters
+(ii)
+Random Policy (RAND):
+In every round
+•
+Random Router Policy (RAND_ROUT): In every round
+(iii)
+Q-UCB (Krishnasamy et al., 2021, Algorithm 1):
+This is a MAB-based algorithm designed for the single-item setting (
+where
+(iv)
+Q-ThS (Krishnasamy et al., 2021, Algorithm 2):
+Similar to Q-UCB, this is an MAB-based approach for
+It then selects the assortment
+(v)
+CQB- (Adapted from Bae et al. (2026)):
+This baseline is an adaptation of the contextual queueing bandit algorithm from Bae et al. (2026). While the original algorithm was developed as a UCB-based approach under logistic feedback, we modified it to utilize Thompson Sampling with MNL feedback. This adaptation ensures a fair and consistent comparison with our proposed framework under the same environmental assumptions.
+Let Algorithm 2).
+Notice that the theoretical requirement for the exploration length of CQB-(Bae et al., 2026), we set a fixed exploration length of
+Scheduling variants.
+To isolate the effect of scheduling from routing, we evaluate variants that keep the ACQB routing rule fixed while replacing only the query-selection rule. In the synthetic experiments, all variants use the same exploration schedule, arrival process, MNL feedback generation, and Thompson-sampling routing rule as ACQB. The difference appears only in exploitation rounds: FIFO selects the oldest query, round-robin selects uniformly among the least-served queries, and random scheduling selects a query uniformly from the current queue. After the query is selected, each variant chooses the assortment by the same optimistic ACQB routing rule for that query.
+Offline-trained routing baselines.
+For simulations on offline routing datasets, we further compare against offline-trained routing baselines combined with FIFO scheduling. We include CARROT (Somerstep et al., 2025), KNN (Hu et al., 2024), MLP (Hu et al., 2024), ROUTERDC (Chen et al., 2024), UMR (Jitkrittum et al., 2025), and ZERO (Hu et al., 2024). For each run, the baselines are trained on the offline split excluding all evaluation prompts and then evaluated on the same online prompt pool as ACQB. They use the same query embeddings and utility target Section B.5.
+B.4 WildChat-1M experiment details
+For the WildChat-1M experiment, we use conversations served by gpt-4-1106-preview. Since the logged timestamp is the assistant response timestamp, we estimate the user arrival time by subtracting paraphrase-multilingual-mpnet-base-v2 embeddings have cosine similarity at least
+B.5 Modeling departure and choice probabilities for offline routing dataset experiments
+This section details how we transform raw utility scores into departure and choice probabilities, complementing the experimental setup in Section 5.2.
+Recall that for a raw prompt
+Next, to prevent extreme probabilities (0 or 1) that can cause numerical instability, we linearly rescale this normalized value to a bounded range
+where we set
+We define the true departure probability for prompt
+Substituting this relationship into the MNL choice model for an assortment
+Appendix C Additional experimental results
+This section provides additional experiments omitted from the main text. We first report synthetic experiments with varying
+C.1 Additional synthetic data results
+We use the same setup as Section 5.1 and vary one parameter at a time. Figure 6 changes the number of LLMs Figure 7 changes the slackness parameter
+C.2 Additional exploration scheduling results
+We compare ACQB with heuristic exploration variants that trigger exploration independently of arrivals. Once exploration is triggered, the exploration query is selected by FIFO, round-robin over the least-served jobs, or random scheduling, while the routing rule is kept fixed. The results in Figure 8 show that arrival-based exploration remains stable across both
+C.3 Additional offline routing dataset results
+We provide additional results on EmbedLLM and RouterBench. The figures report queue length and cumulative regret across arrival rates, and the tables report the queue length gap and throughput at intermediate and final time steps.
+Appendix D Regret analysis
+In this section, we provide a proof sketch for Theorems 5 and 6. The full proofs are deferred to Appendix E.
+D.1 Proof sketch of theorem 5
+Queue state misalignment.
+We start by addressing queue state misalignment, a phenomenon unique to contextual queueing bandits with arbitrary contexts. To analyze the queue length difference Algorithm 1).
+However, a suboptimal decision at round
+Coupling process, and policy switching queues.
+To address such misalignment, we employ a coupling argument and define policy switching queues.
+We construct a collection of Section E.1.
+Queue length regret decomposition.
+Utilizing the coupling construction, we decompose the queue length regret via the following telescoping sum: Define
+Consider the term Lemma 9, for all
+where
+Bounding strategy.
+We proceed to bound the regret term using Chebyshev’s sum inequality (Lemma 27). Suppose there exist bounding sequences
+Finally, by demonstrating that the product of
+Construction of the monotonic sequence
+We first establish an upper bound on (case 1) If random exploration is triggered at round (case 2) Otherwise, the agent selects Proposition 10)
+where Assumption 3), we guarantee that
+where the term (bad) accounts for the failure of the high-probability event in the bandit analysis. Lemma 11). We define
+Construction of the monotonic sequence
+Next, we upper bound
+Since Assumption 4) guarantees that at each step, the agent can select an assortment with an expected departure rate exceeding the arrival rate by at least
+where the lemma can be found in Lemma 17.
+It remains to bound bad rounds where the expected departure rate is not sufficiently close to the optimal, causing the queue length to grow. To address this, we carefully choose Proposition 14),
+so that for all other rounds
+(5)
+thereby guaranteeing the negative drift and decreasing the queue length. Here, Equation 5 allows us to derive a tail bound on Lemma 18)
+where
+where the lemma can be found in Lemma 19. We denote the right-hand side as
+Completing the proof.
+We have constructed sequences Section E.7, we demonstrate that the cumulative per-round regret shows
+D.2 Proof sketch of theorem 6
+Recall the definition of the cumulative regret as
+At each round Section E.8.
+Appendix E Formal regret analysis
+In this section, following Appendix D, we introduce the formal proof for the queue length regret Theorem 5, and for the cumulative regret Theorem 6. The outline of this section is as follows:
+1.
+Section E.1:   Coupling Process and Policy-Switching Queues
+2.
+Section E.2:   Queue Length Regret Decomposition
+3.
+Section E.3:   Events
+4.
+Section E.4:   Monotonic Decrease in Per-Round Regret
+5.
+Section E.5:   How to Set Bad Rounds
+6.
+Section E.6:   Monotonic Increase in the Effect of Queue Length Difference
+7.
+Section E.7:   Queue Length Regret Analysis (Proof of Theorem 5)
+8.
+Section E.8:   Cumulative Regret Analysis (Proof of Theorem 6)
+E.1 Coupling process and policy-switching queues
+We use the following definition of the policy switching queue, where
+Next, we construct a coupling process for each
+Now, for the departure, we use the definition of
+We can see that these coupling processes preserves the marginals, therefore,
+and we continue to use this definition afterwards.
+Now we introduce the filtration corresponding to these coupling processes of
+Here,
+Notice that
+Finally, for the augmented
+E.2 Queue length regret decomposition
+Now we focus on this quantity
+Lemma 8.
+We have
+Moreover, the expected value of
+Lemma 9.
+Let
+Then, we have
+E.3 Events
+We use the following definition of confidence radius: for all
+where
+By definition, Lemmas 33 and 35, we have Proposition 13,
+(6)
+for some absolute constant
+We introduce new definitions for ’bad round’ phase
+(7)
+Notice that these new definitions are not required in the algorithm and only appear in the analysis.
+E.4 Monotonic decrease in per-round regret
+We show the monotonic decrease in per-round regret in the following sequence:
+1.
+Upper bound the expected (squared) per-round regret with bonus term
+2.
+We show that our
+Define new filtration
+The following proposition shows the upper bound of the per-round regret and another upper bound with the minium eigenvalue of the design matrix
+Proposition 10 (Per-round regret).
+For all
+Also, we have
+Proposition 10 shows that the upper bound of the per-round regret can be decreased by increasing the minimum eigenvalue of the design matrix expected squared per-round regret:
+Lemma 11.
+We have
+where
+E.5 How to set bad rounds
+We set
+First, denote
+Lemma 12.
+For some
+we have
+The following proposition shows the high probability lower bound of the minimum eigenvalue of the design matrix in round
+Proposition 13.
+With probability at least
+The following proposition shows that after round
+Proposition 14.
+Consider
+E.6 Monotonic increase in the effect of queue length difference
+Bad rounds.
+First, we introduce the following definition: for all
+We can see that
+Next, we introduce the formal definition of bad rounds and good rounds: We denote all rounds up to Proposition 14, on the event
+(8)
+where we use the notation of
+Remark 15.
+Bae et al. (2026) also derive a departure rate gap bound of Equation 8, where Equation 7 ensures that the accumulated random exploration is sufficient to satisfy the departure rate upper bound in Equation 8, thereby achieving an anytime guarantee without prior knowledge.
+Next, we establish that for good rounds there is a negative drift as described in the following lemma:
+Lemma 16.
+On the event
+Queue length difference under disagreement.
+In this paragraph, we give the upper bound for the expected queue length difference between two consecutive policy-switching queues, which is
+(9)
+Lemma 17.
+For all
+Tail bound for
+The result of Lemma 17 shows that the queue length difference
+We use the definition of
+Lemma 18.
+Set
+If we assume the initial queue starts with an empty state of
+Main lemma.
+Now we are ready to introduce the main lemma:
+Lemma 19.
+Let
+E.7 Queue length regret analysis
+We first specify the conditions on Theorem 5.
+Condition 20.
+Theorem 5 holds for any
+(10)
+(11)
+Remark 21.
+Equation 10 is required to ensure that the number of bad rounds Equation 11 is required to guarantee the positivity of the denominator in the lower bound for Proposition 13:
+We now verify the validity of these conditions for large
+where
+Since Equation 10 holds for sufficiently large Equation 11, recall that Equation 11 holds.
+Finally, we conclude that for any large Condition 20, Theorem 5 holds.
+Theorem 22.
+We have a decaying queue length regret of
+Proof.
+We start with the result of the regret decomposition in Lemma 9 and prepare to apply Chebyshev sum inequality (Lemma 27):
+We show that the upper bound of each sequence,
+First, denote Lemma 11,
+Next, denote Lemma 19,
+Since
+(12)
+Now, for the summation of
+For term
+For term
+For term
+For term
+(
+Finally, substituting results of term
+(13)
+Now, for the summation of Lemma 19, where we use the naive upper bound of
+For term
+(geometric series sum)
+(
+For term
+Substituting results, we have
+(14)
+Finally, plugging Equations 13 and 14 back in to Equation 12, we have
+finishing the proof.
+∎
+E.8 Cumulative regret analysis
+Remark 23.
+We analyze a stronger regret definition. Denote the previous definition of the regret as
+Since
+Theorem 24.
+We have a cumulative regret of
+Proof.
+We start with the definition of the cumulative regret:
+(Equation 6,
+Now, for the second term on the right-hand side,
+(
+(tower rule)
+For term
+For term Proposition 10, which gives
+For term
+For term
+where the first inequality follows from Cauchy-Schwarz inequality and the last inequity follows from Lemma 34.
+For term Lemma 42). By construction,
+Therefore, by setting
+with probability at least
+Define the event
+For term Lemma 34, which gives
+Finally, substituting term
+(
+finishing the proof.
+∎
+Appendix F Deferred proofs for section E.2
+F.1 Proof of lemma 8
+To characterize
+For
+Now we proceed with the proof as follows:
+1.
+We show that under optimal policy,
+2.
+We show that in round
+First, we consider each case
+(case 1)
+If round
+(case 2)
+If round
+(case 2-1)
+If the optimal policy selects
+(case 2-2)
+If the optimal policy does not choose
+(case 3)
+If round
+(case 4)
+If round
+(case 4-1)
+If the optimal policy selects
+(case 4-2)
+If the optimal policy does not choose
+In summary, for (case 4), we have
+(case 5)
+If round (case 4).
+The results above show that for
+Now, we consider the state in round
+(case 1’)
+If
+(case 2’)
+If
+This finishes the proof.
+F.2 Proof of lemma 9
+Recall the definition of filtration given by
+Notice that
+By the queue length regret decomposition
+where the first equality holds due to the tower rule and the second equality holds since Lemma 8 that
+Next, for the second part, notice that the departure disagreement event with
+Moreover, as the queue state of both
+where
+Plugging in these results to the above decomposition of
+where the second inequality follows from the Cauchy-Schwarz inequality. For the second square root term,
+(
+(Lemma 8)
+where the last inequality follows from the definition. This finishes the proof.
+Appendix G Deferred proofs for section E.4
+G.1 Proof of proposition 10
+The per-round regret can be decomposed as
+Since Lemma 37 for term
+For term Lemmas 32 and 35, we have
+For term Lemmas 32 and 33, we have
+Substituting results, and taking the union bound, we have the desired result.
+Also, notice that
+Therefore,
+finishing the proof.
+G.2 Proof of lemma 11
+Before starting the proof, we introduce a technical result first. By our Assumption 3, we deduce the following lemma:
+Lemma 25.
+For all
+Now we are ready to start the proof. Consider
+(tower rule)
+(
+(Equation 6)
+For the last term, we can proceed as
+For term
+For term Proposition 10, which yields
+where the last inequality follows from the monotonicity of
+Consider the expectation term. Denote the event Lemma 25 (
+For term
+For term
+where the last inequality follows from Lemma 25 and by the naive bound of
+Plugging this expectation term into term
+where we use the definition of
+Finally, taking
+G.3 Proof of lemma 25
+Recall the definition of
+For simplicity, denote
+Now, we want the lower bound probability of the following event:
+For term Lemma 28). By setting
+For the lower bound of
+(15)
+Plugging Equation 15 back to the above inequality, we have
+Next, for term
+(Equation 15)
+Now, we use the Matrix Chernoff bound (Lemma 29) on the right-hand side of the inequality. By setting
+Substituting term
+Finally, we have
+finishing the proof.
+Appendix H Deferred proofs for section E.5
+H.1 Proof of lemma 12
+Denote
+For the lower bound of
+(16)
+Now, we show the lower bound of the number of random exploration round until Lemma 28) with
+In order to show
+we are sufficient to show
+Therefore, we need
+By the lower bound of Equation 16, if
+holds, then it is sufficient to show the lemma holds.
+H.2 Proof of proposition 13
+We prepare to apply Lemma 12. Set,
+and set Lemma 12 as
+Remark 26.
+Notice that Equation 7. To check the existence of
+Now, by the direct result of Lemma 12, we have
+(17)
+which means we have
+Now, we prepare to apply Proposition 39, which shows high probability lower bound of the design matrix
+(Assumption 3)
+Finally, assuming Equation 17 holds, and setting
+and applying Proposition 39 yields
+(18)
+with probability at least
+Summing up the results, taking union bound on Equations 17 and 18, we have
+H.3 Proof of proposition 14
+For some
+where the last inequality follows from
+finishing the proof.
+Appendix I Deferred proofs for section E.6
+I.1 Proof of lemma 16
+If Assumption 4, we have
+If
+First, notice that Assumption 4, we have
+For term
+For term
+For term
+where the equality holds since Equation 8, we have
+where the last inequality is from the fact that
+Finally, substituting results of term
+I.2 Proof of lemma 17
+We consider the event that
+By Lemma 8, under
+Next, notice that
+Combining two inequalities, we have
+For the last inequality, we prepare to apply Azuma-Hoeffding inequality (Lemma 42). Define a martingale difference sequence for
+For Assumption 4. This implies that
+Combining results and plugging back to the original inequality, we have
+as desired.
+I.3 Proof of lemma 18
+We define a prefix good event
+Here, we skipped
+We start with the one-step bound for the moment generating function (mgf) of
+where the inequality follows by considering both cases, where
+(case 1): If Lemma 16, we have
+Then,
+where for the last inequality, we apply Hoeffding lemma (Lemma 41). Moreover, by our choice of
+(case 2): If
+Combining results for both cases, we have that, on the event
+(19)
+To control the indicator term
+Now, we can proceed as
+(
+(Equation 19)
+Since
+we have
+as the last inequality holds since
+Solving a linear recursion (with the fact that
+(20)
+Since we obtained the tail probability of
+Note that by our choice of
+Therefore,
+Under the condition of
+(Equation 20)
+Substituting this result back gives the desired result.
+Lastly, if we assume the initial queue starts with an empty state of
+where the inequality follows from the fact that
+finishing the proof.
+I.4 Proof of lemma 19
+We start as follows:
+(Equations 6 and 8)
+Now for the second term on the right-hand side, we consider the term Lemma 17, which is, on the event
+Our goal there is to obtain an exponential decay of the right-hand side in terms of the number of remaining rounds
+For term Lemma 17, which gives
+For term Lemma 8, we have
+Now, for the last term on the right-hand side, we are going to apply the tail bound of Lemma 18, by setting
+under the condition of
+We split into 2 cases:
+(case 1): If Lemma 18, since it means that there are not many rounds remaining to reduce the queue length difference by emptying the queue with an extra job. This leads to a naive bound of
+(case 2): If
+(
+Since Lemma 18 gives
+Substituting both cases gives
+(
+Finally, taking
+Appendix J Auxiliary lemmas
+Lemma 27 (Chebyshev sum inequality).
+If
+Lemma 28 (Multiplicative Chernoff bound).
+Suppose
+Lemma 29 (Matrix Chernoff bound).
+Let
+Lemma 30 (Lemma 1 of Oh and Iyengar (2019)).
+Suppose
+Lemma 31 (Modified version of Lemma 2 of Oh and Iyengar (2019)).
+Suppose
+Proof.
+Recall the definition of filtration
+Note that
+Note that
+where
+where the inequality follows from the Cauchy-Schwarz inequality and the assumption. Then, it follows that
+(21)
+Now, we are ready to lower-bound the probability of having an expected revenue optimistic under the sampled parameter as follows:
+(optimistic rule)
+By the definition, we have
+(Lemma 30)
+(Equation 21, union bound)
+Using the anti-concentration inequality in Lemma 38, we have
+where the second inequality follows from our choice of
+Lemma 32 (Lemma 3 of Oh and Iyengar (2019)).
+For any two utility parameters
+In particular, if
+Lemma 33 (Lemma 4 of Oh and Iyengar (2019)).
+Define
+holds for al all
+Lemma 34 (Lemma 6 of Oh and Iyengar (2019)).
+Define
+Lemma 35 (Modified version of Lemma 10 of Oh and Iyengar (2019)).
+Set
+with probability
+Proof.
+We follow the same proof procedure introduced in Section E.1 of Oh and Iyengar (2019). Given
+where each Lemma 36, we have
+with probability at least
+(22)
+with probability at least
+where each element in
+(23)
+Finally, taking the minimum for both cases Equations 22 and 23 finishes the proof.
+∎
+Lemma 36 (Lemma 13 of Oh and Iyengar (2019)).
+Let
+Lemma 37 (Lemma 12 of Oh and Iyengar (2019)).
+Assume
+Proof.
+The proof follows the similar steps as the proof of Lemma 12 in Oh and Iyengar (2019) (see Section E.3 of Oh and Iyengar (2019)). For completeness, we provide the full proof here.
+First, notice that
+Define the event
+For any
+where
+where the last inequality follows from the definition of
+Now, from Lemma 31, we have
+Note that we have
+Substituting results, we have
+as desired.
+∎
+Lemma 38 (Abramowitz and Stegun (1948)).
+For a Gaussian random variable
+Proposition 39 (Proposition 1 of Li et al. (2017)).
+Define
+Lemma 40 (Hoeffding inequality).
+Let
+Lemma 41 (Hoeffding lemma).
+Let
+Lemma 42 (Azuma-Hoeffding inequality).
+If a supermartingale

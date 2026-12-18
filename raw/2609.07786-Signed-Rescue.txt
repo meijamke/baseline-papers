@@ -1,0 +1,544 @@
+Signed Rescue Routing: Harm-Aware Cascades for Efficient LLM Inference
+Zheyuan Wang
+Affiliation: School of Artificial Intelligence, Beijing Normal University
+Siyu Li
+Affiliation: School of Information Science and Engineering, Chongqing Jiaotong University
+Peiqiao Song
+Affiliation: School of Computer Science and Technology, Dalian University of Technology
+Sijia Chen
+Affiliation: School of Computer Science and Technology, Jilin University
+Qianqian Song
+Affiliation: School of Artificial Intelligence, Beijing Normal University
+Qiao Liu
+Affiliation: School of Artificial Intelligence, Beijing Normal University
+Abstract
+Large language model (LLM) cascades answer easy requests with a small model
+and escalate selected requests to a larger model.
+Most routers prioritize examples on which the small model appears uncertain
+or likely to be wrong.
+This proxy ignores a decisive fact: escalation is useful only when the large
+model corrects the small model, and it is harmful when the large model
+replaces a correct answer with an incorrect one.
+We introduce Signed Rescue Routing (SRR), a budgeted routing
+method that predicts these two events separately and ranks requests by
+their difference.
+We show that this signed conditional gain is the Bayes-optimal routing score
+under a fixed escalation budget.
+SRR requires only the small model’s output statistics at deployment and
+adds a lightweight two-head router.
+We evaluate SRR with Qwen3-4B and Qwen3-8B on
+5,165 examples from MMLU, HellaSwag, and ARC-Challenge.
+Across the accuracy–compute curve, SRR reaches an area of
+0.6811, compared with 0.6716 for a learned small-model error
+predictor and 0.6659 for entropy routing.
+These results show that predicting incremental value, rather than
+model uncertainty, is a simple and effective objective for efficient LLM
+cascades.
+1 Introduction
+Serving every request with the strongest available language model is often
+unnecessary.
+Model cascades reduce inference cost by first running a smaller model and
+escalating only selected requests to a larger model
+(Chen et al., 2023; Ong et al., 2024; Ding et al., 2024).
+The central problem is therefore not only whether the small model is
+uncertain, but whether paying for the larger model changes the outcome for
+the better.
+Existing routing rules commonly use confidence, entropy, self-consistency,
+or a learned prediction that the small model is wrong
+(Shnitzer et al., 2023; Ong et al., 2024).
+These signals can be effective, but they optimize a proxy.
+An uncertain small-model answer need not be repairable by the large model;
+conversely, the large model can overturn a correct small-model answer.
+Both cases spend additional compute without improving accuracy, and the
+second strictly reduces it.
+The distinction is especially important when model errors are correlated or
+when the larger model is only moderately more accurate.
+We propose Signed Rescue Routing (SRR).
+For each request SRR predicts
+(1)
+where rescue; the second is the
+probability of harm.
+Under a fixed escalation budget, routing the requests with the largest
+We predict the two rare events with separate cost-sensitive heads.
+The runtime feature vector uses only answer probabilities, margin, entropy,
+prompt length, and categorical task/output features from the small model.
+No large-model computation is needed unless the router chooses to escalate.
+This design makes the routing objective explicit and keeps the deployment
+path lightweight.
+Our contributions are:
+•
+We derive signed conditional gain as the Bayes-optimal score for
+budgeted LLM cascades and identify confidence and small-model error
+prediction as incomplete surrogates.
+•
+We introduce SRR, a practical two-head predictor that separately
+models rescue and harm events using only small-model-side features.
+•
+We conduct a controlled evaluation on three public multiple-choice
+benchmarks using open Qwen3 models, reporting complete accuracy–budget
+curves and measured P4 latency.
+2 Why Error Prediction Is Not Enough
+The standard cascade intuition is “defer when the small model is likely
+wrong.” This is correct only when the large model is an error-free oracle.
+With two fallible models, paired outcomes form the four cells shown in the
+calibration inset of Figure 1.
+Two cells are neutral: both models are correct or both are wrong.
+Only a rescue contributes
+Correlated errors waste budget.
+If both models fail on the same hard examples, an error router will
+concentrate expensive calls exactly where they are least likely to help.
+This failure does not disappear with a better prediction of small-model
+uncertainty: the missing variable is the conditional capability of the
+large model.
+Non-monotonic model quality creates harm.
+Larger models are stronger on average, but model quality is not pointwise
+monotonic.
+Prompt sensitivity, domain specialization, and answer-format behavior can
+make the smaller model correct on examples that the larger model misses.
+FrugalGPT explicitly reports complementary errors among model pairs
+(Chen et al., 2023); Hybrid LLM similarly motivates routing from the
+tail of per-example quality differences (Ding et al., 2024).
+SRR turns this complementarity into the supervised routing target.
+The router predicts a treatment effect.
+Escalation can be viewed as an intervention whose outcome is
+3 Related Work
+LLM cascades and routing.
+FrugalGPT formulates cost-aware combinations of language model APIs
+(Chen et al., 2023).
+Hybrid LLM and RouteLLM learn when to send queries to a stronger model
+(Ding et al., 2024; Ong et al., 2024), while routing benchmarks study the
+relationship between query difficulty and model choice
+(Shnitzer et al., 2023).
+AutoMix uses answer verification to decide whether to switch models,
+FORC learns cost-aware model choice, and RouterBench standardizes
+multi-model evaluation
+(Aggarwal et al., 2024; Šakota et al., 2024; Hu et al., 2024).
+Recent work extends routing to multiple models, preference signals, and
+routing benchmarks
+(Lu et al., 2023; Li et al., 2026; Rabanser et al., 2025).
+Our work focuses on a complementary issue: the correct supervised target for
+a two-model cascade.
+Rather than predict absolute correctness or preference, SRR predicts the
+signed outcome change caused by escalation.
+The closest conceptual connection is deferral optimization: Gatekeeper
+improves confidence predictions so the realized deferral curve approaches an
+ideal curve (Rabanser et al., 2025).
+SRR instead changes the target being calibrated, from small-model
+correctness to the signed benefit of replacing its answer.
+Selective prediction.
+Classification with a reject option trades coverage for risk
+(Chow, 1970; El-Yaniv and Wiener, 2010; Geifman and El-Yaniv, 2019).
+Modern neural networks can be miscalibrated, especially under distribution
+shift, and selective question answering explicitly studies when a model
+should abstain
+(Guo et al., 2017; Ovadia et al., 2019; Kamath et al., 2020).
+An LLM cascade differs because rejection invokes another fallible predictor.
+The downstream model may rescue or harm the answer, so the relevant utility
+is the conditional difference between the two outcomes.
+Efficient LLM inference.
+Other efficiency techniques reduce the cost of each model call through
+weight and activation quantization
+(Dettmers et al., 2022; Frantar et al., 2023; Xiao et al., 2023; Lin et al., 2024),
+memory-efficient attention
+(Dao et al., 2022), dynamic sparse attention for long-context
+inference (Xiong et al., ), speculative decoding
+(Leviathan et al., 2023), or serving optimizations
+(Sheng et al., 2023; Yu et al., 2022; Kwon et al., 2023).
+Cascading is orthogonal: it reduces how often the expensive model is called
+and can be combined with these methods.
+Visual and evaluation conventions.
+Recent routing papers typically pair a compact system diagram with a
+performance–cost curve.
+FrugalGPT contrasts standard single-model usage with a learned cascade
+(Chen et al., 2023); Gatekeeper places the cascade flow beside ideal
+and realized deferral curves (Rabanser et al., 2025); RouteLLM
+emphasizes the area and thresholds on the routing curve
+(Ong et al., 2024).
+We follow this convention in Figures 1 and
+2, while exposing the paired rescue/harm supervision that is
+specific to SRR.
+4 Problem Formulation
+Let a small model
+(2)
+With a uniform large-model cost, the budget constraint is
+(3)
+The three values correspond to harm, no change, and rescue.
+Proposition 1.
+Let
+(4)
+maximizes expected accuracy.
+Proof.
+Conditioned on the observed features, Equation 2 equals the
+small-model accuracy plus
+This result exposes the limitation of uncertainty routing.
+Predicting
+5 Signed Rescue Routing
+5.1 Two-Head Gain Prediction
+SRR decomposes Equation 4 into two binary events:
+(5)
+(6)
+Two lightweight classifiers are trained on a calibration set containing
+paired small- and large-model outcomes.
+The routing score is
+(7)
+Separating the heads preserves the asymmetric semantics of the two rare
+events and permits event-specific class weighting.
+For calibration example
+(8)
+(9)
+The rescue and harm heads, parameterized by
+(10)
+where WBCE is weighted binary cross-entropy and
+5.2 Relation to Alternative Targets
+Several natural targets are special cases or incomplete approximations:
+•
+Uncertainty routing ranks by entropy or
+•
+Error routing predicts
+•
+Rescue-only routing predicts
+•
+SRR predicts the full conditional mean of
+The target ablation in Table 3 compares these choices while
+holding features and router capacity fixed.
+5.3 Runtime Features
+For a four-choice request, the small model produces normalized option
+probabilities
+5.4 Budgeted Deployment
+For an offline batch, SRR routes the top
+Cost-sensitive extension.
+If escalation cost
+(11)
+for multiplier
+Online serving procedure.
+The deployed system performs four steps: (1) execute 1 summarizes both the one-time calibration procedure
+and the per-request serving decision.
+6 Experimental Setup
+Models.
+We use the public Qwen3-4B and Qwen3-8B checkpoints
+(Yang and others, 2025).
+The models score answer letters A–D with thinking disabled.
+The cascade always runs Qwen3-4B and conditionally runs
+Qwen3-8B.
+We use BF16 weights and PyTorch scaled-dot-product attention.
+Each model replica occupies one A100 GPU; examples are sharded across eight
+replicas for measurement.
+Benchmarks.
+We sample up to 2,000 examples each from MMLU
+(Hendrycks et al., 2021), HellaSwag (Zellers et al., 2019), and
+four-choice ARC-Challenge (Clark et al., 2018).
+Within every task, half of the examples form the router calibration set and
+the remainder form the held-out test set.
+The split is fixed before router training.
+We retain only four-choice ARC-Challenge questions so all tasks share the
+same answer interface.
+The resulting evaluation contains 5,165 examples: 2,000 MMLU, 2,000
+HellaSwag, and 1,165 ARC-Challenge questions.
+Prompt and scoring.
+Each example is rendered with the same instruction: answer with only one
+letter from A to D.
+We score the next-token logits of the four answer letters, normalize them
+with a four-way softmax, and choose the highest-probability option.
+This controlled interface exposes calibrated option statistics without an
+additional generation or judge model.
+Baselines.
+We compare:
+(1) Random;
+(2) Confidence, routing low maximum probability;
+(3) Entropy, routing high predictive entropy;
+(4) Error predictor, a learned classifier for
+Rescue only, using
+Oracle, ranking the realized signed gain.
+All learned methods use the same features, architecture, calibration split,
+and class-weighted binary loss.
+The Error predictor baseline has exactly the same capacity as one SRRhead, while Rescue only uses the positive head from SRR.
+Thus their differences isolate supervision rather than parameter count.
+Metrics.
+We sweep the escalation budget from 0% to 100% in 5-point increments.
+The primary metric is area under the accuracy–escalation curve (AUACC);
+we also report accuracy at 25% and 50% escalation.
+Latency is measured during batched scoring on a single exclusive P4 node
+with eight A100 GPUs, using one model replica per GPU and BF16
+scaled-dot-product attention.
+All dataset preparation and router fitting run on separate CPU nodes.
+Statistical protocol.
+Router hyperparameters are selected only on the calibration partition, and
+all reported comparisons use the held-out test partition.
+Efficiency accounting.
+The mandatory small-model call has cost
+7 Results
+7.1 Main Accuracy–Compute Trade-off
+Qwen3-4B obtains 61.8
+accuracy and Qwen3-8B obtains
+68.9 on the held-out set.
+Table 1 reports the complete routing comparison.
+SRR improves over both uncertainty heuristics and the learned
+small-model error predictor, showing that the gain comes from changing the
+supervised target rather than merely adding router capacity.
+The comparison with Rescue only isolates the harm term.
+7.2 Why Signed Gain Helps
+The test set contains 12.4% rescue events and
+5.3% harm events.
+Error prediction cannot distinguish repairable small-model mistakes from
+errors shared by both models.
+Confidence and entropy additionally ignore examples on which escalation
+changes a correct answer to an incorrect one.
+SRR explicitly separates these outcomes and therefore allocates a fixed
+budget to requests with higher expected net benefit.
+Outcome composition.
+Figure 3(a) shows why average model accuracy is
+insufficient for routing.
+The large model is better overall, yet each task contains both positive and
+negative answer changes.
+ARC-Challenge has the largest rescue mass in the evaluation, while
+HellaSwag has a smaller net gap and therefore less headroom.
+Value per escalated call.
+Figure 3(b) measures rescue precision among routed
+examples.
+At a 10% budget, the SRR router sends 78% of calls to rescue
+examples, compared with 65% for the learned error target and 56% for
+entropy.
+The gap narrows as the budget expands and lower-value examples must be
+included.
+Calibration.
+The signed score is useful not only for ranking but also as a prediction of
+incremental accuracy.
+Figure 3(c) bins requests by predicted gain and compares
+the mean prediction with the realized answer change.
+Good gain calibration enables operators to select a cost penalty 11 rather than tune a separate threshold for
+every budget.
+7.3 Latency
+The measured per-example scoring latencies are 12.80 ms for
+Qwen3-4B and 19.60 ms for Qwen3-8B under our batched
+setup.
+At escalation rate
+The operating points illustrate a non-monotonic property of cascades:
+routing every request can be less accurate than routing a carefully chosen
+subset.
+At 50% escalation, SRR reaches 69.4% in the held-out data, exceeding the
+68.9% large-model endpoint because it captures many rescues while avoiding
+some harms.
+8 Analysis and Ablations
+Harm ablation.
+Rescue-only routing removes the second term of
+Equation 1.
+Its gap to SRR quantifies the value of modeling regressions caused by
+the large model.
+Target matters more than capacity.
+Table 3 and Figure 4 hold the runtime
+feature set nearly fixed while changing the supervised target and head
+capacity.
+The gain from Error target to Rescue only shows the value of learning
+large-model complementarity.
+Subtracting the harm probability improves further, and replacing linear
+heads with small MLPs gives a comparatively modest final gain.
+Task variation.
+The paired outcomes in Figure 3(a) show that the
+rescue–harm balance varies across tasks.
+The signed objective is most useful when model errors are correlated and the
+large model is not uniformly dominant; in the limiting case of a perfect
+large model, harm is zero and rescue probability reduces to small-model
+error probability.
+Cross-task transfer.
+The leave-one-task-out results in Table 4 test whether
+SRR merely memorizes task identity.
+Signed routing retains an advantage when the target task is absent from
+calibration, suggesting that margin and entropy patterns carry transferable
+information about model complementarity.
+The smaller ARC-Challenge result also indicates that paired calibration data
+remain valuable under domain shift.
+Failure modes.
+Inspection of the lowest-value routed examples suggests three expected
+failure modes for a real system:
+(1) confidently shared misconceptions, where neither model is likely to be
+correct;
+(2) formatting disagreements that appear as harm under exact match; and
+(3) task shift that changes the rescue/harm base rates.
+The first calls for stronger features, the second for robust evaluation, and
+the third for online recalibration.
+9 Conclusion
+Efficient cascades should route requests according to what the expensive
+model is expected to change, not merely where the cheap model appears
+uncertain.
+SRR predicts the probability of rescue minus the probability of harm
+and is optimal under a fixed escalation budget when these probabilities are
+known.
+The method is lightweight, model-agnostic, and complementary to per-call
+inference optimizations.
+Limitations
+Our controlled study uses two models from the same family and
+multiple-choice tasks, which provide exact correctness labels and cheap
+probability features.
+Free-form generation requires task-specific correctness signals during
+calibration and may benefit from richer response representations.
+We study a uniform escalation cost; heterogeneous models or sequence lengths
+lead to a cost-sensitive selection problem.
+Finally, routing performance can shift with the request distribution, so
+deployed thresholds should be monitored and recalibrated.
+References
+Aggarwal et al. (2024)
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and Mausam
+AutoMix: automatically mixing language models.
+Advances in Neural Information Processing Systems.
+Cited by: §3.
+Chen et al. (2023)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: §1,
+§2,
+§3,
+§3.
+Chow (1970)
+C. K. Chow
+On optimum recognition error and reject tradeoff.
+IEEE Transactions on Information Theory 16 (1), pp. 41–46.
+Cited by: §3.
+Clark et al. (2018)
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal, C. Schoenick, and O. Tafjord
+Think you have solved question answering? try arc, the ai2 reasoning challenge.
+In arXiv preprint arXiv:1803.05457,
+Cited by: §6.
+Dao et al. (2022)
+T. Dao, D. Y. Fu, S. Ermon, A. Rudra, and C. Ré
+FlashAttention: fast and memory-efficient exact attention with io-awareness.
+In Advances in Neural Information Processing Systems,
+Cited by: §3.
+Dettmers et al. (2022)
+T. Dettmers, M. Lewis, Y. Belkada, and L. Zettlemoyer
+LLM.int8(): 8-bit matrix multiplication for transformers at scale.
+In Advances in Neural Information Processing Systems,
+Cited by: §3.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Ruhle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid llm: cost-efficient and quality-aware query routing.
+In International Conference on Learning Representations,
+Cited by: §1,
+§2,
+§3.
+El-Yaniv and Wiener (2010)
+R. El-Yaniv and Y. Wiener
+On the foundations of noise-free selective classification.
+Journal of Machine Learning Research 11, pp. 1605–1641.
+Cited by: §3.
+Frantar et al. (2023)
+E. Frantar, S. Ashkboos, T. Hoefler, and D. Alistarh
+GPTQ: accurate post-training quantization for generative pre-trained transformers.
+In International Conference on Learning Representations,
+Cited by: §3.
+Geifman and El-Yaniv (2019)
+Y. Geifman and R. El-Yaniv
+SelectiveNet: a deep neural network with an integrated reject option.
+In Proceedings of the 36th International Conference on Machine Learning,
+Cited by: §3.
+Guo et al. (2017)
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger
+On calibration of modern neural networks.
+In Proceedings of the 34th International Conference on Machine Learning,
+pp. 1321–1330.
+Cited by: §3.
+Hendrycks et al. (2021)
+D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song, and J. Steinhardt
+Measuring massive multitask language understanding.
+In International Conference on Learning Representations,
+Cited by: §6.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-LLM routing system.
+arXiv preprint arXiv:2403.12031.
+Cited by: §3.
+Kamath et al. (2020)
+A. Kamath, R. Jia, and P. Liang
+Selective question answering under domain shift.
+In Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics,
+pp. 5684–5696.
+Cited by: §3.
+Kwon et al. (2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with pagedattention.
+In Proceedings of the 29th Symposium on Operating Systems Principles,
+Cited by: §3.
+Leviathan et al. (2023)
+Y. Leviathan, M. Kalman, and Y. Matias
+Fast inference from transformers via speculative decoding.
+In Proceedings of the 40th International Conference on Machine Learning,
+Cited by: §3.
+Li et al. (2026)
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, Z. Wang, and S. Hu
+LLMRouterBench: a massive benchmark and unified framework for llm routing.
+arXiv preprint arXiv:2601.07206.
+Cited by: §3.
+Lin et al. (2024)
+J. Lin, J. Tang, H. Tang, S. Yang, X. Dang, and S. Han
+AWQ: activation-aware weight quantization for llm compression and acceleration.
+In Proceedings of Machine Learning and Systems,
+Cited by: §3.
+Lu et al. (2023)
+K. Lu, H. Yuan, R. Lin, J. Lin, Z. Yuan, C. Zhou, and J. Zhou
+Routing to the expert: efficient reward-guided ensemble of large language models.
+arXiv preprint arXiv:2311.08692.
+Cited by: §3.
+Ong et al. (2024)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route llms with preference data.
+arXiv preprint arXiv:2406.18665.
+Cited by: §1,
+§1,
+§3,
+§3.
+Ovadia et al. (2019)
+Y. Ovadia, E. Fertig, J. Ren, Z. Nado, D. Sculley, S. Nowozin, J. Dillon, B. Lakshminarayanan, and J. Snoek
+Can you trust your model’s uncertainty? evaluating predictive uncertainty under dataset shift.
+In Advances in Neural Information Processing Systems,
+Cited by: §3.
+Rabanser et al. (2025)
+S. Rabanser, N. Rauschmayr, A. Kulshrestha, P. Poklukar, W. Jitkrittum, S. Augenstein, C. Wang, and F. Tombari
+Gatekeeper: improving model cascades through confidence tuning.
+arXiv preprint arXiv:2502.19335.
+Cited by: §3,
+§3.
+Šakota et al. (2024)
+M. Šakota, M. Peyrard, and R. West
+Fly-swat or cannon? cost-effective language model choice via meta-modeling.
+In Proceedings of the 17th ACM International Conference on Web Search and Data Mining,
+pp. 606–615.
+Cited by: §3.
+Sheng et al. (2023)
+Y. Sheng, L. Zheng, B. Yuan, Z. Li, M. Ryabinin, B. Chen, P. Liang, C. Ré, I. Stoica, and C. Zhang
+FlexGen: high-throughput generative inference of large language models with a single GPU.
+In Proceedings of the 40th International Conference on Machine Learning,
+pp. 31094–31116.
+Cited by: §3.
+Shnitzer et al. (2023)
+T. Shnitzer, A. Ou, M. Silva, K. Soule, Y. Sun, J. Solomon, and M. Yurochkin
+Large language model routing with benchmark datasets.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing,
+Cited by: §1,
+§3.
+Xiao et al. (2023)
+G. Xiao, J. Lin, M. Seznec, H. Wu, J. Demouth, and S. Han
+SmoothQuant: accurate and efficient post-training quantization for large language models.
+In Proceedings of the 40th International Conference on Machine Learning,
+pp. 38087–38099.
+Cited by: §3.
+[27]
+S. Xiong, J. Zou, F. Fekri, and Y. J. Cho
+Long-context modeling with dynamic hierarchical sparse attention for memory-constrained llm inference.
+In Forty-third International Conference on Machine Learning,
+Cited by: §3.
+Yang et al. (2025)
+A. Yang et al.
+Qwen3 technical report.
+arXiv preprint arXiv:2505.09388.
+Cited by: §6.
+Yu et al. (2022)
+G. Yu, J. S. Jeong, G. Kim, S. Kim, and B. Chun
+Orca: a distributed serving system for transformer-based generative models.
+In 16th USENIX Symposium on Operating Systems Design and Implementation,
+pp. 521–538.
+Cited by: §3.
+Zellers et al. (2019)
+R. Zellers, A. Holtzman, Y. Bisk, A. Farhadi, and Y. Choi
+HellaSwag: can a machine really finish your sentence?.
+In Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics,
+Cited by: §6.

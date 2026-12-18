@@ -1,0 +1,322 @@
+RADE: Risk-Adjusted Deployment Efficiency,
+A Framework for Routing, Memory, and Escalation in Safe LLM Systems
+Chaymaa Abbas
+Kareem Hassani
+Mariette Awad
+Abstract
+A deployed language model does not merely answer questions. It spends computation, consumes time, consults evidence, exposes memory, invites or avoids human review, and sometimes makes mistakes whose consequences are radically unequal. Yet LLM systems are still commonly compared as if the relevant object were a single model and the relevant outcome were a single benchmark score. This paper argues that the unit of analysis should instead be the deployment policy: the mechanism that decides when to retrieve, when to remember, when to call a larger model, when to verify, and when not to answer at all. We introduce risk-adjusted deployment efficiency (RADE), a system-level objective that scores the utility a deployment delivers net of inference, retry, oversight, and priced expected failure cost, while treating harms that cannot be priced as hard budgets alongside constraints on latency, privacy, and resources. The framework brings selective routing, retrieval and governed memory, efficient specialization, uncertainty estimation, abstention, and human escalation into a common account. We then examine five deployment regimes in which the same nominal LLM capability leads to different rational architectures, and propose a reporting protocol based on risk-coverage behavior, end-to-end cost, update drift, memory exposure, evidence quality, and escalation load. The central claim is modest but consequential: frontier capability should be treated as a resource to allocate, not a default state to maintain. A safe and sustainable system is not the one that always uses the strongest model; it is the one that spends capability where the reduction in risk or increase in utility justifies the cost.
+Department of Electrical and Computer Engineering,
+American University of Beirut,
+Riad El-Solh, Beirut 1107 2020, Lebanon
+{cwa07, krh10}@mail.aub.edu, mariette.awad@aub.edu.lb
+Introduction
+Consider a deployed assistant at nine o’clock on an ordinary morning. The first request asks it to rewrite a meeting note. The second asks for the current return policy of a supplier whose documentation changes often. The third asks whether an account action should be executed on behalf of a customer.
+To a benchmark, these may all appear to be instances of language generation. To a responsible operator, they are different species of problem. The first can often be handled locally and cheaply. The second demands fresh evidence. The third may require authorization checks, a verifier, and possibly a human. The interesting engineering question is therefore not, "Which model answers all three best?" It is, "What should the system spend on each request, and what should it refuse to spend?"
+That question becomes more important as LLMs move from standalone prototypes into production infrastructure. In a persistent deployment, a model is only one actor in a longer chain. An answer may depend on retrieved documents, a memory store, a tool call, a routing decision, a safety policy, a versioned model, and a person who reviews uncertain cases. A fluent completion can still be wrong because the evidence was stale, the wrong memory was retrieved, the request was routed to an underpowered model, or a model update silently changed behavior that had previously been validated. Frontier capability continues to improve, while responsible-AI evaluation and reporting remain uneven (Stanford Institute for Human-Centered Artificial Intelligence 2026). Larger and more instructable models are not uniformly more reliable, particularly when uncertainty is poorly expressed (Zhou et al. 2024); semantic uncertainty can reveal confidently generated confabulations that surface fluency hides (Farquhar et al. 2024).
+The usual story of progress begins with scale. Scaling laws help explain why additional parameters, data, and compute can improve average capability (Kaplan et al. 2020; Hoffmann et al. 2022). But deployment changes the object being optimized. A larger model may improve first-pass accuracy and simultaneously increase latency, marginal cost, memory pressure, and dependence on a remote service. A smaller model may be inexpensive per call and expensive per completed task if it triggers frequent retries and human review. A human checker may reduce severe failures and make the system unusably slow. A retrieval layer may improve freshness and introduce a new route for poisoning or stale evidence. The cheapest model call is not necessarily the cheapest answer, and the most accurate model is not necessarily the safest system.
+Model-level measures such as cost per call and benchmark accuracy do not determine what a completed answer costs or how safely a deployed system behaves. This paper addresses that mismatch with a deployment-first view: we treat a deployed LLM system as a policy for allocating capability, evidence, memory, verification, and human attention. Prior work has already supplied many of the mechanisms: cascades and learned routing can shift traffic between models (Chen et al. 2023a; Ong et al. 2024); retrieval can externalize part of the knowledge burden (Lewis et al. 2020; Borgeaud et al. 2022); sparse computation and serving systems can reduce active compute and memory overhead (Fedus et al. 2022; Kwon et al. 2023); and uncertainty methods can help identify cases that should be rejected or escalated (Xiong et al. 2024; Farquhar et al. 2024). What these lines of work lack in common is not another component but a shared question: when is each component that improves an answer worth invoking, given the likelihood and consequence of that answer being wrong?
+Statement of Contributions
+This paper makes four contributions. First, it introduces risk-adjusted deployment efficiency (RADE), a constrained net-value objective that subtracts inference, retry, human-review, and priced expected failure costs from delivered utility, while enforcing explicit budgets on harms that cannot be priced and constraints on latency, privacy, and resources. Second, it recasts routing, retrieval, memory, verification, and escalation as parts of one control policy whose task is to allocate expensive capability selectively. Third, it uses five representative deployment regimes to show why the same model can be a sensible choice in one setting and a poor choice in another. Fourth, it proposes a deployment-oriented evaluation protocol centered on risk-coverage behavior, end-to-end cost, update drift, memory governance, evidence quality, and escalation load.
+The Deployment Policy as the Unit of Analysis
+The vocabulary of modern LLM evaluation is still strongly model-centric. We ask how many parameters a model has, what score it obtains, how much a token costs, or whether one model beats another on a benchmark. Those are useful facts. They are not yet a deployment decision.
+Suppose a system contains two language models: a small local model and a larger general model. It also has a search index, a persistent memory store, a deterministic calculator, and a human-review queue. One could ask which language model is better, but that misses most of the policy. The real system chooses among paths. It may answer locally, retrieve first, call the larger model, verify the draft, invoke a tool, ask a clarifying question, or abstain. The object of interest is therefore not a model
+This shift sounds semantic until failures become asymmetric. If the first request in our opening example is mishandled, the user may rewrite a sentence manually. If the third request is mishandled, an unauthorized action may be executed. Averaging the two into one accuracy number erases the fact that one error is cheap and the other expensive. A deployment metric must therefore know something about consequence, not merely frequency.
+We represent a deployment profile as
+(1)
+where
+Risk-Adjusted Deployment Efficiency
+A useful accounting identity follows from a simple observation: a deployment pays a price for more than inference. It pays when a weak answer triggers a retry. It pays when a person must review the result. It pays, sometimes overwhelmingly, when a consequential failure occurs.
+For each failure class
+(2)
+The distinction in Equation 2 is elementary but often lost in model comparisons. Inference cost is paid directly; failure cost is paid probabilistically. In a low-consequence task, the former may dominate. In a high-consequence task, a small change in the latter can dwarf everything else. Classes in
+Let
+(3)
+where 3 subject to hard conditions such as
+(4)
+(5)
+(6)
+(7)
+where 4 bounds. The set 3 inside the constraints cannot reallocate capability, evidence, or oversight to deliver more net value.
+The difference form is chosen over a ratio such as 3 unchanged once
+What a completed answer costs is captured by a secondary measure. Let
+(8)
+the expected risk-adjusted spend per correct completion. Because
+RADE is not proposed as a new training loss. It is an accounting frame for deployment. The constraints in Equations 4-7 come first: a high net value should not compensate for violating a hard privacy or severe-failure bound. Only among systems inside the declared safety envelope does the comparison in Equation 3 become meaningful.
+This view explains several choices that appear contradictory when judged at the model level. A cheap model that frequently induces retries can cost more than a stronger model on hard queries. A frontier model used for every request can be wasteful if most requests are routine. Human review can be valuable precisely because it is expensive: it should be reserved for cases in which the expected reduction in harm justifies the delay and labor. Retrieval can save the cost of retraining for new facts, but it must earn that saving by providing evidence that is fresh enough and trustworthy enough to improve the decision.
+Work on model cascades already points in this direction. FrugalGPT shows that heterogeneous model combinations can improve the cost-quality frontier (Chen et al. 2023a); RouteLLM learns to route between stronger and weaker models using preference data (Ong et al. 2024). RADE adds a condition that becomes crucial in deployment: the router should care not only about the probability of being wrong, but also about the consequence of being wrong.
+Deployment Regimes and Binding Constraints
+The easiest way to see why a universal "best model" is a poor abstraction is to walk the same technology through different regimes. Table 1 summarizes five representative regimes. The point is not that all deployments fit neatly into these categories. The point is that the binding constraint changes.
+In the research-assistant regime, abstention is often cheap. A user can ask a follow-up, open the cited source, or rephrase the request. The system can therefore trade some automation for lower cost. In the enterprise regime, privacy may dominate: sending every query to a remote frontier model can be unacceptable even if that model is more capable on average. In high-volume support, the decisive boundary is not between a good sentence and a bad sentence; it is between text generation and authorization to act. An assistant may be permitted to draft a refund explanation while being forbidden to issue the refund without a separate check.
+The clinical regime makes the point most sharply. Local execution can improve privacy and availability, but a perfectly private model with stale evidence can still be dangerous. The binding risk may therefore shift from disclosure to freshness. In general knowledge work, no single risk dominates for long: the system must cope with varied tasks, persistent memory, changing models, and repeated updates.
+A deployment-first framework asks, in each regime, what the system must know before it spends capability. Model size becomes one control knob among several.
+Selective Computation as a Safety Policy
+Selective computation is usually introduced as an efficiency technique: send easy requests down a cheap path and difficult requests down an expensive one. That description is incomplete. A production router is also a safety policy because it decides which requests are allowed to receive which level of competence, evidence, and oversight.
+Figure 1 shows the architecture implied by this view. A low-cost gate first estimates something richer than difficulty. It asks whether the request is routine or high consequence, whether current evidence is required, whether private memory is relevant, whether a tool call would create an irreversible effect, and whether the system can recognize the limits of its own competence. From there the request is routed to a small model, a larger model, or a tool, drawing on retrieval and memory where needed. The final decision is not simply which model generates the answer, but whether that answer is backed by enough evidence and verification to be released at all.
+Severity-Aware Routing
+Learned routing and cascades already show that not every query requires the same model (Chen et al. 2023a; Ong et al. 2024). A safety-aware router adds two requirements. First, it should route partly on failure severity, not only predicted answer quality. Second, escalation should remain possible after generation. A cheap path may look adequate at the start and become inadequate when retrieval fails, evidence conflicts, or a verifier detects uncertainty.
+Several efficiency techniques can be understood through the same lens. Sparse expert models separate total capacity from active computation (Fedus et al. 2022). State-space architectures such as Mamba explore alternatives to quadratic attention for long sequences (Gu and Dao 2023). Speculative decoding drafts with a cheaper model and verifies with a stronger one (Leviathan et al. 2023). The internal mechanisms differ, but the systems principle is common: expensive computation should be conditional rather than automatic.
+Retrieval and Evidence
+The second request in our opening example asks for a policy that changes over time. Here, parametric memory is a poor place to put operational truth. Retrieval-augmented generation and retrieval-augmented pretraining show how external corpora can supply knowledge without encoding every update into model weights (Lewis et al. 2020; Borgeaud et al. 2022). The deployment advantage is not merely freshness. Retrieval creates an evidence path that can be inspected, versioned, and, at least in principle, verified.
+But retrieval is not proof. A stale document, a poisoned index, or a badly matched passage can produce an answer that looks more grounded because it contains citations. Retrieved evidence should therefore inform verification as well as generation: evidence is an input to judgment, not a substitute for it.
+Infrastructure and Safety Margins
+Systems work is often treated as an implementation detail that begins after model evaluation. In deployment, it can change which safety measures remain available. Long-context serving consumes substantial key-value-cache memory; PagedAttention improves memory management and serving throughput by reducing fragmentation and enabling more flexible allocation (Kwon et al. 2023). This matters because a system running close to its resource limit may respond to load by truncating context, disabling a verifier, shrinking retrieval, or creating queues that defeat latency guarantees. Resource headroom is therefore not merely an efficiency concern. It is part of the margin within which safety mechanisms continue to function.
+Memory, Continual Learning, and Governance
+A deployed assistant is expected to learn in a peculiar sense of the word. It should remember a user’s preference tomorrow, reflect a changed policy next week, and still retain capabilities that were validated last month. These demands are often grouped under "continual learning," but they happen on different timescales and should not all be solved by changing model weights.
+The danger of collapsing these timescales is familiar. Continual fine-tuning can produce catastrophic forgetting or distribution-specific capability loss (French 1999; Luo et al. 2023; Kotha et al. 2024). Even successive releases of general-purpose models can exhibit behavioral drift despite improvements in aggregate capability (Chen et al. 2023b). A system that updates frequently without remembering what it used to do is not learning in the operational sense; it is changing.
+Complementary Learning Systems theory offers a useful analogy: fast episodic adaptation and slow semantic consolidation should occur on different timescales (McClelland et al. 1995; Kumaran et al. 2016). For LLM deployment, the analogy suggests three layers.
+Fast memory.
+Recent facts, user preferences, task state, and organization-specific knowledge can live outside the base model and be retrieved only when relevant. Systems such as MemGPT make this separation explicit (Packer et al. 2023). The advantage is reversibility: a memory item can be corrected or deleted without retraining the model.
+Slow consolidation.
+Stable patterns may eventually justify a parameter update, but such updates should be less frequent and surrounded by regression tests. Classical continual-learning methods such as Elastic Weight Consolidation and Synaptic Intelligence illustrate the general principle of protecting important representations while incorporating new information (Kirkpatrick et al. 2017; Zenke et al. 2017). Whether these exact methods are the right mechanism for modern LLMs is less important here than the architectural lesson: fast local change need not imply immediate global change.
+A governance layer between the two.
+Memory is useful because it preserves information across time; that is also why it can become dangerous. Training-data extraction has shown that memorized text can be recoverable from language models (Carlini et al. 2021), and recent work demonstrates black-box extraction attacks against agent memory (Wang et al. 2025). Persistent memory should therefore be treated as a governed data store. It needs write policies, retrieval scopes, provenance, retention rules, expiry, deletion, and adversarial tests. A memory subsystem with no policy is not personalization; it is uncontrolled persistence.
+This reframing changes the practical meaning of continual learning. When new information arrives, the safest first move may be to update retrieval or episodic memory, observe how the information is used, and consolidate only what proves stable. The system gains plasticity without paying the full stability cost on every update.
+Uncertainty, Abstention, and Escalation
+A capable model can produce an answer to almost any well-formed prompt. A reliable system must sometimes resist that capability.
+For high-consequence deployment, average correctness is not enough. The system must distinguish cases in which it is competent from cases in which it should seek more evidence or hand control elsewhere. Larger models can remain overconfident or become less reliable along dimensions that aggregate benchmarks do not reveal (Zhou et al. 2024). RLHF can also amplify verbalized overconfidence through reward-model biases (Leng et al. 2025). This is why uncertainty estimation matters most at the boundary between action and abstention.
+Let
+(9)
+(10)
+A useful score should reduce selective risk as coverage falls, especially on shifted or high-severity subsets. Free-form generation makes this difficult because many strings can express the same underlying claim. Semantic entropy addresses part of the problem by measuring uncertainty over meaning clusters and improves rejection behavior for confabulation-prone questions (Farquhar et al. 2024). Other work on confidence elicitation shows that verbal or probability-like confidence is not automatically calibrated (Xiong et al. 2024).
+Abstention is not synonymous with refusal. The system has a repertoire of non-answers: ask for missing information, retrieve another source, call a more capable model, invoke a deterministic tool, request human review, or block an irreversible action. The operational problem is therefore not "How often should the model refuse?" but "Which escalation should follow which uncertainty?"
+The economics return here. If a first-pass answer costs 2, is
+(11)
+A more expensive first-pass model can be cheaper overall if it sufficiently reduces retries, review, and priced failures. It can also be the only admissible choice if it is the one that keeps the classes in 4. A cheap model plus a good router and verifier can also dominate an expensive model used blindly. What matters is the policy, not the sticker price.
+Bounded Specialization
+Efficiency arguments often end with a recommendation to use smaller models. That conclusion is too easy. Smaller models are attractive in privacy-sensitive, on-premise, and edge settings because they reduce serving requirements. Compute-optimal training already shows that parameter count alone is an incomplete measure of capability (Hoffmann et al. 2022); domain-adaptive pretraining shows that in-domain data can produce large gains without requiring a universally larger model (Gururangan et al. 2020).
+But specialization buys competence by narrowing the world in which competence is expected. A domain model may be excellent inside its distribution and brittle just outside it. The safer pattern is therefore bounded specialization: define the region in which the smaller model is trusted, monitor for shift, and preserve an escalation path to a broader model or a person.
+The same logic applies to systems optimization. Quantization, pruning, batching, and cache management should not be evaluated only by throughput. An optimization that produces a tiny average accuracy loss can still be harmful if that loss is concentrated in rare high-severity cases. A system can become faster and less efficient in the RADE sense, or faster and inadmissible if the loss pushes a class in 4. Safety evaluation must therefore be stratified by consequence, not only by frequency.
+Evaluation and Reporting Protocol
+Once the unit of analysis moves from model to policy, the evaluation report must change with it. A deployment paper should let a reader reconstruct the operational trade-off: what was automated, what was escalated, what the system spent, what changed after updates, and where the dangerous failures occurred.
+Table 2 gives a minimum reporting set. None of the rows is exotic. Their importance comes from reporting them together.
+End-to-End Evaluation
+Component metrics can be individually strong while the system fails. A router may predict average model preference accurately and still send exactly the wrong high-severity cases to the cheap path. A verifier may have a strong aggregate discrimination score and still miss the small class of errors that triggers irreversible actions. End-to-end evaluation must therefore sample from the deployment distribution and include adversarial, shifted, and high-severity slices.
+Risk-Coverage and Cost-Risk Curves
+Any selective system has a threshold somewhere, even if the threshold is hidden in a prompt or business rule. Reporting risk as a function of coverage reveals whether the system can give up automation gracefully as the required safety level rises. Cost-risk curves play the same role for routing and verification: they show whether an additional model call, retrieval step, or human check buys enough risk reduction to justify its cost.
+Update Stability and Behavioral Drift
+Static evaluation is inadequate when models, indexes, tools, and policies change repeatedly. Each update should be tested against a persistent regression set and a fresh distribution-shift set. For discrete, safety-relevant outcomes, a simple behavioral drift statistic between consecutive versions
+(12)
+where
+Design Trade-offs
+A framework is useful when it clarifies a trade-off, not when it pretends to abolish one.
+Stability and plasticity.
+Fast adaptation is valuable, yet shared-parameter updates can damage unrelated behavior (French 1999; Luo et al. 2023). Separating fast episodic updates from slower consolidation reduces the tension but does not remove it.
+Memory and privacy.
+Persistent memory improves continuity because it preserves information that would otherwise be forgotten. The same persistence creates the exposure risk. Memory extraction results therefore make access policy part of the threat model rather than a user-interface detail (Wang et al. 2025).
+Capability and efficiency.
+A smaller or quantized model reduces resource cost and usually narrows the region in which it should be trusted. The right question is not whether the small model can replace the large one everywhere, but whether the system can recognize the region in which the cheaper path remains inside the declared failure budget.
+Automation and oversight.
+Human review can reduce some failure probabilities while adding delay, labor, and new opportunities for error. A system that sends most requests to people may be safe and economically pointless. The objective is not maximum automation; it is oversight that either earns its cost in net value or is needed to satisfy the constraints, and no more.
+Freshness and attack surface.
+Retrieval and tools provide current information and useful actions by extending the system beyond the model. Every extension also enlarges the dependency graph. Source integrity, retrieval poisoning, tool authorization, and fallback behavior therefore belong in the same evaluation report as answer quality.
+Implications for Research and Standards
+The deployment-first view changes what counts as an informative result.
+For architecture research, parameter count and benchmark score should be joined by active computation, memory footprint, and the risk profile at the chosen operating point. Selective computation becomes especially valuable when it is conditioned not merely on difficulty but on consequence and uncertainty.
+For continual-learning research, improvement on the newest distribution should be reported together with behavior retained from earlier validated versions. Memory systems should state their write, retrieval, retention, and deletion semantics and be tested against extraction attacks.
+For uncertainty research, correlation between confidence and correctness is only an intermediate result. An uncertainty score becomes operationally meaningful when it sends the right cases to the right escalation path at an acceptable coverage and oversight cost. Risk-coverage curves should therefore be interpreted alongside the consequence model of the target deployment.
+For sustainability research, reliability is part of the resource story. A cheap model that causes frequent retries, review, or incidents may consume more resources than a stronger model used selectively. Conversely, a routing-and-verification policy can make frontier capability available without paying for it on every request.
+For standards and certification, the framework suggests questions that are concrete enough to audit: What are the declared failure classes and budgets? Which requests may trigger autonomous action? How fresh must evidence be? Which component owns the decision to abstain? What memory can be written and deleted? What happens when an update changes the answer/escalate policy? These questions are more operationally meaningful than the undifferentiated claim that a model is "safe".
+Ethical Considerations
+RADE is a ledger, and every ledger is kept from someone’s point of view. The formalism in Section Risk-Adjusted Deployment Efficiency does not by itself say whose costs are counted, whose benefits are maximized, or who decides where its lines fall. Left unstated, the default is the operator’s point of view, and that default is where most of the ethical risk lies.
+Whose harm counts.
+If 2. A deployment can then look efficient precisely because the people it harms are cheap to compensate or have no claim at all. We therefore read Risk-Adjusted Deployment Efficiency (a refund issued in error, wasted staff time, a contractual penalty) are operator-side costs chosen because they are easy to price; under this reading they are parts of Risk-Adjusted Deployment Efficiency that a priced class admit a "defensible" common unit strictly: a unit is not defensible merely because a number can be attached to the harm. Where damage falls on people who did not accept the risk, or can be priced only by assumption, the class belongs in
+Who sets the parameters.
+The partition between (Raji et al. 2022), or from the participation of the communities that bear the risk (Birhane et al. 2022). At a minimum, they should be published with their justification, so that the choices behind a favorable score can be contested.
+Averages hide who bears the risk.
+The probabilities (Weidinger et al. 2022). The budgets in Equation 4 should therefore hold when 3 will tend to spend more capability on requests worth more. Differences in speed or convenience may be a legitimate commercial choice; differences in safety are not. The budgets for
+Costs that move rather than disappear.
+Some savings in the ledger are transfers. Abstention costs the operator little, but the unfinished work moves to the user. That is acceptable where users can verify and follow up, as in the research-assistant regime of Section Deployment Regimes and Binding Constraints, and less so where they cannot. Escalation moves work onto human reviewers, whose attention is finite and who tend to over-rely on automated suggestions, an effect observed in experts as well as novices (Parasuraman and Manzey 2010). The oversight-load row of Table 2 exists to keep this labor visible.
+A score is not a license.
+A favorable RADE does not show that a harm is acceptable; it shows that the assumptions about harm have been written down. The framework’s ethical value lies in that disclosure. An explicit ledger can be audited, challenged, and corrected, while an implicit one cannot. Treating the score as a justification rather than a disclosure would fall into a version of what Selbst et al. (2019) call the formalism trap: treating a question that remains contested in its social context as if a formal quantity could settle it.
+Scope and Limitations
+This paper is a conceptual and integrative contribution rather than a new empirical benchmark. RADE does not solve the moral or methodological problem of assigning costs to harm. It makes the problem explicit instead: harms without a defensible common unit are placed in 2. The partition itself, the budgets
+The five deployment regimes are illustrative, not exhaustive. They do not cover every domain, organizational form, or cultural context. The framework also relies on routers, uncertainty estimates, verifiers, and risk labels that can fail under distribution shift. No single gate should therefore be interpreted as proof of safety. High-severity applications still require independent controls and human accountability.
+Finally, resource and latency comparisons depend on hardware and serving assumptions. Empirical applications of RADE should report enough infrastructure detail for the cost terms to be interpreted correctly. The framework is intended to make those assumptions visible, not to hide them behind one universal score.
+Conclusion
+Return to the three requests from the beginning. The meeting note, the changing supplier policy, and the customer action do not deserve the same path merely because all three can be written as prompts. One needs inexpensive language generation. One needs evidence. One needs control.
+That is the broader point. A deployed LLM system is not a model waiting to answer; it is a policy for deciding how much computation, evidence, memory, verification, and human attention a request deserves. RADE formalizes the choice of that policy as a risk-adjusted allocation problem. It asks the system to satisfy its declared safety constraints first and then to maximize the net value of useful work after operational and priced expected failure costs.
+Under this view, scale remains valuable, but its role changes. Frontier capability becomes something to invoke deliberately when its expected reduction in risk or increase in utility justifies the marginal cost. Smaller models, retrieval, memory, tools, verifiers, and human review become complementary instruments rather than competitors in a model leaderboard. The measure of progress is no longer capability per parameter, nor even capability per token. It is the quality of the decisions a system can make about when to spend capability, when to seek evidence, and when to stop.
+References
+Birhane et al. (2022)
+A. Birhane, W. Isaac, V. Prabhakaran, M. Díaz, M. C. Elish, I. Gabriel, and S. Mohamed
+Power to the people? opportunities and challenges for participatory AI.
+In Proceedings of the 2nd ACM Conference on Equity and Access in Algorithms, Mechanisms, and Optimization,
+Cited by: Who sets the parameters..
+Borgeaud et al. (2022)
+S. Borgeaud, A. Mensch, J. Hoffmann, T. Cai, E. Rutherford, K. Millican, G. van den Driessche, J. Lespiau, B. Damoc, A. Clark, et al.
+Improving language models by retrieving from trillions of tokens.
+In Proceedings of the International Conference on Machine Learning (ICML),
+Cited by: Introduction,
+Retrieval and Evidence.
+Carlini et al. (2021)
+N. Carlini, F. Tramer, E. Wallace, M. Jagielski, A. Herbert-Voss, K. Lee, A. Roberts, T. Brown, D. Song, Ú. Erlingsson, et al.
+Extracting training data from large language models.
+In USENIX Security Symposium,
+Cited by: A governance layer between the two..
+Chen et al. (2023a)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: Introduction,
+Risk-Adjusted Deployment Efficiency,
+Severity-Aware Routing.
+Chen et al. (2023b)
+L. Chen, M. Zaharia, and J. Zou
+How is ChatGPT’s behavior changing over time?.
+arXiv preprint arXiv:2307.09009.
+Cited by: Memory, Continual Learning, and Governance.
+Farquhar et al. (2024)
+S. Farquhar, J. Kossen, L. Kuhn, and Y. Gal
+Detecting hallucinations in large language models using semantic entropy.
+Nature 630, pp. 625–630.
+External Links: Document
+Cited by: Introduction,
+Introduction,
+Uncertainty, Abstention, and Escalation.
+Fedus et al. (2022)
+W. Fedus, B. Zoph, and N. Shazeer
+Switch Transformers: scaling to trillion parameter models with simple and efficient sparsity.
+Journal of Machine Learning Research 23 (120), pp. 1–39.
+Cited by: Introduction,
+Severity-Aware Routing.
+French (1999)
+R. M. French
+Catastrophic forgetting in connectionist networks.
+Trends in Cognitive Sciences 3 (4), pp. 128–135.
+Cited by: Stability and plasticity.,
+Memory, Continual Learning, and Governance.
+Gu and Dao (2023)
+A. Gu and T. Dao
+Mamba: linear-time sequence modeling with selective state spaces.
+arXiv preprint arXiv:2312.00752.
+Cited by: Severity-Aware Routing.
+Gururangan et al. (2020)
+S. Gururangan, A. Marasović, S. Swayamdipta, K. Lo, I. Beltagy, D. Downey, and N. A. Smith
+Don’t stop pretraining: adapt language models to domains and tasks.
+In Proceedings of the 58th Annual Meeting of the Association for Computational Linguistics,
+pp. 8342–8360.
+Cited by: Bounded Specialization.
+Hoffmann et al. (2022)
+J. Hoffmann, S. Borgeaud, A. Mensch, E. Buchatskaya, T. Cai, E. Rutherford, D. de Las Casas, L. A. Hendricks, J. Welbl, A. Clark, et al.
+Training compute-optimal large language models.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Cited by: Introduction,
+Bounded Specialization.
+Kaplan et al. (2020)
+J. Kaplan, S. McCandlish, T. Henighan, T. B. Brown, B. Chess, R. Child, S. Gray, A. Radford, J. Wu, and D. Amodei
+Scaling laws for neural language models.
+arXiv preprint arXiv:2001.08361.
+Cited by: Introduction.
+Kirkpatrick et al. (2017)
+J. Kirkpatrick, R. Pascanu, N. Rabinowitz, J. Veness, G. Desjardins, A. A. Rusu, K. Milan, J. Quan, T. Ramalho, A. Grabska-Barwinska, et al.
+Overcoming catastrophic forgetting in neural networks.
+Proceedings of the National Academy of Sciences 114 (13), pp. 3521–3526.
+Cited by: Slow consolidation..
+Kotha et al. (2024)
+S. Kotha, J. M. Springer, and A. Raghunathan
+Understanding catastrophic forgetting in language models via implicit inference.
+International Conference on Learning Representations (ICLR).
+Cited by: Memory, Continual Learning, and Governance.
+Kumaran et al. (2016)
+D. Kumaran, D. Hassabis, and J. L. McClelland
+What learning systems do intelligent agents need? Complementary learning systems theory updated.
+Trends in Cognitive Sciences 20 (7), pp. 512–534.
+Cited by: Memory, Continual Learning, and Governance.
+Kwon et al. (2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP),
+Cited by: Introduction,
+Infrastructure and Safety Margins.
+Leng et al. (2025)
+J. Leng, C. Huang, B. Zhu, and J. Huang
+Taming overconfidence in LLMs: reward calibration in RLHF.
+In International Conference on Learning Representations (ICLR),
+Cited by: Uncertainty, Abstention, and Escalation.
+Leviathan et al. (2023)
+Y. Leviathan, M. Kalman, and Y. Matias
+Fast inference from transformers via speculative decoding.
+arXiv preprint arXiv:2211.17192.
+Cited by: Severity-Aware Routing.
+Lewis et al. (2020)
+P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, H. Küttler, M. Lewis, W. Yih, T. Rocktäschel, S. Riedel, and D. Kiela
+Retrieval-augmented generation for knowledge-intensive NLP tasks.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Cited by: Introduction,
+Retrieval and Evidence.
+Luo et al. (2023)
+Y. Luo, Z. Yang, F. Meng, Y. Li, J. Zhou, and Y. Zhang
+An empirical study of catastrophic forgetting in large language models during continual fine-tuning.
+arXiv preprint arXiv:2308.08747.
+Cited by: Stability and plasticity.,
+Memory, Continual Learning, and Governance.
+McClelland et al. (1995)
+J. L. McClelland, B. L. McNaughton, and R. C. O’Reilly
+Why there are complementary learning systems in the hippocampus and neocortex: insights from the successes and failures of connectionist models of learning and memory.
+Psychological Review 102 (3), pp. 419–457.
+Cited by: Memory, Continual Learning, and Governance.
+Ong et al. (2024)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route LLMs with preference data.
+arXiv preprint arXiv:2406.18665.
+Cited by: Introduction,
+Risk-Adjusted Deployment Efficiency,
+Severity-Aware Routing.
+Packer et al. (2023)
+C. Packer, S. Wooders, K. Lin, V. Fang, S. G. Patil, I. Stoica, and J. E. Gonzalez
+MemGPT: towards LLMs as operating systems.
+arXiv preprint arXiv:2310.08560.
+Cited by: Fast memory..
+Parasuraman and Manzey (2010)
+R. Parasuraman and D. H. Manzey
+Complacency and bias in human use of automation: an attentional integration.
+Human Factors 52 (3), pp. 381–410.
+Cited by: Costs that move rather than disappear..
+Raji et al. (2022)
+I. D. Raji, P. Xu, C. Honigsberg, and D. E. Ho
+Outsider oversight: designing a third party audit ecosystem for AI governance.
+In Proceedings of the 2022 AAAI/ACM Conference on AI, Ethics, and Society,
+Cited by: Who sets the parameters..
+Selbst et al. (2019)
+A. D. Selbst, d. boyd, S. A. Friedler, S. Venkatasubramanian, and J. Vertesi
+Fairness and abstraction in sociotechnical systems.
+In Proceedings of the Conference on Fairness, Accountability, and Transparency,
+pp. 59–68.
+Cited by: A score is not a license..
+Stanford Institute for Human-Centered Artificial Intelligence (2026)
+Stanford Institute for Human-Centered Artificial Intelligence
+The AI index report 2026.
+Note: Stanford University
+External Links: Link
+Cited by: Introduction.
+Wang et al. (2025)
+B. Wang, W. He, S. Zeng, Z. Xiang, Y. Xing, J. Tang, and P. He
+Unveiling privacy risks in LLM agent memory.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 25241–25260.
+External Links: Document
+Cited by: Memory and privacy.,
+A governance layer between the two..
+Weidinger et al. (2022)
+L. Weidinger, J. Uesato, M. Rauh, C. Griffin, P. Huang, J. Mellor, A. Glaese, M. Cheng, B. Balle, A. Kasirzadeh, et al.
+Taxonomy of risks posed by language models.
+In Proceedings of the 2022 ACM Conference on Fairness, Accountability, and Transparency,
+pp. 214–229.
+Cited by: Averages hide who bears the risk..
+Xiong et al. (2024)
+M. Xiong, Z. Hu, X. Lu, Y. Li, J. Fu, J. He, and B. Hooi
+Can LLMs express their uncertainty? An empirical evaluation of confidence elicitation in LLMs.
+In International Conference on Learning Representations (ICLR),
+Cited by: Introduction,
+Uncertainty, Abstention, and Escalation.
+Zenke et al. (2017)
+F. Zenke, B. Poole, and S. Ganguli
+Continual learning through synaptic intelligence.
+In Proceedings of the International Conference on Machine Learning (ICML),
+Cited by: Slow consolidation..
+Zhou et al. (2024)
+L. Zhou, W. Schellaert, F. Martínez-Plumed, Y. Moros-Daval, C. Ferri, and J. Hernández-Orallo
+Larger and more instructable language models become less reliable.
+Nature 634 (8032), pp. 61–68.
+Cited by: Introduction,
+Uncertainty, Abstention, and Escalation.
