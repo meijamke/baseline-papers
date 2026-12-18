@@ -12,6 +12,7 @@
 | **HybridInfer** (2609.30270) | 07-14 | BERTScore-F1（语义相似度） | USD/query（cloud 0.0053） | 总延迟 ms + TTFT | **质量-成本-延迟 3D** | 404 | [notes](notes/2609.30270-HybridInfer.md) |
 | **ProgRouter** (2608.25992) | 08-26 · EMNLP'26 | P(w)∈[0,1]（pass rate/citation） | **GPU 能耗（焦耳 J）** | 执行时间 Γ(秒)（预算/惩罚） | 质量-能耗-时间（约束式近 3D，⚠️agent 多步，非端边云拓扑） | 无 | [notes](notes/2608.25992-ProgRouter.md) |
 | **RLCascadeRouter** (2608.15817) | 08-16 | LLMRouterBench 十任务得分宏平均 | API cost（**单位未定义**） | 未定义 | 质量-成本 2D（⚠️纯云端级联，非端边云） | 无 | [notes](notes/2608.15817-RLCascadeRouter.md) |
+| **BABR** (2612.02027) | 12-01 · AAAI'27 | 正确率（MMLU exact option-letter / HotpotQA exact match，二值） | 轨迹成本=累计模型调用+人工 deferral（A10 等值 GPU-seconds，云端 $ 换算） | 缺失（仅 intro 一句） | 轨迹成本-自动化覆盖率（质量作约束） | ✅官方 | [notes](notes/2612.02027-BABR.md) |
 
 ## 二、Agent 多步路由（step 级，多为质量-成本）
 
@@ -24,18 +25,22 @@
 | **CERA-MoA** (2609.18779) | 09-16 | r_base∈[0,1]（判等/通过率） | 效率=Avg.Tokens+激活 agent 数 | 仅路由开销 11.87ms | 质量-效率 2D | 无 |
 | **CoordRoute** (2611.34161) | 11-25 | satisfaction∈[0,1]（LLM-judge） | FLOPs（含路由/监控） | 明确正交（组件计时） | 满足度-算力 2D（⚠️纯云端服务集群，非 agent 多步） | 无 |
 
-## 三、理论上限
+## 三、理论（上限 + 成本口径形式化/方法论）
 
-| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 |
-|---|---|---|---|---|---|
-| **When Does Combining…** (2606.27288) | accuracy ≤ 1−β（共失败率上限） | dollars-per-correct（OpenRouter metered） | **未讨论** | 质量-成本(美元)，延迟缺 | 有脚本无URL |
+| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 | 笔记 |
+|---|---|---|---|---|---|---|
+| **When Does Combining…** (2606.27288) | accuracy ≤ 1−β（共失败率上限） | dollars-per-correct（OpenRouter metered） | **未讨论** | 质量-成本(美元)，延迟缺 | 有脚本无URL | [notes](notes/2606.27288-When-Does-Combining.md) |
+| **Three Types** (2612.07500) | q_ij∈[0,1] 响应质量（LLMRouterBench 分） | 货币($) 或 估算能耗(J，归一化) | **缺失**（仅报 router decision-time ms） | 质量-成本 2D（MCR/ICR/ACR 三口径） | 无 | [notes](notes/2612.07500-Three-Types.md) |
+| **Smart Model Routing** (2611.15911) | q_i(x)∈[0,1]（偏好分/exact-match/rubric，抽象） | 纯货币 $/token（三档价） | **缺失**（仅 qualitative） | 成本-质量 2D | 无 | [notes](notes/2611.15911-Smart-Routing.md) |
 
 ## 四、工业范式
 
-| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 |
-|---|---|---|---|---|---|
-| **RSI-Router** (2609.34712) | 成功率/reward | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D | 无 |
-| **RouteFM** (2609.37362) | realized quality∈[0,1] | 情节内归一化相对成本 | 未定义 | 质量-相对成本 2D | ✅可跑 |
+| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 | 笔记 |
+|---|---|---|---|---|---|---|
+| **RSI-Router** (2609.34712) | 成功率/reward | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2609.34712-RSI-Router.md) |
+| **RouteFM** (2609.37362) | realized quality∈[0,1] | 情节内归一化相对成本 | 未定义 | 质量-相对成本 2D | ✅可跑 | [notes](notes/2609.37362-RouteFM.md) |
+| **Ballad** (2611.17241) | 任务目标 f_P（arm=上尾分位 q_p(ℓ)） | 纯货币 USD/token（**不进目标**） | **缺失** | 质量-成本 2D（报告） | 无 | [notes](notes/2611.17241-Ballad.md) |
+| **ADP-HT** (2611.05835) | solve∈{0,1}（停机前解决任务数） | 纯货币 $/token（Eq.1 ρ_in·ℓ_in+ρ_out·ℓ_out） | **缺失** | 预算约束最大化解决数 | 无 | [notes](notes/2611.05835-ADP-HT.md) |
 
 ## 五、端边云系统/基础设施（⚠️ 非模型级路由，降级为参考）
 
@@ -52,6 +57,7 @@
 | 论文 | 说明 |
 |---|---|
 | **RouteabilityBench** (2611.34825) · NeurIPS'26 | 路由可行性审计（headroom/tied-best/gap-closure），质量为主、成本=参数代理、延迟缺 |
+| **CodeRouteBench** (2612.10245) | 质量约束成本最优路由基准：quality=二值 acceptability（可替代参考模型），cost=$/token，AIQ=成本-质量前沿归一化面积，延迟缺 |
 
 ## 核心结论（三列口径总结）
 
@@ -61,5 +67,6 @@
 4. **其余级联/RL/agent 多步/工业论文（10 篇）成本=货币/算力（不含延迟）、延迟缺失**，只能作「质量-成本」二维基线；两条前沿都需在 device-router-bench 补测延迟。
 5. **「端端=质量-延迟」显式帕累托无任何论文直接提供**（端端是质量-延迟-成本的真子集，属创新、非差异化）。
 6. 代码可跑：Pro-Router、RouteWeaver、GraphPlanner、RouteFM；其余无公开代码（复现需按公式自实现）。
+7. **批次2 六篇（2611.05835 ADP-HT / 2611.15911 Smart-Routing / 2611.17241 Ballad / 2612.02027 BABR / 2612.07500 Three-Types / 2612.10245 CodeRouteBench）成本=纯货币($/token) 或 算力(GPU-seconds)/能耗(J)，延迟全部缺失**（Ballad 成本甚至不进目标、仅作报告），再次坐实「延迟是文献分水岭」——只能作「质量-成本」二维基线。
 
 > 完整口径辨析见 `成本延迟口径辨析.md`。
