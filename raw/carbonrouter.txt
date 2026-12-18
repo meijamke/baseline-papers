@@ -1,0 +1,510 @@
+Context Is Not Free: Carbon-Aware LLM Routing for Multi-Turn LLM Web Services across Geo-Distributed Data Centers
+Xiaoyang Zhang
+Affiliation: Nanyang Technological University
+,
+Yuejun Yan
+Affiliation: Alibaba Group
+,
+Qingang Zhang
+Affiliation: Nanyang Technological University
+and
+Yonggang Wen
+Affiliation: Nanyang Technological University
+© acmcopyright
+Abstract.
+The sustainability of the Web has drawn growing attention, as large language model (LLM)-based web services leave a substantial carbon footprint. These services typically run in geo-distributed data centers whose grid carbon intensity varies across regions and over time, so routing each query to a cleaner region or a smaller model can reduce emissions. A conversation, however, is a stateful web session: each turn reuses the key–value (KV) cache of its history, which resides only where earlier turns were served. Serving a turn on another deployment requires recomputing this history, whose carbon cost grows with the conversation and can outweigh the saving of the move. Existing carbon-aware LLM routers treat a conversation’s queries as independent and ignore this cost. We present CarbonRouter, an online framework that jointly selects the model, GPU type, and region for each query to minimize carbon emissions. CarbonRouter introduces a cache-aware carbon cost model, which charges history recomputation to every candidate deployment using cached-token counts from the serving backends, and uses a lightweight gate that keeps a session on its cached deployment when it would likely move back at the next turn and rebuild its history again. We evaluate CarbonRouter in trace-driven experiments on two real-world conversation datasets with five LLMs, three GPU types, and four regions, where it achieves the lowest carbon of all policies. CarbonRouter reduces CO2 by 16.1% on average relative to FairCarbon, a state-of-the-art carbon-aware router with the same action space, while also improving predicted answer quality and estimated latency. Moreover, the saving rises further to 23.1% for sessions longer than 30 turns.
+Keywords: Sustainability of Web, Carbon-aware Computing, LLM Routing
+1. Introduction
+Large language model (LLM)-based web services, such as chat assistants, AI search engines, and coding assistants, now answer users through web interfaces and APIs, and every turn of a conversation is a web request that runs inference in a data center (Jegham et al., 2025). Meanwhile, as platforms increasingly rely on LLMs as the front end of user interaction, the carbon footprint of model inference has drawn growing attention (Jegham et al., 2025; International Energy Agency, 2025). Like other large Web services, an LLM-based web service typically runs in several geo-distributed data centers and routes each request among them (Liu et al., 2011). This routing can cut operational carbon in two ways: serve a query with less energy (on a smaller model that is good enough or on a more efficient GPU), or in a region whose grid is currently cleaner, since grid carbon intensity differs across regions and changes within minutes.
+Moving a query is not free. Most traffic of LLM-based web services consists of multi-turn conversations, and a conversation is a stateful web session. A turn is served with the key–value (KV) cache of the conversation history, which resides only on deployments that served earlier turns, until the serving backend evicts it (Kwon et al., 2023; Gao et al., 2024). Switching to a cleaner region, a smaller model, or a more efficient GPU saves carbon, but the new deployment must recompute the history. Histories are often long: 40.3% of queries in the ShareGPT dataset (anon8231489123, 2023) carry at least 4K history tokens, and for them a cache miss more than triples the emissions of a query (Section 2.2). The longer the conversation, the larger the carbon advantage a switch needs, a property we call context-induced carbon stickiness. With 4K history tokens, for example, the new region must be 68% cleaner than the current one (Section 2.3). This trade-off is challenging. The lowest-carbon combination of model, GPU, and region changes from turn to turn as queries need models of different sizes and the cleanest region shifts. Whether a switch pays off depends on an uncertain future: how many turns remain, what they need, and how each placement changes the cache state and regional capacity that later queries of all sessions face.
+Recent work has begun to address the environmental sustainability of LLM routing, that is, to reduce the carbon footprint of serving each query. Carbon-aware LLM routers choose a model and a region for every query (Li et al., 2026; Sheshanarayana et al., 2026; More et al., 2026), but they treat the queries of a conversation as independent and therefore do not make this trade-off. This leaves a gap: no carbon-aware LLM router for interactive queries prices the carbon of the history recomputation that a deployment would incur. A deployment without the session’s cache thus looks as cheap as if the history were free, and no router can decide online for each incoming query whether leaving the cache pays off in carbon.
+We present CarbonRouter11
+1
+We open-source CarbonRouter at https://anonymous.4open.science/r/carbonrouter-artifact-00C6/., an online routing framework that jointly selects the model, GPU type, and region for each query of a multi-turn conversation to minimize carbon emissions under quality and latency constraints. CarbonRouter combines the predicted quality of each model, the energy and latency profile of each model–GPU pair, the real-time carbon intensity of each region, and the KV-cache state of each deployment in a cache-aware carbon cost model, which charges every candidate deployment for recomputing the part of the history it does not cache. Its routing algorithm, Carbon- and Cache-Aware Routing (CCAR), selects the feasible deployment with the lowest estimated carbon under this cost, so a session leaves its cache only when a cleaner region, a smaller model, or a more efficient GPU outweighs the history it rebuilds. A lightweight learned gate additionally keeps a session on its cached deployment when the proposed switch is likely to be reversed at the next turn. CarbonRouter sits at the request-routing layer of an LLM-based web service, between the web gateway and the serving backends in each region, and replaces only the routing policy of this layer. It is therefore easy to deploy: its inputs come from carbon intensity APIs, offline profiles, and the prefix caches that serving engines already keep, and the models, inference engines, and clients stay unchanged.
+We evaluate CarbonRouter in trace-driven simulation on real conversations from ShareChat (Yan et al., 2025) and ShareGPT (anon8231489123, 2023), with five LLMs from 1B to 70B parameters, three GPU types, and four regions whose real-world five-minute carbon intensity comes from Electricity Maps (Electricity Maps, 2026). The baselines cover each class of prior work: session affinity with and without carbon-aware placement, and two of the latest carbon-aware LLM routers, GAR (Sheshanarayana et al., 2026) and FairCarbon (Li et al., 2026). CarbonRouter achieves the lowest carbon of all policies. Relative to FairCarbon, it reduces CO2 by 16.1% on average over the two datasets while increasing mean predicted quality, because it breaks the cache less often: CarbonRouter and FairCarbon both serve about 57% of the ShareChat queries in the cleanest region, but CarbonRouter cuts the share of history tokens it recomputes from 27.7% to 9.4%. Consistent with carbon stickiness, the saving grows with the number of turns, to 23.1% for sessions longer than 30 turns.
+Our contributions are as follows:
+•
+We analyze grid carbon intensity and real conversations, and show that KV-cache locality changes carbon-aware routing for multi-turn LLM-based web services.
+•
+We propose CarbonRouter, a carbon- and cache-aware routing framework that jointly selects the model, GPU type, and region for each query, with a routing algorithm, CCAR, that prices history recomputation and avoids switches likely to be reversed.
+•
+We evaluate CarbonRouter with trace-driven experiments on real-world datasets against baselines that include the latest carbon-aware LLM routers, with analyses of conversation length, ablation, and sensitivity.
+2. Carbon and KV-Cache Analysis
+This section motivates CarbonRouter with two factors that a carbon-aware router for multi-turn LLM-based web services must weigh. The first is the grid carbon intensity of the regions it can route to. The second is the cost of recomputing a conversation’s history when a query leaves its KV cache, and of how they interact. Our study seeks to answer three questions.
+(1)
+How much does grid carbon intensity differ across regions and change over time, and is the difference large enough to warrant routing LLM queries across regions?
+(2)
+How much does a KV-cache miss add to the carbon emissions of a query in real multi-turn conversations?
+(3)
+Given this cost, when does moving a session to a cleaner deployment reduce emissions?
+2.1. Carbon Intensity across Regions and Time
+To quantify the opportunity, we use two carbon intensity datasets: the 2024 annual mean of 21 countries and areas from Ember (Ember and Our World in Data, 2026), and the five-minute intensity of the four regions used in our evaluation, Austria (AT), Great Britain (GB), Belgium (BE), and California (US-CAL-CISO), in 2025 from Electricity Maps (Electricity Maps, 2026).
+Figure 1(a) shows that annual grid carbon intensity spans a 2e/kWh in India to 35 gCO2e/kWh in Switzerland. The intensity also changes within hours. Figure 1(b) shows a
+Key Takeaways. Grid carbon intensity differs by an order of magnitude across regions and changes within hours, so routing LLM queries to low-carbon regions can reduce emissions. Because the cleanest region changes over time, the router must choose the region online, per query, using real-time carbon intensity.
+2.2. Carbon Cost of a KV-Cache Miss
+A turn of a conversation is served with the KV cache of its history. This cache resides only on deployments that served earlier turns, and only until the backend evicts it; any other deployment must prefill the history again. To measure the carbon cost of this recomputation, we analyze random 2,000 ShareGPT sessions with the Mistral-7B–A100 profile and the default energy ratios of Section 4.1. Because a query’s emissions are its energy times the carbon intensity of its region, the relative increase from a miss on the same deployment does not depend on the carbon intensity.
+Conversation histories are long. Figure 2(a) shows that 40.3% of queries carry at least 4K history tokens and 24.4% at least 8K. Rebuilding such a history dominates the carbon cost of a query: a cache miss raises the emissions of a query by a median of 126% for 2K–4K history tokens, 231% for 4K–8K, and 632% beyond 8K, and adds up to 2.5 s of prefill latency (Figure 2(b)).
+Key Takeaways. In multi-turn conversations, recomputing the history after a cache miss can emit several times more carbon than the query itself. A carbon-aware router that ignores this cost misjudges the carbon of every deployment that does not hold the session’s cache, so it must charge recomputation on every cache miss.
+2.3. When Does Switching Pay Off?
+Consider a session whose cache resides in region
+(1)
+The recomputation in context-induced carbon stickiness. Under our default energy ratios, 2(c)). Note that this single-turn analysis shows the trend rather than the exact threshold.
+Key Takeaways. The cleanest region is not necessarily the best choice for a conversation. The router must weigh each deployment’s carbon intensity against the history recomputation it causes.
+3. CarbonRouter Design
+3.1. Overview
+CarbonRouter is a carbon-aware and cache-aware online routing framework for multi-turn LLM-based web services. For each query, CarbonRouter jointly selects a model, a GPU type, and a region to minimize carbon emissions under quality and latency constraints. Figure 3 shows its architecture. When a query arrives, (i) the quality predictor estimates the response quality of each candidate model; (ii) the cost model estimates the energy, latency, and carbon emissions of every available deployment, using the energy and latency profile of each model–GPU pair and the current carbon intensity of each region from a carbon intensity API; (iii) the router selects the feasible deployment with the lowest estimated carbon, including the recomputation of uncached history, and a lightweight gate may keep the session on its cached deployment instead; and (iv) the session-state tracker records each turn’s deployment and completion time and, at dispatch, obtains from the backends the number of history tokens cached on every candidate deployment. The profiles and the carbon intensity API are external inputs: an operator can plug in measured profiles or another carbon intensity provider.
+Deployability. CarbonRouter can be deployed without changing the existing serving stack. It is a routing policy at the request-routing layer, between the web gateway and the serving backends in each region, so the models, inference engines, and clients stay as they are. Its inputs are already available: carbon intensity comes from public APIs (Electricity Maps, 2026), energy and latency profiles are measured or estimated offline, and the cached history of each session is state that serving engines already keep for prefix reuse. The router need not query the serving engines for it on the critical path: the session-state tracker already records where and when each turn ran, so the router can track the history cached on each deployment locally from the TTL and from eviction notices that the engines send asynchronously, as cache-aware load balancers do (Srivatsa et al., 2025; Xia et al., 2026). Because chat APIs commonly resend the full conversation with every request, the router also needs no new client state.
+3.2. System Model
+CarbonRouter serves a set
+(2)
+where
+KV caches are managed by the existing serving backend of each data center. The cache produced at a turn stays on the deployment that served it until its time-to-live (Liu et al., 2026), or until the backend evicts it in least-recently-used (LRU) order under memory pressure (Kwon et al., 2023; Zheng et al., 2024). The backend reports the cache state to the router.
+3.3. Quality Prediction and Model Filtering
+A quality predictor estimates the expected quality
+(3)
+The set is never empty, because the best candidate always qualifies, and it adapts to query difficulty: a small model is admitted only when it answers the query nearly as well as the best candidate.
+3.4. Carbon Cost Model
+For candidate model
+The profile of each model–GPU pair
+(4)
+which charges the cached part of the history at the cached-input rate and recomputes the rest. We write
+With the regional carbon intensity 2e/kWh reported by the carbon intensity API, the estimated emissions are
+(5)
+using the intensity at dispatch for the whole request. We write
+3.5. Latency Model
+CarbonRouter estimates the time to first token (TTFT) from the profile’s prefill throughput 4), the TTFT of candidate
+(6)
+It thus approximates TTFT by prefill execution time alone and excludes network transmission, queueing, scheduling, cache lookup, and first-token decoding, so it is a compute-side estimate rather than the end-to-end latency perceived by users. The model also neglects the variation of throughput with context length and concurrent load.
+3.6. Constraints and Optimization Goal
+Queries from different sessions arrive online and interleave. At
+(7)
+where feasible. If no deployment meets the TTFT bound but some meet every other constraint, typically because every deployment without the session’s cache would have to recompute a long history, the router serves the query best-effort on the deployments with the shortest estimated TTFT rather than rejecting the turn.
+3.7. Routing Algorithm
+Solving this online routing problem exactly is impractical for three reasons. First, the router must decide without knowing the future: whether keeping a session’s cache pays off depends on how many turns remain, when they arrive, how carbon intensity evolves, and whether the backend keeps the cache, and none of this is known at dispatch. Second, decisions are coupled. Within a session, each action determines where the next turn finds the cache; across sessions, routing one session to a deployment uses capacity and KV memory that other sessions may need and can evict their caches. Third, the router sits on the critical path of every query, so its decision adds directly to the TTFT and must take negligible time; routers for web LLM services keep this overhead below a millisecond (Li et al., 2026).
+CarbonRouter therefore routes each query with Carbon- and Cache-Aware Routing (CCAR), a fast per-query algorithm whose core is cache-aware selection: every candidate is charged the recomputation of the history it does not cache, so a session leaves its cache only when a cleaner region or a smaller model outweighs the rebuild. A lightweight learned gate covers the one effect this misses, the next turn.
+As shown in Algorithm 1, for each query 3.6 when needed; if none remains, the query is rejected. It then computes the estimated emissions
+The gate acts only at a switch opportunity, where (Chen and Guestrin, 2016), estimates the carbon saved by staying over the current and next turn,
+CCAR runs in time linear in the number of available deployments, and the gate adds at most one predictor call. Like other per-query routers for web services (Li et al., 2026), it thus trades global optimality for responsiveness and adds negligible latency to each turn.
+4. Evaluation
+We evaluate our proposed routing framework CarbonRouter, which combines carbon-aware and cache-aware routing, using real-world workloads and trace-driven simulation with an analytical energy and latency model.
+4.1. Experimental Setup
+Workloads and arrivals.
+We use two real-world LLM conversation datasets, ShareChat (Yan et al., 2025) and ShareGPT (anon8231489123, 2023), to evaluate our CarbonRouter framework. The queries follow the multi-turn chat arrival model of UniCache (Ouyang et al., 2026). A query that arrives before its predecessor completes waits for it. All policies share the same arrivals.
+Models and GPUs. Five instruction-tuned models (Gemma-3-1B, Llama-3.2-3B, Gemma-3-4B, Mistral-7B-v0.2, and Llama-3.1-70B) run on A10, A100-40GB, and H100-SXM in each of four regions, giving 60 deployments. Each model runs on one GPU except Llama-3.1-70B, which uses eight A10, eight A100-40GB, or four H100 GPUs. These counts divide its attention heads, as tensor parallelism requires, and leave 32–147 GB for the KV cache after its 141 GB of 16-bit weights (Appendix A). Quality predictions come from the released R2-Router predictors (Xue et al., 2026; UCF-ML-Research, 2026), which score every model once per query from the current query and recent context.
+Energy and latency profiles. The energy and latency profiles are a pluggable component of CarbonRouter (Figure 3), so an operator can load measured profiles of its own deployments. In our evaluation, they come from an analytical model built from published data rather than from measurements (Appendix A). Scaling all energy coefficients by a common factor does not change which candidate has the lowest estimated carbon, so routing depends only on the relative energy of deployments and on the ratios (OpenAI, 2026; Anthropic, 2026; Google, 2026), following AgentDecarbonizer (Yan et al., 2026). Measurements agree: a cached input token costs 0.045–0.084 of an uncached one (Cho et al., 2026), and output-to-input energy ratios are about 3–8 under batched serving (Wu et al., 2026; Caravaca et al., 2025).
+Carbon intensity signals. We use five-minute life-cycle carbon intensity from Electricity Maps (Electricity Maps, 2026) for AT, GB, BE, and US-CAL-CISO in 2025. Each query uses the latest value at or before its dispatch time.
+Constraints and cache. We use 3.6, and each model’s context limit. A KV cache stays on its deployment for at most 30 minutes after its turn completes, unless the emulated backend evicts it earlier (below).
+Emulated backend. Without real geo-distributed data centers, we cannot observe what their backends would report, so we emulate availability and caching in the replay, as prior trace-driven studies of geographical load balancing emulate capacity (Liu et al., 2011; Sukprasert et al., 2024; Li et al., 2024; Bernhard and Yardimci, 2026). Each region holds at most (Kwon et al., 2023; Zheng et al., 2024), and reports the remaining cached history 4.5. Each region’s capacity is split equally across its three GPU types
+Baselines. We compare CarbonRouter against four baselines. (i) Session-Affinity keeps each session on one deployment while it remains feasible; it is cache-aware but carbon-agnostic and serves as the reference for all ratios. (ii) Carbon-Affinity chooses the lowest-carbon feasible deployment when a session starts and keeps the session there while its cache remains valid and the deployment remains feasible, so it considers carbon only when it places a session. (iii) GAR† adapts GAR (Sheshanarayana et al., 2026), a recent carbon-aware LLM router, to choose the lowest-carbon model and GPU within one fixed region; it is carbon-aware but cache-oblivious. (iv) FairCarbon (Li et al., 2026), a recent carbon-aware LLM router for web services, chooses the lowest-carbon deployment across all regions. We omit its fairness term, which balances model capacity across user groups and requires group labels that our traces lack.
+Metrics. We report (i) total operational CO2, (ii) the mean predicted quality of the selected models, and (iii) the 95th-percentile TTFT estimated by the latency model of Section 3.5.
+4.2. Overall Performance
+Table 1 shows the overall performance of CarbonRouter compared to other baselines. CarbonRouter achieves the lowest CO2 of all methods on both datasets. Overall, it reduces CO2 by 16.1–54.3% on average relative to the four baselines. More specifically, CarbonRouter reduces CO2 by 54.3% relative to Session-Affinity, by 21.3% relative to Carbon-Affinity, by 29.1% relative to GAR†, and by 16.1% relative to the SOTA baseline FairCarbon.
+Where the saving comes from. GAR† and FairCarbon both ignore the cache, but FairCarbon emits 13.4% less CO2 than GAR†, which isolates the benefit of routing across regions. Both move sessions between small and large models from turn to turn and recompute more than a quarter of the history tokens (28.6% and 27.7% on ShareChat). CarbonRouter avoids most of this recomputation. It serves the same share of queries in the cleanest region as FairCarbon (57% on ShareChat and 67% on ShareGPT), so its saving over FairCarbon comes from breaking the cache less often: it switches deployments 5.58 times per ShareChat session instead of 7.14, and the share of history tokens it recomputes falls from 27.7% to 9.4% (from 25.5% to 10.0% on ShareGPT). Carbon-Affinity fails in the opposite way. It serves as many queries in the cleanest region as FairCarbon (57.5% on ShareChat) and recomputes only 2.9% of the history tokens, but a session that moves to Llama-3.1-70B after a hard query stays there, so 87.5% of its ShareChat queries run on the 70B model and it emits more CO2 than FairCarbon on both datasets. CarbonRouter avoids both failures because it leaves the cache only when a cleaner region or a smaller model outweighs the recomputation.
+Quality. Session-Affinity has the highest quality, but as a side effect of over-provisioning: it re-binds almost only when the bound model fails the quality requirement, so a session moves to a larger model after a hard query and rarely returns, and 90.0% of ShareChat queries (82.0% on ShareGPT) run on Llama-3.1-70B. Carbon-Affinity reaches almost the same quality for the same reason. Compared with Session-Affinity, CarbonRouter lowers mean predicted quality by only 2.1% while reducing CO2 by 54.3% on average. CarbonRouter’s mean predicted quality also exceeds FairCarbon’s on both datasets, because pricing the cache keeps a session on its cached large model instead of moving it to a small one for a single easy turn.
+Latency. Because it recomputes less history, CarbonRouter also has a lower estimated TTFT than the cache-oblivious routers. Its estimated P95 TTFT is 0.52 s on ShareChat, against 1.72 s for GAR† and 1.67 s for FairCarbon (0.20 s against 0.56 s and 0.53 s on ShareGPT), and only 0.18% of its ShareChat queries are served best-effort above the 5 s bound, against 0.76% for FairCarbon. Session-Affinity and Carbon-Affinity have the lowest TTFT because they rarely leave their cache, at 2.16 and 1.27 times the CO2 of CarbonRouter on ShareChat.
+4.3. Effect of Session Turns
+Figure 4 compares FairCarbon and CarbonRouter on ShareChat for sessions longer than 5, 10, 20, and 30 turns, using the same setting and sessions as Table 1. Each group includes all sessions above its threshold. ShareGPT shows the same trends with fewer sessions of many turns.
+Savings grow with the number of turns. CarbonRouter’s CO2 saving over FairCarbon rises from 15.3% for sessions longer than 5 turns to 16.6%, 19.8%, and 23.1% for sessions longer than 10, 20, and 30 turns (Figure 4(a)). This is context-induced carbon stickiness (Section 2.3) at work: the longer the history, the more a cache-breaking switch costs.
+Mechanism. FairCarbon decides each query independently, so its cache reuse does not improve as sessions have more turns: its hit rate stays between 58.7% and 60.7% (Figure 4(b)). Its switches per session grow from 7.8 to 22.4 (Figure 4(c)), and because each switch rebuilds a longer history in sessions with more turns, its recomputation energy per query grows from 129 to 205 mWh (Figure 4(d)). CarbonRouter prices these rebuilds, and its gate blocks the switches whose next-turn cost outweighs their current saving. For sessions longer than 30 turns, it raises the hit rate from 60.7% to 73.7%, reduces switches per session by 33% (from 22.4 to 14.9), and cuts recomputation energy per query by 70% (from 205 to 61 mWh). CarbonRouter’s recomputation energy per query stays between 54 and 61 mWh across all groups, even though a miss costs more in sessions with more turns: the share of its turns that miss at least part of the cache falls from 32.1% to 26.3%, and 58.8% of these misses in sessions longer than 30 turns occur in the first half of the session, while the history is still short, against 50.0% for FairCarbon.
+4.4. Ablation Study
+To quantify the contribution of cache pricing and the gate, we evaluate two variants of CarbonRouter in the setting of Table 1. w/o Gate disables the gate but keeps cache pricing. w/o Pricing keeps the gate but drops the recomputation term from the carbon estimate, so the proposal ignores the cache, and retrains the gate on this proposal. Table 2 reports the results.
+Cache awareness. Both cache mechanisms reduce carbon and latency. Without pricing, CO2 rises by 8.9%. The proposal no longer charges recomputation and proposes many switches whose recomputation exceeds their saving. The gate can only veto them, so it also blocks switches to smaller models that would save carbon, and more queries stay on the large model, which raises energy (Table 2). Removing the gate raises CO2 by only 3.5% but the estimated P95 TTFT by 71.4%, much more than removing pricing does (Table 2), because a switch reversed at the next turn recomputes the history twice.
+Session length. The gate becomes increasingly important as conversations grow longer. Removing the gate raises CO2 by 3.5% over all sessions but by 7.3% for sessions longer than 30 turns, twice as much (Figure 5(a)), whereas the effect of removing pricing grows only from 8.9% to 11.7%. In a long session, a reversed switch recomputes a long history twice, so the gate intervenes more often and saves more: it blocks 4.1 switches per session longer than 30 turns, against 0.7 over all sessions (Figure 5(c)), and keeps the estimated P95 TTFT between 0.52 s and 0.61 s in every group, whereas without the gate it grows from 0.89 s to 1.47 s for sessions longer than 30 turns and exceeds that without pricing in every group (Figure 5(b)).
+Overall, both components are necessary. Pricing contributes more to the carbon saving and the gate more to the latency: pricing prevents switches whose recomputation exceeds their saving, and the gate prevents switches that the next turn would reverse.
+4.5. Sensitivity Analysis
+Two energy ratios, the cache discount 4.1). The regional capacity 3 and 4), and the saving is largest when a cache miss costs much more than a hit and when the cleanest region has spare capacity.
+Energy ratios. Current LLM APIs price a cached input token at 2.5–10% of a regular input token and an output token at 5–8 times an input token (OpenAI, 2026; Anthropic, 2026; Google, 2026). We therefore vary 3). The saving is largest at 2.3: a smaller
+Regional capacity and quality requirement. We vary 4): at
+5. Related Work
+Carbon-aware computing cuts operational carbon by exploiting the temporal and spatial variation of grid carbon intensity. Temporal shifting delays flexible work to cleaner hours (Radovanović et al., 2023; Wiesner et al., 2021) or scales it with the carbon signal (Hanafy et al., 2023), and spatial shifting moves load across data centers through geographical load balancing (Liu et al., 2011; Li et al., 2024), whose benefit simple policies largely capture (Sukprasert et al., 2024). These systems treat the workload as fixed and assume that it is deferrable or stateless, so moving it costs little.
+Recent work brings these ideas to LLM inference but keeps the model fixed. Bernhard and Yardimci (Bernhard and Yardimci, 2026) send each query to the currently cleanest region. AgentDecarbonizer (Yan et al., 2026) migrates agent tasks between grids and charges a recomputation penalty for the lost cache, but it plans each task offline from its estimated duration, whereas a chat turn must be served on arrival and the length of a conversation is unknown. GreenCache (Tian et al., 2026) sizes the KV cache of one deployment by carbon but does not move requests. Independently of carbon, cache-aware LLM serving systems schedule a query on the instance that holds its KV cache, within a cluster (Srivatsa et al., 2025) or across regions (Xia et al., 2026; Toniolo et al., 2026), to reduce latency.
+LLM routing changes the computation itself by choosing a model for each query, trading answer quality against cost (Chen et al., 2024; Ding et al., 2024; Ong et al., 2025; Xue et al., 2026). Carbon-aware LLM routers make this choice by carbon. GAR (Sheshanarayana et al., 2026) picks the lowest-carbon model under accuracy and latency constraints, CEDAR (More et al., 2026) routes agentic requests across regions and models, and FairCarbon (Li et al., 2026) jointly selects the model, GPU, and region while balancing carbon, quality, and regional fairness. These routers treat the queries of a conversation as independent and do not price the recomputation caused by leaving a cache. CarbonRouter additionally prices the cache miss of every candidate deployment (Table 5). We use GAR and FairCarbon as baselines (Section 4.1) but not CEDAR, which in our setting, without deferral or monetary cost, makes the same cache-oblivious choice per request as FairCarbon over a smaller action space.
+6. Limitations
+Our evaluation is trace-driven simulation: energy and prefill latency come from an analytical model built from published data rather than from measurements on our own hardware, and answer quality is predicted rather than judged. CarbonRouter’s decisions depend only on the ratios between energy coefficients, and its saving persists across the ranges we test, but validating the cost model against measured hit and miss energy on production serving engines remains future work, as does modeling network latency, queueing, and cross-region KV-cache transfer.
+7. Conclusion
+In this paper, we studied carbon-aware routing of multi-turn conversations in LLM-based web services, where moving a turn to a cleaner region or a smaller model forces its history to be recomputed. We showed that a cache miss can more than triple the emissions of a query with a long history. We developed CarbonRouter, which prices history recomputation for every candidate deployment and uses a lightweight gate to avoid switches likely to be reversed. On two real-world datasets, it reduces CO2 by 16.1% on average relative to FairCarbon and by 23.1% for sessions longer than 30 turns, while improving predicted quality and estimated latency.
+References
+anon8231489123 (2023)
+anon8231489123.
+2023.
+ShareGPT_Vicuna_unfiltered: HTML-Cleaned Raw
+Conversations.
+Hugging Face Datasets.
+https://huggingface.co/datasets/anon8231489123/ShareGPT_Vicuna_unfiltered
+Unsplit HTML-cleaned raw files, parts 1 and 2; revision 192ab2185289;
+accessed September 14, 2026.
+Antepara et al. (2025)
+Oscar Antepara, Zhengji
+Zhao, Brian Austin, Nan Ding,
+Leonid Oliker, Nicholas J. Wright, and
+Samuel Williams. 2025.
+Benchmark-driven Models for Energy Analysis and
+Attribution of GPU-Accelerated Supercomputing. In
+Proceedings of the International Conference for
+High Performance Computing, Networking, Storage and Analysis (SC ’25).
+St Louis, MO, USA.
+doi:10.1145/3712285.3759815
+Anthropic (2026)
+Anthropic.
+2026.
+Claude API Pricing.
+https://platform.claude.com/docs/en/about-claude/pricing.
+Accessed: 2026-10-16.
+Bernhard and Yardimci (2026)
+Aleks Bernhard and
+Arif Baran Yardimci. 2026.
+Routing LLM Inference to the Cleanest Grid in Real
+Time.
+arXiv:2608.06188
+https://arxiv.org/abs/2608.06188
+Caravaca et al. (2025)
+Francisco Caravaca,
+Ángel Cuevas, and Rubén
+Cuevas. 2025.
+From Prompts to Power: Measuring the Energy Footprint
+of LLM Inference.
+arXiv:2511.05597 [cs.AI]
+doi:10.48550/arXiv.2511.05597
+Chen et al. (2024)
+Lingjiao Chen, Matei
+Zaharia, and James Zou.
+2024.
+FrugalGPT: How to Use Large Language Models While
+Reducing Cost and Improving Performance.
+Transactions on Machine Learning Research
+(2024).
+https://openreview.net/forum?id=cSimKw5p6R
+Chen and Guestrin (2016)
+Tianqi Chen and Carlos
+Guestrin. 2016.
+XGBoost: A Scalable Tree Boosting System. In
+Proceedings of the 22nd ACM SIGKDD International
+Conference on Knowledge Discovery and Data Mining (KDD).
+785–794.
+doi:10.1145/2939672.2939785
+Cho et al. (2026)
+Seunghyuk Cho, Sunghyun
+Choi, Jaeseung Heo, Youngbin Choi,
+Saemi Moon, MoonJeong Park, and
+Dongwoo Kim. 2026.
+Long Live the Librarian! A Persistent Search
+Sub-Agent for Energy-Efficient Multi-Agent Software Engineering Systems.
+arXiv:2605.27787 [cs.MA]
+doi:10.48550/arXiv.2605.27787
+Accepted to EMNLP 2026 (Main Conference).
+Ding et al. (2024)
+Dujian Ding, Ankur
+Mallick, Chi Wang, Robert Sim,
+Subhabrata Mukherjee, Victor Rühle,
+Laks V. S. Lakshmanan, and Ahmed Hassan
+Awadallah. 2024.
+Hybrid LLM: Cost-Efficient and Quality-Aware
+Query Routing. In International Conference on
+Learning Representations (ICLR).
+Electricity Maps (2026)
+Electricity Maps.
+2026.
+Electricity Maps API: Carbon Intensity Data.
+Web API.
+https://www.electricitymaps.com
+Five-minute life-cycle carbon intensity for AT, GB, BE, and
+US-CAL-CISO; data retrieved February 10, 2026.
+Ember and Our World in Data (2026)
+Ember and Our World
+in Data. 2026.
+Lifecycle Carbon Intensity of Electricity
+Generation.
+Our World in Data.
+https://ourworldindata.org/grapher/carbon-intensity-electricity
+Ember data processed by Our World in Data; data version 2026-06-30;
+indicator 1295504; downloaded September 14, 2026.
+Gao et al. (2024)
+Bin Gao, Zhuomin He,
+Puru Sharma, Qingxuan Kang,
+Djordje Jevdjic, Junbo Deng,
+Xingkun Yang, Zhou Yu, and
+Pengfei Zuo. 2024.
+Cost-Efficient Large Language Model Serving for
+Multi-turn Conversations with CachedAttention. In
+Proceedings of the 2024 USENIX Annual Technical
+Conference (USENIX ATC).
+Golden et al. (2026)
+Alicia Golden, Carole-Jean
+Wu, Gu-Yeon Wei, and David Brooks.
+2026.
+The xPU-athalon: Quantifying the Competition of
+AI Acceleration.
+arXiv:2604.10852 [cs.AR]
+doi:10.48550/arXiv.2604.10852
+Accepted to ISPASS 2026.
+Google (2026)
+Google. 2026.
+Gemini API Pricing.
+https://ai.google.dev/gemini-api/docs/pricing.
+Accessed: 2026-10-16.
+Hanafy et al. (2023)
+Walid A. Hanafy, Qianlin
+Liang, Noman Bashir, David Irwin, and
+Prashant Shenoy. 2023.
+CarbonScaler: Leveraging Cloud Workload
+Elasticity for Optimizing Carbon-Efficiency.
+Proceedings of the ACM on Measurement and
+Analysis of Computing Systems 7, 3
+(2023), 1–28.
+doi:10.1145/3626788
+International Energy Agency (2025)
+International Energy Agency.
+2025.
+Energy and AI.
+Technical Report.
+International Energy Agency, Paris.
+https://www.iea.org/reports/energy-and-ai
+Jegham et al. (2025)
+Nidhal Jegham, Marwan
+Abdelatti, Chan Young Koh, Lassad
+Elmoubarki, and Abdeltawab Hendawi.
+2025.
+How Hungry is AI? Benchmarking Energy, Water, and
+Carbon Footprint of LLM Inference.
+arXiv:2505.09598 [cs.CY]
+doi:10.48550/arXiv.2505.09598
+Kwon et al. (2023)
+Woosuk Kwon, Zhuohan Li,
+Siyuan Zhuang, Ying Sheng,
+Lianmin Zheng, Cody Hao Yu,
+Joseph E. Gonzalez, Hao Zhang, and
+Ion Stoica. 2023.
+Efficient Memory Management for Large Language
+Model Serving with PagedAttention. In
+Proceedings of the 29th Symposium on Operating
+Systems Principles (SOSP).
+Li et al. (2024)
+Pengfei Li, Jianyi Yang,
+Adam Wierman, and Shaolei Ren.
+2024.
+Towards Environmentally Equitable AI via
+Geographical Load Balancing. In Proceedings of the
+15th ACM International Conference on Future and Sustainable Energy Systems
+(e-Energy).
+Li et al. (2026)
+Tingting Li, Ziming Zhao,
+Zhaoxuan Li, Xiaofei Yue, and
+Jiongchi Yu. 2026.
+Fair and Carbon-Aware LLM Routing for Web
+Services. In Proceedings of the ACM Web Conference
+2026 (WWW ’26). Dubai, United Arab Emirates.
+Liu et al. (2026)
+Yuhan Liu, Yuyang Huang,
+Jiayi Yao, Shaoting Feng,
+Zhuohan Gu, Kuntai Du,
+Hanchen Li, Yihua Cheng,
+Junchen Jiang, Shan Lu, et al.
+2026.
+DroidSpeak: KV Cache Sharing Across Fine-tuned
+Model Variants. In 23rd USENIX Symposium on
+Networked Systems Design and Implementation (NSDI 26).
+319–338.
+Liu et al. (2011)
+Zhenhua Liu, Minghong
+Lin, Adam Wierman, Steven H. Low, and
+Lachlan L. H. Andrew. 2011.
+Greening Geographical Load Balancing. In
+Proceedings of the ACM SIGMETRICS International
+Conference on Measurement and Modeling of Computer Systems.
+doi:10.1145/1993744.1993767
+More et al. (2026)
+Amit More, Tarique Anwar,
+and Poonam Yadav. 2026.
+CEDAR: Carbon Efficient Dynamic Allocation and
+Routing for Agentic LLM Inference. In
+Proceedings of the 2nd International Workshop on
+Systems and Methods for Sustainable Large-Scale AI (GreenSys ’26).
+ACM, 25–30.
+doi:10.1145/3802973.3804457
+Niu et al. (2026)
+Chenxu Niu, Wei Zhang,
+Jie Li, Yongjian Zhao,
+Tongyang Wang, Xi Wang, and
+Yong Chen. 2026.
+TokenPowerBench: Benchmarking the Power
+Consumption of LLM Inference. In Proceedings of
+the AAAI Conference on Artificial Intelligence (AAAI-26),
+Vol. 40. 32582–32590.
+doi:10.1609/aaai.v40i38.40535
+Ong et al. (2025)
+Isaac Ong, Amjad
+Almahairi, Vincent Wu, Wei-Lin Chiang,
+Tianhao Wu, Joseph E. Gonzalez,
+M. Waleed Kadous, and Ion Stoica.
+2025.
+RouteLLM: Learning to Route LLMs from
+Preference Data. In International Conference on
+Learning Representations (ICLR).
+OpenAI (2026)
+OpenAI. 2026.
+API Pricing.
+https://developers.openai.com/api/docs/pricing.
+Accessed: 2026-10-16.
+Ouyang et al. (2026)
+Bei Ouyang, Yifan Qiao,
+and Jiarong Xing. 2026.
+UniCache: Unifying Prefix Cache Eviction for
+Heterogeneous LLM Serving Workloads.
+Proceedings of the ACM on Measurement and
+Analysis of Computing Systems 10, 2,
+Article 54 (2026),
+27 pages.
+doi:10.1145/3805652
+Radovanović et al. (2023)
+Ana Radovanović, Ross
+Koningstein, Ian Schneider, Bokan Chen,
+Alexandre Duarte, Binz Roy,
+Diyue Xiao, Maya Haridasan,
+Patrick Hung, Nick Care,
+Saurav Talukdar, Eric Mullen,
+Kendal Smith, MariEllen Cottman, and
+Walfredo Cirne. 2023.
+Carbon-Aware Computing for Datacenters.
+IEEE Transactions on Power Systems
+38, 2 (2023),
+1270–1280.
+arXiv:2106.11750
+doi:10.1109/TPWRS.2022.3173250
+Sheshanarayana et al. (2026)
+Disha Sheshanarayana,
+Rajat Subhra Pal, Manjira Sinha, and
+Tirthankar Dasgupta. 2026.
+GAR: Carbon-Aware Routing for LLM Inference via
+Constrained Optimization.
+arXiv:2605.11603
+https://arxiv.org/abs/2605.11603
+Srivatsa et al. (2025)
+Vikranth Srivatsa, Zijian
+He, Reyna Abhyankar, Dongming Li, and
+Yiying Zhang. 2025.
+Preble: Efficient Distributed Prompt Scheduling for
+LLM Serving. In International Conference on
+Learning Representations (ICLR).
+Sukprasert et al. (2024)
+Thanathorn Sukprasert,
+Abel Souza, Noman Bashir,
+David Irwin, and Prashant Shenoy.
+2024.
+On the Limitations of Carbon-Aware Temporal and
+Spatial Workload Shifting in the Cloud. In
+Proceedings of the 19th European Conference on
+Computer Systems (EuroSys).
+Tian et al. (2026)
+Yuyang Tian, Desen Sun,
+Yi Ding, and Sihang Liu.
+2026.
+Cache Your Prompt When It’s Green: Carbon-Aware
+Caching for Large Language Model Serving.
+Proceedings of the ACM on Measurement and
+Analysis of Computing Systems 10, 1
+(2026).
+doi:10.1145/3788087
+Toniolo et al. (2026)
+Alessio Ricci Toniolo,
+Abinaya Dinesh, and Rome Thorstenson.
+2026.
+GORGO: Maximizing KV-Cache Reuse While Minimizing
+Network Latency in Cross-Region LLM Load Balancing.
+arXiv:2602.11688v1
+https://arxiv.org/abs/2602.11688v1
+UCF-ML-Research (2026)
+UCF-ML-Research.
+2026.
+R2-Router: Released Predictors and Model
+Configuration.
+GitHub repository.
+https://github.com/UCF-ML-Research/R2-Router
+README and r2_router/config.json; accessed September 14, 2026.
+Wang et al. (2025)
+Haonan Wang, Xuxin Xiao,
+Mingyu Yan, Zhuoyuan Zhu,
+Dengke Han, Duo Wang,
+Wenming Li, Xiaochun Ye,
+Cunchen Hu, Hongyang Chen, and
+Guangyu Sun. 2025.
+A Systematic Characterization of LLM Inference on
+GPUs.
+arXiv:2512.01644 [cs.AR]
+doi:10.48550/arXiv.2512.01644
+Wiesner et al. (2021)
+Philipp Wiesner, Ilja
+Behnke, Dominik Scheinert, Kordian
+Gontarska, and Lauritz Thamsen.
+2021.
+Let’s Wait Awhile: How Temporal Workload Shifting
+Can Reduce Carbon Emissions in the Cloud. In
+Proceedings of the 22nd International Middleware
+Conference (Middleware).
+doi:10.1145/3464298.3493399
+Wilkins et al. (2026)
+Grant Wilkins, Fiodar
+Kazhamiaka, and Ram Rajagopal.
+2026.
+From Servers to Sites: Compositional Power Trace
+Generation of LLM Inference for Infrastructure Planning.
+arXiv:2603.18383 [cs.DC]
+doi:10.48550/arXiv.2603.18383
+Wu et al. (2026)
+Vince Wu, Jiaqi Han,
+Boris Ruf, Vincent Grari, and
+Marcin Detyniecki. 2026.
+Prefill, Decode, and Context: A Measured Energy Law
+for Agentic LLM Serving. In NeurIPS 2026
+Workshop on Resource-Aware Agentic AI.
+https://openreview.net/forum?id=IvZ8KlwQfb
+Xia et al. (2026)
+Tian Xia, Ziming Mao,
+Jamison Kerney, Ethan J. Jackson,
+Zhifei Li, Jiarong Xing,
+Scott Shenker, and Ion Stoica.
+2026.
+SkyWalker: A Locality-Aware Cross-Region Load
+Balancer for LLM Inference. In Proceedings of
+the 21st European Conference on Computer Systems (EuroSys).
+Xue et al. (2026)
+Jiaqi Xue, Qian Lou,
+Jiarong Xing, and Heng Huang.
+2026.
+R2-Router: A New Paradigm for LLM Routing with
+Reasoning.
+arXiv:2602.02823 [cs.CL]
+doi:10.48550/arXiv.2602.02823
+Version 2.
+Yan et al. (2026)
+Leyi Yan, Shuangning Li,
+and Sihang Liu. 2026.
+AgentDecarbonizer: Carbon-Aware Execution for AI
+Agents.
+arXiv:2608.20566 [cs.LG]
+doi:10.48550/arXiv.2608.20566
+Yan et al. (2025)
+Yueru Yan, Tuc Nguyen,
+Bo Su, Melissa Lieffers, and
+Thai Le. 2025.
+ShareChat: A Dataset of Chatbot Conversations in
+the Wild.
+arXiv:2512.17843 [cs.CL]
+doi:10.48550/arXiv.2512.17843
+Zheng et al. (2024)
+Lianmin Zheng, Liangsheng
+Yin, Zhiqiang Xie, Chuyue Sun,
+Jeff Huang, Cody Hao Yu,
+Shiyi Cao, Christos Kozyrakis,
+Ion Stoica, Joseph E. Gonzalez,
+Clark Barrett, and Ying Sheng.
+2024.
+SGLang: Efficient Execution of Structured
+Language Model Programs. In Advances in Neural
+Information Processing Systems (NeurIPS).
+Appendix A Energy and Latency Profiles
+Energy and prefill. An uncached input token of a model with
+(8)
+(Golden et al., 2026; Wilkins et al., 2026), and (Niu et al., 2026) and on A100 (about 0.9) (Wang et al., 2025). The GPU factors (Li et al., 2026), and the H100 value is close to the measured H100-to-A100 energy per FLOP of 0.74 (Antepara et al., 2025). Output and cached input tokens cost
+Reference energy. For Llama-3.1-70B on eight A100s, Equation (8) gives 6 lists the energy of every deployment relative to this reference,
+Decoding. A batch-one decode step is memory-bound and reads the 16-bit weights once. With per-GPU bandwidth
+Deployments. Each model runs on one GPU except Llama-3.1-70B, which uses eight A10, eight A100-40GB, or four H100 GPUs. These counts divide its 64 query heads and 8 KV heads, as tensor parallelism requires. With 90% of GPU memory usable, they leave 32–147 GB for the KV cache after its 141 GB of 16-bit weights, whereas four A100-40GB or two H100 GPUs would leave about 3 GB.

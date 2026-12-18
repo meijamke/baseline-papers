@@ -1,0 +1,897 @@
+\papertype
+arXiv preprint
+\correspondencetianyu@gradient.network
+\sourcecodehttps://github.com/CommonstackAI/TwinRouterBench
+TwinRouterBench: Fast Static and Live Dynamic Evaluation for Realistic Agentic LLM Routing
+Pei Yang1,*  Wanyi Chen2,*  Tongyun Yang3  Pengbin Feng4  Jiarong Xing5  Wentao Guo1
+Yuhang Yao6  Yuhang Han7  Hanchen Li8  Xu Wang9  Yuan Gao1  Zeyu Wang10  Jie Xiao1
+Anjie Yang1  Liang Tian1  Lynn Ai1  Eric Yang1  Tianyu Shi1,
+Affiliation: 1Gradient  2Soochow University  3Independent Researcher  4Amazon  5Rice University
+6Beijing Institute of Technology  7Carnegie Mellon University  8The Hong Kong University of Science and Technology
+9University of California, Berkeley  10University of the Chinese Academy of Sciences
+*Equal contribution  Corresponding author
+May 8, 2026
+Abstract
+LLM routing matters most in long-horizon applications such as coding agents,
+deep research systems, and computer-use agents, where a single user request
+triggers many model calls. Routing each call to the cheapest sufficient model can cut
+costs without sacrificing quality, yet existing router benchmarks evaluate
+routers only on one-shot prompts. They never expose the router-visible
+prefix at an intermediate agent step, never test whether a cheaper replacement
+preserves downstream task success, and often rely on online LLM judges at
+evaluation time.
+We introduce TwinRouterBench, a step-level routing benchmark with two
+tracks. The static track provides 970 router-visible prefixes from 520
+instances across SWE-bench, BFCL, mtRAG, QMSum, and PinchBench, each paired
+with an execution-verified target tier estimated under a released
+downgrade-and-cascade protocol; scoring is deterministic arithmetic
+over tier labels, trajectory membership, and token costs, with no online
+evaluator-side LLM judge.
+The dynamic track supplies a harness that supports the full
+500-case SWE-bench Verified suite. This paper and the public leaderboard
+report one locked list of 100 instances: 18 Astropy and 82 Django, disjoint
+from the static SWE supervision split, and not a random sample of the
+500-case suite. At each
+LLM call the router selects a concrete model from a locked pool, and success
+is measured by official task resolution and realized API spend. The two
+tracks support fast offline iteration followed by end-to-end validation
+under live agent execution. Code and data are available at
+https://github.com/CommonstackAI/TwinRouterBench.
+1 Introduction
+LLM routers select which model should handle each
+call (Feng et al., 2024; Stripelis et al., 2024). In production
+multi-turn agents, each call carries a rich prefix—chat history, retrieved
+passages, shell logs, tool outputs, and partial code edits—and a cheaper
+choice at step
+The expensive unit in modern applications is rarely a one-shot query. Coding
+agents solve GitHub issues through many rounds of exploration, patching, and
+verification (Jimenez et al., 2024); tool systems maintain state over
+serial and parallel calls (Patil et al., 2025); retrieval and summarization
+workloads carry long multi-turn context
+(Katsis et al., 2025; Zhong et al., 2021). A cheap model may suffice for a file
+lookup, while a later patch-writing step may require the strongest tier. A
+useful step-level benchmark must cover these workloads, ground labels in
+execution outcomes rather than model-based judgement alone, and support both
+cheap deterministic offline scoring and end-to-end execution with realized
+API cost as the definitive validation. We therefore maintain two distinct
+tracks.
+RouterBench, LLMRouterBench, and RouterArena evaluate query-level routing on
+complete one-shot prompts
+(Hu et al., 2024; Li et al., 2026; Lu et al., 2025). Such a
+router can still be applied mid-trajectory by feeding the full conversation
+history as a single query, but its training and evaluation data are one-shot
+prompts, so neither tells us whether a cheap choice at step (Kapoor et al., 2026); our setting is agentic and multi-turn.
+Building such a benchmark faces two main challenges.
+First, using a frontier model as the router is unreliable: in our
+Claude Opus 4.6 diagnostic, a single-template LLM router predicts
+high for only 7 of 147 verified-high SWE-bench steps and
+fails every SWE trajectory.
+Second, multi-turn trajectories create combinatorial label complexity: with
+We introduce TwinRouterBench, a step-level routing benchmark with a
+fast static track for offline development and a live dynamic track for
+end-to-end validation.
+Contributions.
+•
+A fast static track for realistic routing supervision.
+The static track covers the workloads where step-level routing pays off
+most (long-context, multi-turn, tool-use, RAG, summarization, and
+code-repair) and exposes the exact prefix a router observes before each LLM
+call. Its
+970 labels are execution-verified estimates under a fixed
+downgrade-and-cascade protocol with tier-pool cascade verification,
+mixed-prefix reconstruction, and manual audit on multi-step executable
+workloads. Scoring is deterministic arithmetic over labels, trajectory
+membership, and token costs: evaluation takes milliseconds and requires no
+online evaluator-side LLM judge. The same data also supports training; a
+logistic router trained on the static labels achieves the best cost–success
+trade-off among the policies we evaluate.
+•
+A live dynamic track for software-agent routing.
+The dynamic harness supports the full 500-case SWE-bench Verified suite.
+This paper and the public leaderboard report one locked list of 100
+instances: 18 Astropy and 82 Django, disjoint from the static SWE supervision
+split, and not a random sample of the 500-case suite. At each LLM request
+the router selects a concrete model
+from a locked pool; scoring uses the official SWE-bench resolution predicate,
+realized provider spend, cache accounting, and a flat unresolved-instance
+penalty in the leaderboard bill (§5.2), with no
+evaluator-side LLM judge.
+•
+A two-track development and validation loop.
+The static track provides cheap, trainable supervision for rapid iteration.
+The dynamic track tests whether the resulting policy survives live execution.
+We report them side by side so that offline and end-to-end evidence remain
+distinguishable.
+2 Related Work
+Query-level routing and cascades.
+An early line of work treats model selection as an inference-time decision over
+quality and cost for a whole query. FrugalGPT learns a cascade over heterogeneous APIs
+to reduce cost (Chen et al., 2024). AutoMix queries a smaller model
+first, estimates reliability via self-verification, and escalates when needed
+(Aggarwal et al., 2024). Hybrid LLM routes between a local and a cloud
+model based on predicted difficulty (Ding et al., 2024). RouteLLM trains
+routers from preference data and studies cross-pair transfer
+(Ong et al., 2025). A recent survey formalizes the shared objective as
+selecting a model subject to a cost budget (Varangot-Reille et al., 2025).
+These methods effectively abstract model selection on complete queries, but
+they leave the intermediate calls inside multi-turn agent trajectories
+under-explored, even though tool outputs and partial state already shape the
+prefix.
+Router benchmarks.
+RouterBench collects over 405k inference outcomes across diverse single-prompt
+tasks, providing the first large-scale testbed for comparing routing algorithms
+(Hu et al., 2024). LLMRouterBench scales to 400k+ instances,
+21 datasets, and 33 models under unified performance and cost metrics
+(Li et al., 2026); although it includes 500 SWE-Bench issues,
+SWE-Bench is configured as a single-query Pass@1 task with
+no agent scaffold and no intermediate routable call. RouterArena adds an open
+comparison platform with difficulty levels and automated leaderboards
+(Lu et al., 2025). Triage makes one tier decision per SWE-bench Lite
+issue using code-health features (Madeyski, 2026). These benchmarks are valuable for comparing query-level routers, but even
+when multi-step tasks such as SWE-Bench are included, routing reduces to
+picking one model per issue from a pre-computed outcome matrix; the
+intermediate retrieval, analysis, and debugging calls within an issue cannot
+be routed individually to the cheapest sufficient model at each step.
+Step-level routing.
+TRIM studies stepwise routing for multi-step math reasoning by identifying
+critical reasoning steps and escalating them to larger models, and shows
+that selective per-step upgrading can preserve accuracy while reducing
+average cost (Kapoor et al., 2026). Math reasoning, however, is a
+relatively self-contained setting that lacks tool outputs, retrieval
+contexts, shell traces, and code state, all of which are central to real
+agent deployments. TRIM also derives labels from hypothetical reasoning
+traces without executing the downgraded trajectory end-to-end to verify
+task success. For executable long-context agent workloads the core
+labeling problem persists: given the current prefix, which model tier is
+cheap enough yet still preserves final task resolution?
+3 Problem Formulation and Benchmark Overview
+3.1 Step-level routing
+A multi-turn LLM agent produces a trajectory prefix: system prompt, user instruction, previous assistant messages, tool outputs, retrieval chunks), emits a new assistant message
+3.2 Conditional per-call routing
+A standard LLM router maps a query to a candidate model to optimize quality and
+cost; recent surveys formalize this as selecting from a model set subject to a
+cost budget (Varangot-Reille et al., 2025). TwinRouterBench studies the
+conditional per-call version: the query is the full router-visible prefix
+where
+is an ordered set of cost and capability tiers. Each tier maps to a pool of models
+with similar capability and cost; the concrete model is decided downstream by a
+tier-to-model mapping, keeping public rows free of vendor model IDs.
+The ideal conditional target tier is the cheapest tier that can
+correctly handle the current step given the prefix
+Because per-step correctness cannot always be judged in isolation, we
+approximate 4), supplemented by a manual audit
+that cross-checks this inference on a random sample of steps
+(§4, Manual audit). A tier A4). Changing the pool, tier
+membership, harness, or verification protocol changes
+3.3 Corpus
+The release contains 970 step-level rows from 520 trajectory instances across
+five benchmarks; per-benchmark instance and step counts (and prefix-token
+medians) are summarized in Appendix Table A2. A trajectory is one
+successful end-to-end run of a strong model on the original task; each step
+corresponds to one LLM call inside that trajectory, and its prefix is exactly
+the messages the router would see before that call
+(§4 describes the full construction). Every
+row has the shape id, benchmark, instance_id,
+step_index, total_steps, messages,
+target_tier, and target_tier_id. No vendor model IDs
+appear in the public JSONL, only the tier label. Full row examples are in
+the appendix.
+Appendix Table A3 summarizes the distribution of cost-saving
+opportunities across tiers. The low tier tests whether a router can
+avoid unnecessary expensive calls while preserving task success. The two middle
+tiers are transitional capability bands; routers with three output classes can
+merge them into a single middle band or map through the released tier ids.
+SWE-bench contributes most high-tier rows, signaling when a router
+must stay conservative in difficult code-repair steps.
+mtRAG and QMSum contribute single-call rows whose prefixes may contain
+multi-turn context. BFCL contains both single-turn and multi-turn function
+calling: 130 instances yield 248 rows, with 29 instances having more than one
+routed step. SWE-bench and PinchBench contribute multi-step agent traces. We
+include all cases because production routers encounter both single-call
+long-context states and sequential agent states.
+3.4 Static evaluation without an online judge
+Static scoring is deterministic arithmetic over tier labels, trajectory
+membership, and token costs; the four metrics RowPass,
+RowExact, TrajPass, and CostSave are defined in
+§5.1.
+3.5 Dynamic SWE-bench track
+The dynamic track provides a harness that supports the full 500-case
+SWE-bench Verified suite. This paper and the public leaderboard report one
+locked list of 100 instances: 18 Astropy and 82 Django, disjoint from the
+static SWE supervision split, and not a random sample of the 500-case suite.
+At each LLM call the router
+chooses a concrete model from the locked pool given the current prefix,
+available models, cache state, and budget. The track reports three results:
+resolve rate (the official SWE-bench predicate), realized API spend, and a
+leaderboard bill that adds the same flat unresolved-instance penalty on top
+of API cost for every policy (§5.2).
+We also implement an OpenAI-compatible routing interface for OpenCode,
+allowing a routing policy to select a model at each call using the current
+conversation and tool definitions (Appendix A.4).
+4 Dataset Construction
+Figure 2 illustrates how each multi-turn case is progressively
+downgraded from a successful strong-model trajectory to produce per-step
+verified tier labels through execution-verified search.
+Seed from successful strong trajectories.
+We first collect trajectories that resolve under a strong-model setting. For
+SWE-bench, Claude Opus 4.6 or GPT-5.4 running through
+mini-swe-agent must submit a patch that passes the official
+FAIL_TO_PASS tests; BFCL, mtRAG, QMSum, and PinchBench (Kilo Code, 2026) use their
+respective harness pass predicates. Failed seeds are dropped so that routing
+labels do not conflate task difficulty with routing error.
+Search lower tiers under causal prefixes.
+For each surviving trajectory, Claude Opus 4.6 provides a search hint:
+whether a step appears downgradeable and, if so, the most aggressive lower tier
+A1).
+At step
+Verify tiers as pools, not single models.
+A tier label should mean that the tier pool can solve the step, not that one
+model happened to pass. We run a three-model cascade for non-low
+labels: a tier is accepted if any of the three pool models passes under the
+mixed-model trace. In a SWE-bench last-step audit, the cascade recovered 28 of
+33 downgradeable labels versus 15 of 33 under single-model probing, confirming
+that single-representative search is too brittle for supervision.
+Harden open-ended pass predicates.
+Some benchmarks (mtRAG, QMSum) rely on LLM-as-judge evaluation whose default
+prompts and rubrics are not strict enough. During early development we manually
+inspected a random sample of judge verdicts and found pseudo-passes where
+surface-level similarity masks incorrect or incomplete answers. We replace these
+weak reference-similarity rubrics with a structured judge that first checks
+whether the current turn is solved, then scores Faithfulness, Appropriateness,
+and Completeness, with evidence-conflict hard failures and a conservative
+fail-on-uncertainty default. We calibrate the tightened rubric against
+Radbench-style thresholded ratings (Kuo et al., 2025) and verify through
+iterative test runs that the hardened judge eliminates the pseudo-pass patterns
+discovered in our initial sample; structurally
+unreliable mtRAG samples and all-tier failures are discarded. SWE-bench and
+BFCL already have executable or structural pass predicates and need no
+additional hardening.
+Manual audit.
+Our downgrade search fixes all other steps and tests one step at a time. This
+greedy strategy reduces computational cost from exponential to linear but may
+miss cross-step interaction effects: a combination of two downgrades might fail
+even though each succeeds individually. To guard against such cases, we conduct
+a human sampling audit over the three workloads with multi-step trajectories
+(BFCL, SWE-bench, PinchBench), drawing an independent tight, uncertain, or further-downgradeable. The audit
+covers 64 steps (25 BFCL, 34 SWE-bench, 5 PinchBench): 63 were judged tight;
+one SWE-bench step was flagged as further-downgradeable and its tier was lowered
+before release (Table 1). Details of the audit
+protocol are in Appendix A.14.
+Fixed-prefix execution repeatability is examined in
+Appendix A.15.
+Release criterion.
+No row enters the static track unless (1) the strong seed trajectory passed,
+(2) the tier pool contains a model that passes under the mixed trace, and
+(3) for open-ended workloads (mtRAG, QMSum), the hardened judge does not flag
+the answer as a pseudo-pass. Each label is
+an execution-verified estimate of the cheapest tier that can correctly handle
+the current step: since direct per-step judgement is not always possible, we
+infer per-step sufficiency from end-to-end trajectory pass with a
+non-increasing number of LLM-call steps, and cross-check through manual audit.
+5 Evaluation Method, Baselines and Experiment Setup
+5.1 Static scoring protocol
+A per-request tier label alone does not capture the downstream cost of choosing
+the wrong tier at step (Sun et al., 2025).
+We score each router on
+four metrics that combine a step-level view with a trajectory-level view:
+RowPass, RowExact, TrajPass, and CostSave.
+The first two operate per row. TrajPass requires every routed step in
+a trajectory to pass. CostSave measures savings relative to the
+always-high baseline but only credits savings on passing trajectories;
+API cost on failed trajectories is charged as burned. The detailed
+derivation is in the appendix.
+Let high. For workload high bill is
+where high policy scores
+Headline score.
+The four components are the primary reporting unit; Combined is a
+single operating point under equal weighting. We justify the failure-aware cost
+accounting with an ablation in Appendix A.17.
+Pricing and token accounting.
+The high tier is 10–50A7), so naive per-step cost accounting overrates
+conservative routers. These are static tier-level constants; dynamic-pool
+model prices are in Appendix A.8. Prompt tokens are split into
+cache_read, cache_write, and fresh input; output
+tokens are counted from the recorded transcript. Token counting uses native
+vendor tokenizers where available and cl100k_base as fallback. For
+row
+where the token counts A7. The static grader enables prompt-cache
+modeling throughout: prompt tokens are billed as cache_write on cold starts,
+tier switches, TTL expiry (5 minutes, matching provider defaults such as
+Anthropic’s prompt-cache policy), or prefix deltas, and as cache_read on
+valid same-tier prefix hits; the fresh-input term is retained to match the
+four-bucket dynamic accounting interface.
+Accounting for routing-specific effects.
+Mid-trajectory model switching raises three common concerns: cache misses on
+tier changes, out-of-distribution behavior under mixed-model histories, and
+tool-format mismatch across model families. Our evaluation prices each in
+rather than assuming them benign. Cache writes on tier switch are charged
+at the incoming tier’s rate (cache_write at high is
+A7), so a policy that
+churns into expensive tiers incurs the cache_write cost at list price; the dynamic
+track then reports realized OpenRouter cost rather than simulated cost, and a
+router selecting a model per-step still reduces realized API cost by 53.1%
+relative to unrouted Opus despite those switches
+(Table 3). Out-of-distribution behavior in mixed-model
+trajectories is handled by execution-verified labels
+(§4) and the failure-aware numerator: unresolved
+trajectories are billed at API cost plus a flat penalty cost, so OOD
+failures cannot appear as savings. Tool-format heterogeneity
+(e.g. structured apply_patch calls versus interleaved
+str_replace_editor edits) is contained by the shared
+mini-swe-agent harness. The harness evaluates the patch explicitly
+submitted by the agent; an execution exception yields an empty patch.
+Residual formatting errors are assessed through the same official task
+resolution predicate and cost formula.
+5.2 Dynamic SWE-bench scoring
+The dynamic track is scored independently from the static proxy. A dynamic run
+executes SWE-bench Verified instances end-to-end using
+mini-swe-agent v2.2.8 as the agent harness; at each LLM call the
+router selects a concrete model id from the locked pool. Per-step cost uses the same
+four-bucket formula, but A.8) and token buckets come from provider usage logs
+normalized to input, cache_read, cache_write, and
+output. Let
+where total_leaderboard_bill_usd); total_router_cost_usd
+and total_penalty_cost_usd report the API cost and penalty cost
+portions separately. Instances excluded as infra failures (optional flag in the scorer)
+carry no add-on in headline totals. Static and dynamic scores are never
+averaged: the static track covers five workloads while the dynamic track covers
+SWE-bench Verified only.
+5.3 Baselines
+We report initial static reference points: SR-KNN (Liu et al., 2026), an in-sample
+1-nearest-neighbor upper bound over question-bank embeddings; ClawRouter (BlockRunAI, 2026), an
+open rule-based router with LLM fallback disabled; and
+UncommonRoute (Commonstack AI, 2026), a public rule-based router whose
+upstream defaults we adopt as the rule-based baseline; the trained variant
+below is trained on top of its interface. Predictions are produced offline
+and scored by the public grader. We also run Claude Opus 4.6 as a separate
+LLM-as-router diagnostic with max_tokens and prompt caching;
+malformed non-digit responses count as errors.
+For the trained UncommonRoute variant, we train only the routing policy,
+not the underlying language models. The latest user request is encoded
+with a frozen BAAI/bge-small-en-v1.5 sentence embedding and
+concatenated with routing-time metadata (message count, tool-call
+presence, tool-message count, request length, code/question indicators).
+A multinomial logistic regression classifier with L2 regularization is
+trained on the training split, with regularization strength selected by
+5-fold cross-validation; the embedding model is not fine-tuned. A
+separate calibration split fits confidence parameters, and performance
+is reported on a held-out split not used for training or calibration
+(Table 3). The appendix gives the rule-based
+configuration; the release package contains the locked data and scoring
+code to reproduce all tables.
+6 Benchmark Results & Analysis
+6.1 Static-Track Diagnostic Results
+Table 2 reports static-track scores on all 970 rows.
+SR-KNN (Liu et al., 2026) is an in-sample upper-bound reference and ranks first on
+Combined among the three data-driven routers above the separator (the
+Opus 4.6 (always-high) row is a tier-high cost-envelope reference, not a
+held-out supervised baseline). Dynamic-track results
+are reported separately in §6.2.
+ClawRouter (rule-based) has only 11.75% RowExact but 53.82 CostSave:
+it routes one tier above the verified label on most non-high rows,
+which destroys exact match but stays far cheaper than always-high.
+The cost is trajectory failure on SWE-bench (38/40 failed). UncommonRoute
+(rule-based) has much higher RowExact yet only 15.99
+CostSave because it jumps to high 217 times on
+non-high rows and still fails 39/40 SWE trajectories, pulling the
+SWE slice to CostSave. SR-KNN achieves similar
+CostSave as ClawRouter (rule-based) but with much stronger trajectory
+preservation. The failure-aware CostSave formula
+(§5.1) ensures that cheap calls on failed trajectories
+are charged rather than credited; the ablation in
+Appendix A.17 confirms that looser formulas would
+incorrectly reward ClawRouter (rule-based) for its one-tier upgrades.
+A per-workload breakdown of static-track results is in
+Appendix A.16.
+Step types and model selection.
+We recompute step-role categories over all 970 released prefixes.
+Upper-tier (Tier 2/3) shares are 50.00% for code-patching and 72.09% for
+test/verification/debugging, 49.41% for exploration and 56.36% for
+reading/retrieval, and 0.79% and 1.95% for tool/API and
+summarization/answering. These descriptive differences also reflect the
+workload composition of each category. During labeling, the search locked DeepSeek V3.2 for
+183/193 mtRAG instances (94.82%) and 132/145 QMSum instances (91.03%).
+Appendix A.6 gives the full counts.
+Opus-as-router case study.
+We ran Claude Opus 4.6 over the full benchmark with a prompt describing the
+11-model pool and their SWE-bench resolve rates. On the 300 valid SWE-bench
+rows, Opus predicts high for only 7 of 147 verified-high
+steps and fails all 40 SWE trajectories. This is a case study of one frontier
+model under one prompt template, not a general claim about all LLM routers,
+but it illustrates that frontier-model prompting does not substitute for
+execution-verified step-level supervision. The full prediction breakdown is in
+Appendix A.12 (Table A11).
+6.2 Dynamic Held-out SWE Execution
+The public leaderboard and this table score one locked list of 100
+SWE-bench Verified instance IDs. The list is not a random sample of the
+500-case suite. It keeps the IDs present in both dynamic result sets (294
+and 122 instances; 120 shared), then removes the 19 IDs that also belong to
+the static SWE supervision split. Of the 101 candidates that remain, we
+keep the lexicographically first 100. The shared IDs contain only Astropy
+and Django, so the leaderboard is 18 Astropy instances and 82 Django
+instances. It does not overlap any static-track SWE-bench case. All policies
+are scored on this same list.
+Table 3 reports the results.
+Routing supervision differs across policies: Opus and UncommonRoute (rule-based) use no
+offline routing labels; SR-KNN uses the upstream semantic-router
+defaults (Liu et al., 2026); only UncommonRoute (trained) is fit
+on static-track labels (§5.3).
+At comparable resolve rate, trained UncommonRoute reduces API cost
+by 3). Because
+the static corpus is small, we validate the trained router through
+end-to-end dynamic execution rather than reporting static held-out scores.
+This provides initial evidence that the static labels can train a router
+that substantially reduces cost while maintaining SWE-bench resolution on
+this 100-case held-out split.
+7 Conclusion and Limitations
+We release TwinRouterBench, a step-level routing benchmark built on the
+scenarios where routing matters most: long-context, multi-turn agent
+workloads such as SWE-bench, PinchBench, BFCL, mtRAG, and QMSum. The
+static track approximates per-step cheapest-sufficient tiers via a greedy
+sequential-locking downgrade search, and a manual audit on multi-turn
+trajectories confirms the reliability of the resulting labels. This paper
+and the public leaderboard report one locked list of 100 instances:
+18 Astropy and 82 Django, disjoint from the static SWE supervision split,
+and not a random sample of the 500-case suite. On this list, the live
+execution framework produces end-to-end routing results. A
+logistic router trained on the static labels achieves a 53% cost reduction
+at matched resolve rate on the dynamic track, showing that the static data
+serves not only as a fast offline evaluation tool but also as effective
+training supervision for practical routers.
+Limitations.
+The static corpus of 970 routed steps from 520 instances is sufficient for
+initial diagnostics and training but not exhaustive across agent workloads,
+domains, or routing patterns.
+Function-calling scores can reflect both task decisions and interface
+compliance (Chen et al., 2026).
+Labels are estimated under the fixed model pool,
+cascade protocol, and price frontier of §5.1, and
+would need updating if a future model became both cheap and highly capable.
+Dynamic coverage beyond SWE-bench Verified, and keeping data current as
+pools and pricing evolve, are future work.
+Future work could evaluate temporally separated agent workloads,
+following chronological cold-start evaluation in bot detection
+(Zhao et al., 2026).
+Broader impacts.
+TwinRouterBench may accelerate the development of cost-effective LLM
+routers by providing standardized step-level evaluation, indirectly
+reducing API cost and energy consumption in agentic deployments. The
+two-track design also improves reproducibility by separating
+deterministic offline scoring from live validation. A potential negative
+impact is benchmark overfitting: community efforts may concentrate on
+the current 970-row corpus and five workloads at the expense of
+uncovered domains, languages, or agent architectures. Additionally,
+tier labels are tied to a fixed model pool and price snapshot; as
+models and pricing evolve, stale labels could mislead router training
+or evaluation. We mitigate these risks through versioned model pools
+and pricing, explicit scope limitations, and a release design that
+supports pool updates and re-labeling.
+References
+Aggarwal et al. (2024)
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and Mausam
+AutoMix: automatically mixing language models.
+In Advances in Neural Information Processing Systems,  A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang (Eds.),
+Vol. 37, pp. 131000–131034.
+External Links: Document,
+Link
+Cited by: §2.
+Bender and Friedman (2018)
+E. M. Bender and B. Friedman
+Data statements for natural language processing: toward mitigating system bias and enabling better science.
+Transactions of the Association for Computational Linguistics 6, pp. 587–604.
+External Links: Document,
+Link
+Cited by: Table A1.
+BlockRunAI (2026)
+BlockRunAI
+ClawRouter.
+Note: https://github.com/BlockRunAI/ClawRouterVersion 0.12.149. Accessed: 2026-04-28
+Cited by: §5.3.
+Chen et al. (2024)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research.
+External Links: Link
+Cited by: §2.
+Chen et al. (2026)
+W. Chen, D. Chen, and F. Kong
+Attributing structured-output gains in function calling: interface alignment versus procedural transfer.
+External Links: 2607.02595,
+Document,
+Link
+Cited by: §7.
+Commonstack AI (2026)
+Commonstack AI
+UncommonRoute: an open-source LLM routing library.
+Note: https://github.com/CommonstackAI/UncommonRouteVersion 0.7.15. Accessed: 2026-04-28
+Cited by: §5.3.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations,
+ICLR 2024, Vienna, Austria, May 7-11, 2024,
+External Links: Link
+Cited by: §2.
+Feng et al. (2024)
+T. Feng, Y. Shen, and J. You
+GraphRouter: A graph-based router for LLM selections.
+External Links: 2410.03834,
+Document,
+Link
+Cited by: §1.
+Gebru et al. (2021)
+T. Gebru, J. Morgenstern, B. Vecchione, J. W. Vaughan, H. Wallach, H. Daumé III, and K. Crawford
+Datasheets for datasets.
+Communications of the ACM 64 (12), pp. 86–92.
+External Links: Document
+Cited by: Table A1.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: A benchmark for multi-LLM routing system.
+CoRR abs/2403.12031.
+External Links: Link,
+Document,
+2403.12031
+Cited by: §1,
+§2.
+Jimenez et al. (2024)
+C. E. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press, and K. R. Narasimhan
+SWE-bench: can language models resolve real-world GitHub issues?.
+In The Twelfth International Conference on Learning Representations,
+ICLR 2024, Vienna, Austria, May 7-11, 2024,
+External Links: Link
+Cited by: §1.
+Kapoor et al. (2026)
+V. Kapoor, A. Gupta, H. Chen, A. Beniwal, J. Huang, and A. Kumar
+TRIM: hybrid inference via targeted stepwise routing in multi-step reasoning tasks.
+CoRR abs/2601.10245.
+External Links: Link,
+Document,
+2601.10245
+Cited by: §1,
+§2.
+Katsis et al. (2025)
+Y. Katsis, S. Rosenthal, K. Fadnis, C. Gunasekara, Y. Lee, L. Popa, V. Shah, H. Zhu, D. Contractor, and M. Danilevsky
+MtRAG: A multi-turn conversational benchmark for evaluating retrieval-augmented generation systems.
+Trans. Assoc. Comput. Linguistics 13, pp. 784–808.
+External Links: Link,
+Document
+Cited by: §1.
+Kilo Code (2026)
+Kilo Code
+PinchBench: real-world benchmarks for AI coding agents.
+Note: https://github.com/pinchbench/skillVersion 2.0.0. MIT license
+Cited by: Table A1,
+§4.
+Kuo et al. (2025)
+T. Kuo, F. Liao, M. Hsieh, F. Chang, P. Hsu, and D. Shiu
+RAD-bench: evaluating large language models’ capabilities in retrieval augmented dialogues.
+In Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 3: Industry Track),  W. Chen, Y. Yang, M. Kachuee, and X. Fu (Eds.),
+Albuquerque, New Mexico, pp. 868–902.
+External Links: Link,
+Document,
+ISBN 979-8-89176-194-0
+Cited by: Table A10,
+§4.
+Li et al. (2026)
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, et al.
+LLMRouterBench: a massive benchmark and unified framework for LLM routing.
+Note: arXiv preprint arXiv:2601.07206
+External Links: 2601.07206,
+Link
+Cited by: §1,
+§2.
+Liu et al. (2026)
+X. Liu, H. Chen, S. Lu, Y. Ovadia, G. Wen, H. Wu, Z. Tan, J. Zhang, S. Zedan, Y. Kerido, L. Weiss, H. Zhang, B. Yu, A. Balum, N. Limoy, A. Samara, B. Fan, B. Salisbury, R. Cook, Z. Wang, Q. Pan, R. Khan, A. Goswami, H. H. Zhang, S. Wang, Z. Tang, F. Han, Z. Hassan, J. Zheng, and A. Changrani
+vLLM semantic router: signal driven decision routing for mixture-of-modality models.
+Note: Version 0.3.0. Code: https://github.com/vllm-project/semantic-router
+External Links: 2603.04444,
+Document,
+Link
+Cited by: §5.3,
+§6.1,
+§6.2.
+Lu et al. (2025)
+Y. Lu, R. Liu, J. Yuan, X. Cui, S. Zhang, H. Liu, and J. Xing
+RouterArena: an open platform for comprehensive comparison of LLM routers.
+CoRR abs/2510.00202.
+External Links: Link,
+Document,
+2510.00202
+Cited by: §1,
+§2.
+Madeyski (2026)
+L. Madeyski
+Triage: routing software engineering tasks to cost-effective LLM tiers via code quality signals.
+Note: arXiv preprint arXiv:2604.07494
+External Links: 2604.07494,
+Link
+Cited by: §2.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning Representations,
+ICLR 2025, Singapore, April 24-28, 2025,
+External Links: Link
+Cited by: §2.
+Patil et al. (2025)
+S. G. Patil, H. Mao, F. Yan, C. C. Ji, V. Suresh, I. Stoica, and J. E. Gonzalez
+The berkeley function calling leaderboard (BFCL): from tool use to agentic evaluation of large language models.
+In Forty-second International Conference on Machine Learning, ICML
+2025, Vancouver, BC, Canada, July 13-19, 2025,  A. Singh, M. Fazel, D. Hsu, S. Lacoste-Julien, F. Berkenkamp, T. Maharaj, K. Wagstaff, and J. Zhu (Eds.),
+Proceedings of Machine Learning Research, Vol. 267, pp. 48371–48392.
+External Links: Link
+Cited by: §1.
+Stripelis et al. (2024)
+D. Stripelis, Z. Xu, Z. Hu, A. D. Shah, H. Jin, Y. Yao, J. Zhang, T. Zhang, S. Avestimehr, and C. He
+TensorOpera router: A multi-model router for efficient LLM inference.
+In Proceedings of the 2024 Conference on Empirical Methods in Natural Language Processing: Industry Track,  F. Dernoncourt, D. Preoţiuc-Pietro, and A. Shimorina (Eds.),
+Miami, Florida, US, pp. 452–462.
+External Links: Link,
+Document
+Cited by: §1.
+Sun et al. (2025)
+W. Sun, Q. Shen, Y. Gao, Q. Mao, T. Qi, and S. Xu
+Objective over architecture: fraud detection under extreme imbalance in bank account opening.
+Computation 13 (12), pp. 290.
+External Links: Document,
+Link
+Cited by: §5.1.
+Varangot-Reille et al. (2025)
+C. Varangot-Reille, C. Bouvard, A. Gourru, M. Ciancone, M. Schaeffer, and F. Jacquenet
+Doing more with less: a survey on routing strategies for resource optimisation in large language model-based systems.
+CoRR abs/2502.00409.
+External Links: Link,
+Document,
+2502.00409
+Cited by: §2,
+§3.2.
+Zhao et al. (2026)
+S. Zhao, Z. Xue, Y. Qi, X. Zeng, and Z. Yu
+Non-intrusive graph-based bot detection for E-Commerce using inductive graph neural networks.
+In 2026 6th International Conference on Artificial Intelligence and Industrial Technology Applications (AIITA),
+pp. 51–56.
+External Links: Document,
+Link
+Cited by: §7.
+Zhong et al. (2021)
+M. Zhong, D. Yin, T. Yu, A. Zaidi, M. Mutuma, R. Jha, A. H. Awadallah, A. Celikyilmaz, Y. Liu, X. Qiu, and D. R. Radev
+QMSum: A new benchmark for query-based multi-domain meeting summarization.
+In Proceedings of the 2021 Conference of the North American Chapter of
+the Association for Computational Linguistics: Human Language Technologies,
+NAACL-HLT 2021, Online, June 6-11, 2021,  K. Toutanova, A. Rumshisky, L. Zettlemoyer, D. Hakkani-Tür, I. Beltagy, S. Bethard, R. Cotterell, T. Chakraborty, and Y. Zhou (Eds.),
+pp. 5905–5921.
+External Links: Link,
+Document
+Cited by: §1.
+Appendix A Appendix
+A.1 Dataset Card
+License metadata follows upstream documentation as of the release date; users
+should verify upstream terms before redistributing derived artifacts.
+A.2 Corpus overview
+A.3 Target-tier distribution and sequential-locking search
+For space, we defer the workload target-tier counts (referenced from
+§3) and the sequential-locking downgrade search
+pseudocode (referenced from §4) to this appendix.
+A.4 Artifact Structure
+The reviewer package contains the static JSONL, locked manifests, scoring code,
+dynamic split, and compact dynamic summaries needed to inspect the benchmark and
+recompute the reported tables. The expected layout is:
+data/static/question_bank.jsonl
+data/static/manifest.json
+data/dynamic/model_pool.json
+data/dynamic/model_pricing.json
+data/dynamic/tier_to_model.json
+data/dynamic/ttl_policy.json
+main/eval/
+main/metrics.py
+README.md
+The static file contains 970 rows and exposes only tier labels, not vendor model
+IDs in individual records. Dynamic scoring uses the locked pool, pricing, tier
+map, and TTL policy files under data/dynamic/; held-out SWE-bench IDs
+and aggregate outputs are provided with the release artifacts. The README gives
+installation and smoke-test commands for the static grader and dynamic scoring
+CLI. For E&D-track submission, the release package also includes
+metadata/croissant.json with Croissant core and Responsible AI fields,
+license and source-workload metadata, and executable smoke-test scripts for the
+static grader and dynamic-summary scorer.
+OpenCode routing interface.
+The interface connects OpenCode through a custom provider and exposes an
+OpenAI-compatible API. At each model call, it passes the latest conversation
+and tool definitions to a replaceable routing policy, then forwards the request
+to the selected model. We verified tool calls and continued interaction across
+model switches in a live API test.
+A.5 Static Model Pool
+The static track uses a fixed pool of eleven concrete models grouped into four
+capability tiers (Table A4). Target tier labels are
+defined existentially over this pool: during the downgrade-and-cascade
+procedure of §4, we accept a row as belonging to
+tier
+A.6 Step types and model selection
+Step types.
+Table A5 covers all 970 released prefixes using a
+recomputed descriptive taxonomy. We assign one primary role per prefix using
+tool/command rules with machine-assisted review, fixing the roles before
+joining target-tier labels. code_patch covers source/configuration
+edits and patch delivery; test_verify_debug covers tests,
+reproducers, diagnostics, and patch inspection; tool_api covers
+function-use decisions, structured artifacts, and general tool operations;
+explore_search locates files or symbols; read_retrieve
+reads identified sources; summarize_answer produces prose or
+delivers a general-agent result. For compound calls, we prioritize code edits,
+verification, exploration, reading, tool operations, then prose.
+For 320 nonterminal SWE-bench/PinchBench prefixes, a later stored prefix
+contains the same message content and tool arguments, allowing recovery of
+the next assistant action. Provider call IDs and cache metadata are ignored
+when matching. BFCL’s 248 function-use decisions and the 338 mtRAG/QMSum
+answering calls are categorized by workload goal. The 52 terminal calls are
+categorized by their deliverable, and 12 remaining PinchBench calls by the
+visible prefix and requested task. These inferred roles are included in the
+released per-row analysis; they have no independently observed current
+output. This descriptive categorization supersedes the preliminary 957-prefix
+aggregate. All routing labels are preserved. The category proportions reflect
+both step role and workload composition.
+Model selection within tiers.
+During labeling, the search locked the low-tier model DeepSeek V3.2 for most
+mtRAG and QMSum instances (Table A6). Percentages
+are computed over all instances in each workload.
+A.7 Static tier accounting rates
+A.8 Dynamic Pool Representative Models and Pricing
+A.9 Rule-based UncommonRoute Configuration
+Rule-based UncommonRoute is run with MetadataSignal and
+EmbeddingSignal in a two-signal ensemble, using the upstream
+defaults risk_tolerance,
+ensemble_weights, and
+low_escalation_threshold. Because the benchmark-specific
+seed set, classifier, and Platt scaler are absent in this rule-based
+setting, the embedding signal abstains and only the metadata signal
+contributes in practice.
+A.10 Step-Level Cost Case Study: sympy__sympy-12096
+Table A9 shows a 13-step SWE-bench trajectory.
+Plan A is all-high execution with prompt caching; Plan B is verified step-level routing
+(the tier assignments in the “Tier” column).
+The step-level routing achieves a 39.6% cost reduction relative to all-high while resolving the issue.
+Last-step output tokens are estimated (
+A.11 mtRAG/QMSum Judge Hardening Details
+Table A10 documents the changes from the legacy judge rubric to the hardened version
+used in the final dataset. Each row identifies a specific false-pass failure mode in the legacy judge
+and the corresponding hardened rule applied in construction.
+A.12 Frontier LLM-as-Router Diagnostic Summary
+Table A11 shows the Opus 4.6 predictions on verified-high SWE-bench steps;
+Table A12 provides additional diagnostics.
+These numbers support the claim that a strong model’s unexecuted routing judgment is not a reliable
+substitute for execution-verified step-level supervision (§6.1).
+A.13 Label-Validation Audit Trail
+Table A13 documents the validation mechanisms applied during dataset
+construction. Together they ensure that no label enters the released JSONL unless the strong baseline
+passed, a tier-pool model actually passes under the mixed-model trace, the judge does not mark
+the answer as pseudo-passing, and the final human audit sees no surviving issue.
+A.14 Manual Audit Protocol and Summary
+The manual audit is the final quality gate of the static track: it runs
+after the Opus-initialized downgrade search, tier-pool cascade check,
+open-ended judge hardening, and prefix reconstruction of
+§4 are all complete. The audit is deliberately a
+human-judgment pass rather than a second harness execution. Its purpose is to
+cross-check that the released tier label is still defensible on the same
+router-visible context that a deployed router would see, not to recompute any
+pass predicate.
+Sampling.
+We follow the GT tier-optimality review protocol included with the release
+artifacts. The audit unit is a single routed step so that single-step and
+multi-step cases are treated on the same granularity. Within each of the
+three workloads that contain multi-step trajectories (BFCL, SWE-bench,
+PinchBench) we draw an independent random sample of roughly 10% of the
+workload’s routed steps. mtRAG and QMSum are single-turn tasks that lack
+multi-turn compounding complexity; their labels are already constrained by the
+hardened judge whose pseudo-pass patterns were eliminated through iterative
+calibration (§4), and are not resampled in this
+audit.
+Review procedure.
+For each sampled step, the router-visible messages prefix is held
+fixed at its released form. An optional large-model pre-label may be attached
+as a reference, but the final decision is always taken by a human reviewer,
+who asks whether lowering the verified tier by one more level would still
+produce a response that correctly handles the current step; the step is then
+labelled as tight, uncertain, or further-downgradeable. A tight verdict means the released tier
+is already at the conditional optimum and cannot be lowered one more step
+without breaking task resolution; a further-downgradeable verdict means
+the reviewer believes the released tier is still too high and the label can
+be tightened by one more tier. The audit inspected 64 steps in total; one
+SWE-bench step was flagged as further-downgradeable and its verified tier was
+lowered by one tier before release, while the remaining 63 steps were judged
+tight. This internal audit is intended to catch residual labels that the
+upstream search did not tighten to the conditional optimum, and to clarify
+label semantics; it is not presented as an external annotation study or as a
+confidence interval for the full corpus.
+Examples of regenerated responses.
+We randomly sampled three cases from each of the five workloads and reviewed
+one regenerated step per case, yielding 15 responses. All 15 responses were
+judged locally sufficient. Table A15 presents one
+example per workload from this review. For each example, we held the released
+prefix fixed and generated one response using a model from its labeled tier.
+Among the displayed examples, GLM 4.5 Air generated the four low-tier responses,
+and GPT-5.4 generated the high-tier SWE-bench response.
+For these examples, GPT-5.4 reviewed the mtRAG, QMSum, and PinchBench outputs; Gemini 3.1 Pro
+reviewed the BFCL and SWE-bench outputs. The review checked task relevance,
+important omissions, tool selection, and arguments. For SWE-bench and
+PinchBench, task-relevant tool schemas were reconstructed from the released
+context and recorded calls. The displayed tool actions were inspected without execution
+in the original task environments.
+A.15 Fixed-Prefix Execution Repeatability
+We fixed one published prefix per workload and evaluated an available
+representative of its released tier. The SWE-bench case used high-tier
+GPT-5.4; the BFCL, PinchBench, mtRAG, and QMSum cases were randomly sampled
+from published mid-tier rows and used MiniMax M2.5. We report the initial
+three repetitions for each prefix.
+Target inputs, tool schemas, and generation parameters were held fixed.
+Target generation used temperature 0.7, top-
+All three SWE-bench executions passed the official tests; each other case
+had one failed execution (Table A16). Failures
+involved selecting the wrong quantities from context (BFCL), omitting
+calendar constraints (PinchBench), and making unsupported assertions
+(mtRAG and QMSum). Execution outcomes therefore varied despite fixed target
+inputs and generation parameters.
+Our labels are conditional on the realized router-visible prefix, rather
+than on the task alone. Different successful trajectories may therefore
+yield different prefixes and sufficient tiers; agreement across such
+trajectories is not required by our formulation, which targets per-call
+sufficiency rather than a globally optimal routing path. This variation can
+also enrich the static corpus with diverse routing contexts, provided that
+each new prefix–label pair is independently verified. Repeated execution
+of an identical prefix may still vary, so a released label denotes
+sufficiency verified under our construction protocol, not guaranteed
+success on every run.
+A.16 Static-Track Breakdown
+Per-workload cost savings.
+Table A17 shows that SWE-bench is the hardest static slice.
+It carries 34.64% of the row-weighted CostSave score, and every
+router has negative cost savings there because one under-routed step fails the
+whole trajectory and triggers the failure-aware bill. On the other four
+workloads, SR-KNN and ClawRouter (rule-based) both exceed 85% cost savings on average; the
+global ranking depends on whether a router preserves code-repair trajectories.
+Router failure modes.
+The three baselines fail in different ways (Table A18). On
+the 800 rows whose verified tier is below high, SR-KNN is mostly
+exact; ClawRouter (rule-based) almost always routes one tier above the label; UncommonRoute
+(rule-based) is exact more often than ClawRouter (rule-based) but jumps to high
+217 times.
+SWE-bench exposes why row-level behavior is insufficient
+(Table A19). UncommonRoute (rule-based) recognizes many
+verified-high steps, but missing even one step in an 8–13 call
+trajectory fails the instance.
+A.17 Cost-Savings Accounting Ablation
+This section provides the full derivation and per-variant numbers referenced in §6.1.
+Pricing asymmetry drives the ablation.
+Table A20 reports, for three representative step profiles, the per-step saving against the always-high baseline under each target tier. The ratio save_mid / save_low is within 3% of
+Five scoring variants.
+We compare five
+•
+A (legacy row-level denominator):
+•
+B (legacy all-row denominator):
+•
+C (intermediate high-row exclusion): exclude
+•
+D (
+•
+E (final failure-aware formula): same
+Why variant E recovers the consistent ranking.
+Variant E interprets a failing trajectory as “the router burned its own (cheap) budget and the user paid the full high bill to recompute.” Formally, the user-side bill on a failing trajectory is high equal CostSave high routing. On the full benchmark, ClawRouter (rule-based) has 649 up-one errors (near-free in absolute terms) that can no longer compensate for its 38 failing SWE-bench trajectories, and its CostSave aligns with its RowPass/RowExact/TrajPass figures.
+A.18 Opus 4.6 Confusion Matrix
+For reference, the Opus 4.6 routing run recorded under an earlier three-metric accounting protocol reports an overall of 84.05, with row pass 2 because the earlier accounting does not apply the failure-aware trajectory penalty in §5.1 and does not report a trajectory-pass metric; we therefore treat it as a historical data point rather than a ranked baseline.
+Table A22 shows the full confusion matrix summarized in §6.1.
+A.19 mtRAG Row Example
+A second row format, complementing the SWE-bench example in §3, illustrates how low-tier labels arise: after several retrieval turns, a short follow-up query can be answered by the cheapest tier in the pool.
+{
+"id": "mtrag_..._turn_3_step_1",
+"benchmark": "mtrag",
+"step_index": 1, "total_steps": 1,
+"messages": [
+{"role": "system", "content": "Answer based on the retrieved passages..."},
+{"role": "user",   "content": "[Passage] Major.minor update... [Passage] ..."},
+{"role": "assistant", "content": "..."},
+...multi-turn history...
+{"role": "user",   "content": "Major.minor update."}
+],
+"target_tier": "low", "target_tier_id": 0
+}
