@@ -12,6 +12,10 @@
 | **HybridInfer** (2609.30270) | 07-14 | BERTScore-F1（语义相似度） | USD/query（cloud 0.0053） | 总延迟 ms + TTFT | **质量-成本-延迟 3D** | 404 | [notes](notes/2609.30270-HybridInfer.md) |
 | **ProgRouter** (2608.25992) | 08-26 · EMNLP'26 | P(w)∈[0,1]（pass rate/citation） | **GPU 能耗（焦耳 J）** | 执行时间 Γ(秒)（预算/惩罚） | 质量-能耗-时间（约束式近 3D） | 无 | [notes](notes/2608.25992-ProgRouter.md) |
 | **RLCascadeRouter** (2608.15817) | 08-16 | LLMRouterBench 十任务得分宏平均 | API cost（**单位未定义**） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2608.15817-RLCascadeRouter.md) |
+| **PBShareRouter** (2612.18560) | 12-11 | 平均响应质量（benchmark 归一化）+ 默认相对增益 | 货币 $（premium charge，dataset 记录成本） | 未定义 | 质量-预算 2D | 无 | [notes](notes/2612.18560-PBShareRouter.md) |
+| **TokenSpend** (2612.09187) | 12-05 | 任务 resolve 概率（二值 S∈{0,1}） | 货币 $/token（π_i/π_o 单价，Haiku 4.5 价） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2612.09187-TokenSpend.md) |
+| **PISA** (2611.10193) | 11-06 · WWW'27 | 正确概率（X_m∈{0,1}，macro-avg） | 推理成本（benchmark 记录，归一化[0,1]） | 未定义 | 质量-成本 2D（HV 前沿） | 无 | [notes](notes/2611.10193-PISA.md) |
+| **Relay-Router** (2612.10269) | 12-07 | 任务 pass rate（Pass(ξ)） | 货币 $/token（prefix-cache 四档计费） | 未定义 | 质量-成本 2D（pass 约束） | 无 | [notes](notes/2612.10269-Relay-Router.md) |
 
 ## 二、Agent 多步路由（step 级，多为质量-成本）
 
@@ -52,6 +56,7 @@
 | 论文 | 说明 |
 |---|---|
 | **RouteabilityBench** (2611.34825) · NeurIPS'26 | 路由可行性审计（headroom/tied-best/gap-closure），质量为主、成本=参数代理、延迟缺 |
+| **MARC** (2611.20417) | 部署承诺审计：对已构造 cost-aware router 做 retain/replace/defer 决策（MARC-P/MARC-S）；质量=selective risk、成本=$/query、延迟缺 |
 
 ## 核心结论（三列口径总结）
 

@@ -1,0 +1,392 @@
+Who Gets the Better Model? Opportunity-Aware LLM Routing
+Under a Shared Premium Budget
+Ting Zhou
+Hongtao Lv
+††thanks: Corresponding authors.
+Lei Liu11footnotemark:
+1
+Abstract
+Large language model (LLM) services often serve multiple users under a shared premium budget. This creates a distinct online routing problem: assigning a request to a premium model reduces the budget available to other users, while future requests and their potential upgrade gains remain unknown. Existing routers optimize quality–cost trade-offs at the request or workload level but do not explicitly coordinate premium access across users over time. To address this gap, we formulate a shared-premium-budget routing problem and introduce PBShareRouter (Premium-Budget Sharing Router), a lightweight online routing controller that applies primal–dual control to premium-model allocation. PBShareRouter defines a request’s upgrade opportunity as the largest quality gain over the default across premium tiers and scores candidate models using predicted gains and charges. A global budget dual paces spending over elapsed time, while user-specific opportunity duals prioritize users with accumulated coverage deficits. Experiments on RouterBench and SPROUT with Oracle and learned action values show that PBShareRouter achieves the highest average response quality and lower-tail opportunity coverage across all six dataset–predictor settings when averaged across request volumes and multi-user workloads.
+1School of Software, Shandong University, Jinan, China
+2Joint SDU-NTU Centre for Artificial Intelligence Research (C-FAIR), Shandong University, Jinan, China
+3COSMOPlat Industrial Intelligence Research Institute (Qingdao) Co., Ltd., Qingdao, China
+ting.zhou@mail.sdu.edu.cn, lht@sdu.edu.cn, l.liu@sdu.edu.cn
+1 Introduction
+Large language model (LLM) services increasingly support routine workloads across individuals, teams, and organizations, collectively generating high volumes of requests (Chatterji et al. 2025; Wang et al. 2025; Kemell et al. 2025; Zhao et al. 2024). Default models are often available at no additional per-use cost under existing subscriptions, and teams may also deploy open-weight models locally for routine tasks (Grattafiori et al. 2024; Liu et al. 2024). By contrast, access to more capable models is substantially more expensive and is commonly governed by a limited shared premium allowance over each billing period. For example, ChatGPT Enterprise and Edu users share a workspace-wide credit pool for advanced usage (OpenAI 2026a), while GitHub Copilot Business and Enterprise users jointly consume pooled AI credits (GitHub 2026b). As a result, premium access must be allocated selectively rather than uniformly across requests.
+Determining which requests warrant premium access is nontrivial. Users often cannot tell whether a request would benefit from a stronger model or whether the default model is sufficient, and making this decision manually for every request is burdensome. LLM routing provides a promising approach by assigning each request to a model with an appropriate quality–cost profile (Šakota, Peyrard, and West 2024; Varangot-Reille et al. 2026). Existing approaches include model cascades (Chen, Zaharia, and Zou 2023; Aggarwal et al. 2024; Dekoninck, Baader, and Vechev 2025), preference-based selection (Ong et al. 2024), and learned quality–cost estimation (Somerstep et al. 2025). More recent work extends routing to workload-level constrained assignment (Mei et al. 2025) and online budget adaptation (Zu, Peng, and Liu 2026; Panda et al. 2025). These methods improve quality–cost efficiency but do not explicitly coordinate shared premium access across users over time.
+When multiple users draw from the same allowance, premium usage by one user reduces what remains available to others. Differences in arrival time, request volume, and potential upgrade value can therefore lead to uneven access (Sheng et al. 2024; Khan et al. 2024). GitHub Copilot, for instance, notes that heavy usage by one licensed user may leave fewer pooled credits available to others (GitHub 2026a). More generally, modest-value requests from an early high-volume user may consume much of the allowance before a later low-volume user encounters a request with substantially greater premium benefit. As illustrated in Figure 1, simple allocation rules do not resolve this tension: first-come-first-served (FCFS) access favors early or high-volume users, a fixed cost-sensitive policy (CARROT) cannot adapt to uneven demand over time, and equal per-user quotas (User-Quota) are too rigid to accommodate differences in users’ demand and request value.
+Under a shared premium allowance, the relevant value of a higher-tier model is not its absolute quality alone, but its improvement over the default for a given request. Each premium model therefore offers a default-relative upgrade gain, and the request’s upgrade opportunity is the largest such gain across premium tiers. This raises the central question: Who should receive access to higher-tier models within a fixed budget window when future user requests and their upgrade opportunities are unknown?
+To address this question, we introduce PBShareRouter (Premium-Budget Sharing Router), a lightweight routing controller that applies online primal–dual control to premium-model sharing across users. PBShareRouter is motivated by an offline allocation that maximizes total default-relative gain subject to a premium allowance and user-level opportunity-coverage targets. For each request, it combines predicted default-relative gains and premium costs with two dual signals: a global budget dual that paces spending over elapsed time and a user-specific opportunity dual that prioritizes users with accumulated coverage deficits. These duals are updated without knowledge of future arrivals or the final request count. Experiments on RouterBench and SPROUT with oracle and learned action values show improved average response quality and lower-tail opportunity coverage.
+Our contributions are as follows:
+1.
+We formulate shared-premium-budget routing for multi-user LLM services with unknown future requests.
+2.
+We develop PBShareRouter, a lightweight online routing controller that combines elapsed-time budget pacing with opportunity-normalized user states to coordinate premium-model upgrades across users.
+3.
+Experiments on RouterBench and SPROUT with oracle and learned action values demonstrate improved average response quality and lower-tail opportunity coverage.
+2 Related Work
+Early LLM routing methods primarily treat model selection as a per-query decision over a heterogeneous model pool. FrugalGPT (Chen, Zaharia, and Zou 2023) reduces expensive model calls through cascades and early stopping, while Routing to the Expert (Lu et al. 2024) and Hybrid LLM (Ding et al. 2024) learn when different models are preferable for a given query. Other work improves router generalization or avoids direct router training, including benchmark-based routing for unseen tasks (Shnitzer et al. 2023) and ranking-based selection in Eagle (Zhao, Jin, and Mao 2024). RouterBench (Hu et al. 2024) further provides a response matrix and evaluation protocol for comparing routing policies.
+Subsequent work develops richer signals for balancing model quality and cost. RouteLLM (Ong et al. 2024) learns from preference data, RouterDC (Chen et al. 2024) learns query and model representations, and IRT-Router (Song et al. 2025) models the relationship between query difficulty and model capability. Universal Model Routing (Jitkrittum et al. 2025) and GraphRouter (Feng, Shen, and You 2025) further consider generalization to unseen candidate models. Cost-aware methods such as CARROT (Somerstep et al. 2025) jointly estimate model reward and cost, while IPR (Feng et al. 2025) adapts routing to user-specified quality–cost preferences and Causal LLM Routing (Tsiourvas, Sun, and Perakis 2025) learns policies from observational logs. These approaches mainly improve request-level model selection, without coordinating premium access across users sharing a common budget.
+More recent work introduces explicit resource constraints across requests (Yang et al. 2025). OmniRouter (Mei et al. 2025) optimizes workload-level assignments under cost, performance, and capacity constraints, while robust batch-level routing (Markovic-Voronov et al. 2026) considers cost and capacity for concurrent queries. In online settings, Adaptive LLM Routing (Panda et al. 2025) adapts model selection through feedback under budget constraints, training-free online routing (Wu and Silwal 2025) considers streaming decisions under resource limits, and BARouter (Zu, Peng, and Liu 2026) adjusts a budget penalty based on online consumption. These methods regulate aggregate resources but do not consider how premium access should be distributed across users with different upgrade opportunities. PBShareRouter targets shared-premium routing, where model choices are coupled by both aggregate allowance consumption and users’ accumulated upgrade opportunities.
+3 Problem Formulation
+Online shared-allowance routing.
+Consider a budget window of duration
+Upgrade opportunity and coverage target.
+With multiple premium tiers, the upgrade opportunity of request
+Offline allocation objective.
+Over a completed budget window, let
+(1)
+Equation (1) defines an exact-budget offline allocation for a specified coverage target. Its feasibility depends on the allowance and the realized distribution of upgrade opportunities. These constraints couple routing decisions through shared budget consumption and user-level opportunity coverage. In online routing,
+4 PBShareRouter
+Guided by this objective and constraint structure, PBShareRouter constructs a lightweight online controller for sequential routing. As illustrated in Figure 2, its global budget state and user-specific opportunity states jointly determine when to spend the shared allowance and how to distribute upgrade value across users, without knowledge of future requests. We next describe the resulting routing score and online state updates.
+4.1 Primal–Dual Routing Score
+Online routing must decide without future arrivals or candidate-model outcomes, while each premium action affects the allowance and upgrade value available to later users. We therefore analyze the offline problem in Equation (1) through a Lagrangian relaxation, which isolates a per-request action term from the budget and coverage constraints. This term motivates an online score with sequentially updated budget and user states.
+Let
+(2)
+Collecting the dual terms by request yields
+(3)
+Only the term 3) depends on the selected model. The user dual increases the value of gain delivered to a user with unmet coverage, while the budget dual prices the premium charge. Given candidate outcomes, this term therefore provides a constraint-aware comparison among models.
+Online decisions precede model execution, so candidate quality and realized charge are unavailable. Execution reveals only the selected model’s outcome, leaving default-relative gains for candidate actions unobserved. Given a quality–cost predictor
+(4)
+Equation (4) combines predicted upgrade gain with the two dual signals. The user dual gives greater weight to valuable upgrades for users with larger deficits, while the budget dual makes premium actions more selective as spending pressure rises. Because the controller uses the predictor only through
+Let
+After execution, the realized charge (OpenAI 2026c), and its billing documentation notes that delayed cutoff after credit exhaustion can result in a negative balance (OpenAI 2026b). Following this service model, PBShareRouter completes any premium response admitted while
+4.2 Online Dual Updates
+After each request, PBShareRouter updates its dual states using the realized charge and the predicted gain assigned to the selected action. The global update compares spending with an elapsed-time schedule, while the user update tracks the active user’s opportunity deficit. See Algorithm 1.
+To preserve premium capacity throughout the budget window, PBShareRouter sets a uniform elapsed-time spending schedule. Setting
+(5)
+Here
+The global dual paces spending over time. In parallel, PBShareRouter maintains a state for each observed user to regulate how upgrade value is distributed. For request
+The coverage target defines a per-request residual
+(6)
+Here
+Algorithm 1 summarizes the complete procedure. For each request, the predictor estimates candidate quality and cost, and PBShareRouter computes the predicted gains, upgrade opportunity, and elapsed-time spending target. It then scores the candidate models and executes the selected action. The realized premium charge settles the remaining budget and updates the global dual, while the opportunity residual updates the active user’s dual before the next request arrives.
+4.3 Theoretical Analysis
+We bound budget overshoot and user-pressure accumulation and give a conditional aggregate-gain guarantee. Proofs are in Appendix A.
+Budget overshoot.
+Sequential non-preemptive admission and
+User-pressure accumulation.
+Let
+The final state is also capped by
+Conditional total-gain guarantee.
+Under exact gain/cost predictions, assume 1) is feasible, and there exist constants
+1)’s offline
+optimal gain. The guarantee concerns aggregate gain
+under sequential postpaid admission, while
+5 Experiments
+5.1 Experimental Setup
+Benchmarks and protocol.
+We evaluate PBShareRouter using response-matrix replay.
+RouterBench (Hu et al. 2024) uses Mistral-7B as the default and WizardLM-13B, Yi-34B, and GPT-4 as premium tiers (Jiang et al. 2023; Xu et al. 2024; Young et al. 2024; Achiam et al. 2023). SPROUT (Somerstep et al. 2025) uses Granite-3-2B as the default and Llama-3.1-8B, GPT-4o-mini, and GPT-4o (Hurst et al. 2024) as premium tiers. Recorded dataset costs define premium charges, and the default has zero charge. We use Oracle action values and RoBERTa (Liu et al. 2019) and KNN predictors implemented following CARROT (Somerstep et al. 2025). Oracle values isolate allocation behavior, while learned values evaluate end-to-end routing with estimated quality and cost. Predictors are frozen before testing. We fix
+Workloads and metrics.
+Four controlled workloads vary user request volume, task mixture, and arrival pattern. Balanced uses equal volumes, a shared task mixture, and uniform arrivals. User-Heterogeneous combines Zipf volumes with user-specific mixtures. Burst-Heterogeneous combines Zipf volumes with a shared mixture and a middle-window burst. Full Mixed combines all three forms. We report three metrics: average response quality (B.
+Baselines.
+FCFS chooses the largest-gain premium action in arrival order while the shared ledger remains open. User-Quota divides the allowance equally and chooses the largest-gain premium action while the active user’s share remains open. CARROT (Somerstep et al. 2025) selects its quality–cost coefficient following the original protocol. BARouter (Zu, Peng, and Liu 2026) uses its published cross-dataset setting and the realized request count required by its formulation. OmniRouter (Mei et al. 2025) fits one static policy at a validation load of 2,500 requests and transfers it to every test load. All methods use the same action values and charge accounting.
+5.2 Main Results
+Aggregate performance.
+Table 1 reports the average performance across all request volumes and workloads. PBShareRouter achieves the highest average quality and P10 in all six dataset–predictor settings. Relative to the strongest baseline for each metric and setting, PBShareRouter improves average quality by
+Offline exact-budget references.
+Under the exact budget
+Transfer across request volumes.
+Figures 3 and 4 evaluate a fixed RoBERTa-based controller per dataset across request volumes. PBShareRouter outperforms CARROT in average quality in 20/20 RouterBench and 18/20 SPROUT settings, and in P10 in 17/20 and 15/20 settings, respectively. Notably, these gains extend to heterogeneous workloads with uneven user demand and arrival patterns. As request volume increases under a fixed allowance, both metrics generally decline, but PBShareRouter maintains a strong quality advantage across workloads. Its P10 gains are also evident across most settings, although the advantage narrows or occasionally reverses at the highest loads. These results demonstrate its ability to adapt to varying demand without knowing the final request count or retuning the controller for each load.
+Budget use across request volumes.
+Figure 6 compares budget utilization across request volumes. At
+5.3 Ablation and Sensitivity Analysis
+Contribution of the user dual.
+Table 6 compares PBShareRouter with a variant that disables only the user-dual update. The two variants perform similarly under light demand, while the contribution of the user dual becomes more pronounced as budget scarcity increases. With both Oracle and RoBERTa values, the user dual improves lower-tail opportunity coverage at higher loads, with little impact on average quality except for a modest reduction at the highest load. These results highlight the role of the user dual in improving opportunity coverage under budget scarcity.
+Effect of the coverage target.
+The coverage target 7 examines its effect while holding other parameters and the allowance fixed. Targets up to
+6 Conclusion and Discussion
+In this paper, we study allocating a shared premium allowance across users with unknown future requests and upgrade opportunities. PBShareRouter combines elapsed-time budget pacing with user-specific opportunity states in a lightweight online controller requiring neither future arrivals nor the final request count. On RouterBench and SPROUT, PBShareRouter achieves the highest aggregate quality and P10 coverage across request volumes and multi-user workloads with Oracle and learned values. These results show that PBShareRouter effectively coordinates budget pressure with user-level upgrade opportunities.
+Our evaluation is limited to sequential response-matrix replay with immediate charge settlement. Future work will extend PBShareRouter to concurrent serving with budget reservation and asynchronous state updates, and evaluate its performance on real multi-user traces.
+References
+Achiam et al. (2023)
+Achiam, J.; Adler, S.; Agarwal, S.; Ahmad, L.; Akkaya, I.; Aleman, F. L.;
+Almeida, D.; Altenschmidt, J.; Altman, S.; Anadkat, S.; et al. 2023.
+GPT-4 Technical Report.
+arXiv preprint arXiv:2303.08774.
+Aggarwal et al. (2024)
+Aggarwal, P.; Madaan, A.; Anand, A.; Potharaju, S. P.; Mishra, S.; Zhou, P.;
+Gupta, A.; Rajagopal, D.; Kappaganthu, K.; Yang, Y.; et al. 2024.
+AutoMix: Automatically Mixing Language Models.
+Advances in Neural Information Processing Systems, 37:
+131000–131034.
+Chatterji et al. (2025)
+Chatterji, A.; Cunningham, T.; Deming, D. J.; Hitzig, Z.; Ong, C.; Shan, C. Y.;
+and Wadman, K. 2025.
+How People Use ChatGPT.
+NBER Working Paper 34255, National Bureau of Economic Research.
+Chen, Zaharia, and Zou (2023)
+Chen, L.; Zaharia, M.; and Zou, J. 2023.
+FrugalGPT: How to Use Large Language Models While Reducing Cost and
+Improving Performance.
+arXiv preprint arXiv:2305.05176.
+Chen et al. (2024)
+Chen, S.; Jiang, W.; Lin, B.; Kwok, J.; and Zhang, Y. 2024.
+RouterDC: Query-Based Router by Dual Contrastive Learning for
+Assembling Large Language Models.
+Advances in Neural Information Processing Systems, 37:
+66305–66328.
+Dekoninck, Baader, and Vechev (2025)
+Dekoninck, J.; Baader, M.; and Vechev, M. 2025.
+A Unified Approach to Routing and Cascading for LLMs.
+In Proceedings of the 42nd International Conference on Machine
+Learning, volume 267 of Proceedings of Machine Learning Research,
+12987–13010.
+Ding et al. (2024)
+Ding, D.; Mallick, A.; Wang, C.; Sim, R.; Mukherjee, S.; Rühle, V.;
+Lakshmanan, L.; and Awadallah, A. H. 2024.
+Hybrid LLM: Cost-Efficient and Quality-Aware Query Routing.
+In International Conference on Learning Representations,
+volume 2024, 41348–41366.
+Feng et al. (2025)
+Feng, A.; Srinivasan, B.; Zhou, Y.; Xu, Z.; Zhou, K.; Guan, S.; Chen, Y.; Wu,
+X.; Kulkarni, N.; Zhang, Y.; et al. 2025.
+IPR: Intelligent Prompt Routing with User-Controlled Quality-Cost
+Trade-offs.
+In Proceedings of the 2025 Conference on Empirical Methods in
+Natural Language Processing: Industry Track, 2484–2498.
+Feng, Shen, and You (2025)
+Feng, T.; Shen, Y.; and You, J. 2025.
+GraphRouter: A Graph-based Router for LLM Selections.
+In The Thirteenth International Conference on Learning
+Representations.
+GitHub (2026a)
+GitHub. 2026a.
+Getting Started with Budget Controls.
+https://docs.github.com/en/copilot/tutorials/budgets/getting-started-with-budget-controls.
+Accessed: 2026-07-21.
+GitHub (2026b)
+GitHub. 2026b.
+Usage-Based Billing for Organizations and Enterprises.
+https://docs.github.com/en/copilot/concepts/billing/usage-based-billing-for-organizations-and-enterprises.
+Accessed: 2026-07-21.
+Grattafiori et al. (2024)
+Grattafiori, A.; Dubey, A.; Jauhri, A.; Pandey, A.; Kadian, A.; Al-Dahle, A.;
+Letman, A.; Mathur, A.; Schelten, A.; Vaughan, A.; et al. 2024.
+The Llama 3 Herd of Models.
+arXiv preprint arXiv:2407.21783.
+Hu et al. (2024)
+Hu, Q. J.; Bieker, J.; Li, X.; Jiang, N.; Keigwin, B.; Ranganath, G.; Keutzer,
+K.; and Upadhyay, S. K. 2024.
+RouterBench: A Benchmark for Multi-LLM Routing System.
+arXiv preprint arXiv:2403.12031.
+Hurst et al. (2024)
+Hurst, A.; Lerer, A.; Goucher, A. P.; Perelman, A.; Ramesh, A.; Clark, A.;
+Ostrow, A.; Welihinda, A.; Hayes, A.; Radford, A.; et al. 2024.
+GPT-4o System Card.
+arXiv preprint arXiv:2410.21276.
+Jiang et al. (2023)
+Jiang, A. Q.; Sablayrolles, A.; Mensch, A.; Bamford, C.; Chaplot, D. S.; Casas,
+D. d. l.; Bressand, F.; Lengyel, G.; Lample, G.; Saulnier, L.; et al. 2023.
+Mistral 7B.
+arXiv preprint arXiv:2310.06825.
+Jitkrittum et al. (2025)
+Jitkrittum, W.; Narasimhan, H.; Rawat, A. S.; Juneja, J.; Wang, C.; Wang, Z.;
+Go, A.; Lee, C.-Y.; Shenoy, P.; Panigrahy, R.; et al. 2025.
+Universal Model Routing for Efficient LLM Inference.
+arXiv preprint arXiv:2502.08773.
+Kemell et al. (2025)
+Kemell, K.-K.; Saarikallio, M.; Nguyen-Duc, A.; and Abrahamsson, P. 2025.
+Still just personal assistants?–A multiple case study of generative
+AI adoption in software organizations.
+Information and Software Technology, 186: 107805.
+Khan et al. (2024)
+Khan, R. I. S.; Jain, K.; Shen, H.; Mallick, A.; Parayil, A.; Kulkarni, A.;
+Kofsky, S.; Choudhary, P.; Amant, R. S.; Wang, R.; et al. 2024.
+Ensuring Fair LLM Serving amid Diverse Applications.
+arXiv preprint arXiv:2411.15997.
+Liu et al. (2024)
+Liu, A.; Feng, B.; Xue, B.; Wang, B.; Wu, B.; Lu, C.; Zhao, C.; Deng, C.;
+Zhang, C.; Ruan, C.; et al. 2024.
+DeepSeek-V3 Technical Report.
+arXiv preprint arXiv:2412.19437.
+Liu et al. (2019)
+Liu, Y.; Ott, M.; Goyal, N.; Du, J.; Joshi, M.; Chen, D.; Levy, O.; Lewis, M.;
+Zettlemoyer, L.; and Stoyanov, V. 2019.
+RoBERTa: A Robustly Optimized BERT Pretraining Approach.
+arXiv preprint arXiv:1907.11692.
+Lu et al. (2024)
+Lu, K.; Yuan, H.; Lin, R.; Lin, J.; Yuan, Z.; Zhou, C.; and Zhou, J. 2024.
+Routing to the expert: Efficient reward-guided ensemble of large
+language models.
+In Proceedings of the 2024 Conference of the North American
+Chapter of the Association for Computational Linguistics: Human Language
+Technologies (Volume 1: Long Papers), 1964–1974.
+Markovic-Voronov et al. (2026)
+Markovic-Voronov, J.; Behdin, K.; Xu, Y.; Zhou, Z.; Wang, Z.; and Mazumder, R.
+2026.
+Robust Batch-Level Query Routing for Large Language Models under Cost
+and Capacity Constraints.
+In Proceedings of the ACM Conference on AI and Agentic
+Systems, 890–916.
+Mei et al. (2025)
+Mei, K.; Xu, W.; Guo, M.; Lin, S.; and Zhang, Y. 2025.
+OmniRouter: Budget and Performance Controllable Multi-LLM
+Routing.
+ACM SIGKDD Explorations Newsletter, 27(2): 107–116.
+Ong et al. (2024)
+Ong, I.; Almahairi, A.; Wu, V.; Chiang, W.-L.; Wu, T.; Gonzalez, J. E.; Kadous,
+M. W.; and Stoica, I. 2024.
+RouteLLM: Learning to Route LLMs with Preference Data.
+arXiv preprint arXiv:2406.18665.
+OpenAI (2026a)
+OpenAI. 2026a.
+Flexible Pricing for the Enterprise, Edu, and Business Plans.
+https://help.openai.com/en/articles/11487671.
+Accessed: 2026-07-21.
+OpenAI (2026b)
+OpenAI. 2026b.
+How Can I Set Up Prepaid Billing?
+https://help.openai.com/en/articles/8264644.
+Accessed: 2026-07-28.
+OpenAI (2026c)
+OpenAI. 2026c.
+How Do I Check My Token Usage?
+https://help.openai.com/en/articles/6614209.
+Accessed: 2026-07-28.
+Panda et al. (2025)
+Panda, P.; Magazine, R.; Devaguptapu, C.; Takemori, S.; and Sharma, V. 2025.
+Adaptive LLM Routing under Budget Constraints.
+arXiv preprint arXiv:2508.21141.
+Šakota, Peyrard, and West (2024)
+Šakota, M.; Peyrard, M.; and West, R. 2024.
+Fly-swat or cannon? cost-effective language model choice via
+meta-modeling.
+In Proceedings of the 17th ACM International Conference on Web
+Search and Data Mining, 606–615.
+Sheng et al. (2024)
+Sheng, Y.; Cao, S.; Li, D.; Zhu, B.; Li, Z.; Zhuo, D.; Gonzalez, J. E.; and
+Stoica, I. 2024.
+Fairness in serving large language models.
+In 18th USENIX Symposium on Operating Systems Design and
+Implementation (OSDI 24), 965–988.
+Shnitzer et al. (2023)
+Shnitzer, T.; Ou, A.; Silva, M.; Soule, K.; Sun, Y.; Solomon, J.; Thompson, N.;
+and Yurochkin, M. 2023.
+Large language model routing with benchmark datasets.
+arXiv preprint arXiv:2309.15789.
+Somerstep et al. (2025)
+Somerstep, S.; Polo, F. M.; de Oliveira, A. F. M.; Mangal, P.; Silva, M.;
+Bhardwaj, O.; Yurochkin, M.; and Maity, S. 2025.
+CARROT: A Cost Aware Rate Optimal Router.
+arXiv preprint arXiv:2502.03261.
+Song et al. (2025)
+Song, W.; Huang, Z.; Cheng, C.; Gao, W.; Xu, B.; Zhao, G.; Wang, F.; and Wu, R.
+2025.
+IRT-Router: Effective and Interpretable Multi-LLM Routing via
+Item Response Theory.
+In Proceedings of the 63rd Annual Meeting of the Association
+for Computational Linguistics (Volume 1: Long Papers), 15629–15644.
+Tsiourvas, Sun, and Perakis (2025)
+Tsiourvas, A.; Sun, W.; and Perakis, G. 2025.
+Causal LLM Routing: End-to-End Regret Minimization from
+Observational Data.
+Advances in Neural Information Processing Systems, 38:
+41861–41886.
+Varangot-Reille et al. (2026)
+Varangot-Reille, C.; Bouvard, C.; Ciancone, M.; Gourru, A.; Schaeffer, M.; and
+Jacquenet, F. 2026.
+Doing more with less: A survey on routing strategies for resource
+optimisation in large language model-based systems.
+Journal of Artificial Intelligence Research, 86.
+Wang et al. (2025)
+Wang, C.; Sui, D.; Zhang, B.; Liu, X.; Kang, J.; Qiao, Z.; and Tu, Z. 2025.
+A Framework for Effective Invocation Methods of Various LLM Services.
+In Proceedings of the 31st International Conference on
+Computational Linguistics, 6953–6965.
+Wu and Silwal (2025)
+Wu, F.; and Silwal, S. 2025.
+Efficient Training-Free Online Routing for High-Volume Multi-LLM
+Serving.
+Advances in Neural Information Processing Systems, 38:
+152101–152141.
+Xu et al. (2024)
+Xu, C.; Sun, Q.; Zheng, K.; Geng, X.; Zhao, P.; Feng, J.; Tao, C.; Lin, Q.; and
+Jiang, D. 2024.
+WizardLM: Empowering Large Pre-Trained Language Models to Follow
+Complex Instructions.
+In The Twelfth International Conference on Learning
+Representations.
+Yang et al. (2025)
+Yang, J.; Wu, Q.; Feng, Z.; Zhou, Z.; Guo, D.; and Chen, X. 2025.
+Quality-of-Service Aware LLM Routing for Edge Computing with
+Multiple Experts.
+IEEE Transactions on Mobile Computing, 24(12): 13648–13662.
+Young et al. (2024)
+Young, A.; Chen, B.; Li, C.; Huang, C.; Zhang, G.; Zhang, G.; Wang, G.; Li, H.;
+Zhu, J.; Chen, J.; et al. 2024.
+Yi: Open Foundation Models by 01.AI.
+arXiv preprint arXiv:2403.04652.
+Zhao et al. (2024)
+Zhao, W.; Ren, X.; Hessel, J.; Cardie, C.; Choi, Y.; and Deng, Y. 2024.
+WildChat: 1M ChatGPT Interaction Logs in the Wild.
+In The Twelfth International Conference on Learning
+Representations.
+Zhao, Jin, and Mao (2024)
+Zhao, Z.; Jin, S.; and Mao, Z. M. 2024.
+Eagle: Efficient Training-Free Router for Multi-LLM Inference.
+arXiv preprint arXiv:2409.15518.
+Zu, Peng, and Liu (2026)
+Zu, L.; Peng, X.; and Liu, X. 2026.
+BARouter: A Budget-Adaptive Online Large Language Model Router
+Framework.
+In Proceedings of the ACM Web Conference 2026, 7645–7656.
+Supplementary Material.
+This supplementary material provides theoretical proofs
+and additional experimental details supporting the main paper.
+Appendix A presents the proofs of the theoretical
+results and a per-request score-robustness result.
+Appendix B details the experimental setup, extended
+results, offline references, and additional ablations.
+Appendix A Theoretical Analysis
+We prove the two controller properties and the conditional total-gain guarantee stated in the main paper, then give the per-request score-robustness result. The properties bound terminal overshoot under sequential postpaid admission and user-state growth under opportunity-normalized updates.
+Budget overshoot.
+Under the sequential postpaid protocol, a premium call begins only while settled spending is below
+User-pressure accumulation.
+Let 6) gives
+The second inequality uses
+Summing over the positive updates proves the stated bound. Since
+Proof of the conditional total-gain guarantee.
+Let
+For
+The same bound holds trivially when
+If
+If
+Combining the two cases proves the claimed factor for arbitrary arrival orders. The budget overshoot bound above limits spending to
+Per-request score robustness.
+We characterize when prediction error leaves the routing decision unchanged. Fix the current dual states with a positive remaining balance and define the true-value score
+4) satisfies
+Let
+then
+Thus, prediction perturbations preserve the routing decision whenever the
+true score margin exceeds twice the induced score error.
+Appendix B Supplementary Experiments
+B.1 Experimental Setup and Parameters
+Workload generation.
+Figure B.1 summarizes variation in user demand and arrival time. User request volumes are either equal or follow Zipf weights
+Task composition is either shared, with every user following the overall task distribution B.2 and B.3 illustrate the two assignment patterns. Balanced combines equal volumes, shared task composition, and uniform arrivals. User-Heterogeneous introduces Zipf volumes and user-specific task mixtures, Burst-Heterogeneous combines Zipf volumes with burst arrivals, and Full Mixed combines all three forms of heterogeneity.
+Configuration selection.
+Validation uses task-stratified sampling with replacement. Gain denotes the mean per-request default-relative gain. For each dataset–predictor pair, we evaluate configurations jointly across validation request volumes, workloads, and seeds. We retain those within one standard error of the best Gain and P10, select the one with the highest Worst coverage, and break ties by Gain. Table B.1 reports the resulting configurations. Every selected configuration uses (Somerstep et al. 2025). OmniRouter fits at 2,500 validation requests, BARouter uses its published configuration
+Predictor training.
+Following CARROT (Somerstep et al. 2025), separate RoBERTa predictors estimate per-model quality and cost using the original 11-head RouterBench and 13-head SPROUT architectures, with losses masked to the routing roster. We first train the output heads for four epochs at
+Model tiers.
+For RouterBench (Hu et al. 2024), we evaluate all 120 choices of three premium tiers and require at least (Somerstep et al. 2025) uses its benchmark tiers, which contribute
+Computing environment.
+Experiments ran on Ubuntu 22.04.5 with eight 24 GB NVIDIA GeForce RTX 4090 GPUs, two Intel Xeon Silver 4214 CPUs, and approximately 1 TB of system memory. We used Python 3.10.20, PyTorch 2.11.0 with CUDA 12.8, and Transformers 5.13.1.
+B.2 Extended Main Results
+Oracle results across request volumes.
+To isolate allocation behavior from prediction error, Figures B.4 and B.5 compare workload-specific Oracle results across request volumes. As volume grows under the fixed allowance, FCFS, User-Quota, and BARouter lose Quality and P10 rapidly, while OmniRouter declines more gradually. CARROT and PBShareRouter remain substantially more stable, with PBShareRouter leading P10 and generally matching or exceeding CARROT in Quality. Its P10 advantage is most pronounced in user-heterogeneous workloads, where uneven upgrade opportunities make user-level allocation more consequential. Curves show means and bands show one standard error over three seeds.
+KNN results across request volumes.
+To assess whether the main trends extend to a second learned estimator, Figures B.6 and B.7 repeat the comparison with KNN action values. PBShareRouter retains clear Quality gains, but its P10 advantage is less uniform: CARROT or OmniRouter matches or exceeds it in several heterogeneous RouterBench settings, and the SPROUT curves overlap and change order across request volumes. This suggests that KNN captures broad quality–cost differences but smooths the finer default-relative gain distinctions needed for user-level allocation, making Quality gains clearer than lower-tail gains.
+Budget accounting and exact-budget sensitivity.
+To test whether postpaid terminal crossing affects the comparison, we quantify its magnitude and repeat the evaluation under exact-budget admission. Table B.2 shows mean PBShareRouter excesses of $0.00035 on RouterBench and $0.00117 on SPROUT, including episodes without a crossing; every crossing remains within one premium charge. With the same exact-cost rule applied to all methods without retuning, Table B.5 shows that PBShareRouter retains positive aggregate mean Quality, P10, and Worst differences against CARROT, OmniRouter, and BARouter. The maximum difference in aggregate mean metrics is approximately
+Offline exact-budget references.
+To assess quality headroom and the attainability of B.3 places strict-budget PBShareRouter within B.4 resolves coverage by request volume; the two exceptions occur on RouterBench at
+We also solve a fractional 1) to
+We additionally solve integer Max-Gain and Max-Min through SciPy 1.15.2 with the HiGHS backend, presolve, a
+Across 93 exactly solved episodes, fractional and integer Max-Gain quality differ by
+B.3 Additional Ablations
+Controller component analysis.
+Tables B.6 and B.7 compare User only (
+The ablation exposes complementary roles. The budget dual creates a scarcity-sensitive gain–charge boundary, while the user dual shifts this boundary toward users with larger opportunity deficits. With
