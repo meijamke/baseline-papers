@@ -1,0 +1,1972 @@
+A Feasibility Condition for Confidence-Gated Tiered LLM Inference
+Sumit P. Ahuja
+sumit@mainlabs.ai
+Affiliation:
+Main Labs
+Abstract
+Tiered inference distributes large language model computation across a hierarchy
+of devices, from on-device and edge hardware to the datacenter, and is
+increasingly offered as the route to cheaper, lower-latency, and more private
+serving. Most such systems orchestrate frozen model checkpoints, and most decide
+what to resolve locally and what to escalate using a confidence signal produced
+by a forward-deployed model. We give a closed-form condition for when no
+threshold on that signal makes a tiered cascade worthwhile relative to sending
+every query to the backstop. Modeling the routing
+decision as a binary test and separating local from escalation cost through an
+architecture cost ratio
+\kappa
+\kappa
+1
+Introduction
+Large language model inference is concentrated in a small number of
+capital-intensive datacenters. The arrangement is strained along several axes
+at once: the marginal cost of frontier-model queries at scale, the energy and
+capital intensity of the serving fleet, wide-area latency to centralized
+endpoints, and data-residency rules that prohibit some traffic from leaving its
+jurisdiction. A substantial body of work responds by pushing inference outward,
+distributing computation across a tiered hierarchy that runs from on-device and
+edge hardware, through regional points of presence, to the datacenter. From the
+standpoint of distributed-systems design, the question this raises is not
+whether such tiering reduces some costs (it plainly can) but whether it
+relocates the constraint that actually binds, or only relocates the compute. We
+argue that the answer turns on a single quantity the existing literature has
+left largely implicit. We approach the problem as one of decentralized-systems
+design rather than model serving, a standpoint grounded in prior work
+on decentralized data infrastructure
+(
+Ahuja, 2024
+)
+; from it, the
+distinction between relocating the constraint that actually binds and relocating
+the compute is the natural one to draw, and the framing that follows was arrived
+at independently of the concurrent results we engage in
+Section
+4
+.
+Four otherwise-separate families of work make up the current toolkit for tiered
+inference. Pipeline-distributed serving splits a single model’s layers across
+geographically separated nodes
+(
+Borzunov et al., 2023
+)
+. Prefill/decode
+disaggregation separates the compute-bound prefill phase from the
+memory-bandwidth-bound decode phase onto distinct hardware, and is now standard
+in production serving systems
+(
+Zhong et al., 2024
+;
+Patel et al., 2024
+;
+Qin et al., 2025
+)
+. Model routing and cascades resolve easy queries with a small
+model and escalate hard ones to a larger model
+(
+Chen et al., 2024
+;
+Ding et al., 2024
+;
+Ong et al., 2024
+)
+. Cross-tier speculative decoding drafts
+tokens on a forward tier and verifies them upstream in batch. All four
+orchestrate frozen model checkpoints rather than re-engineering the model. Three
+of them, routing and cascades, cross-tier speculative decoding, and
+confidence-gated pipeline escalation, decide what to escalate using a
+confidence signal produced by a forward-deployed model. Phase disaggregation is
+the exception: it splits by computational phase, not by query difficulty, and it
+is the one form of tiering that has reached production at scale. The contrast is
+instructive. The tiering that sidesteps the confidence signal has consolidated
+into a production standard; the tiering that depends on it, though widely
+deployed, persists as a tuning problem solved afresh in each deployment.
+That signal has been studied extensively, and a recurring finding is that it is
+poorly behaved: token-level confidence is miscalibrated and sensitive to prompt
+wording, verbalized confidence is overconfident, and the one robust alternative,
+sampling-based self-consistency, is expensive
+(
+Wen et al., 2025
+;
+Kotte, 2026
+)
+. The usual response is to treat the deferral threshold as a
+hyperparameter tuned per deployment
+(
+Chen et al., 2024
+)
+, or to patch the
+signal with post-hoc calibration or a learned router
+(
+Zellinger & Thomson, 2025a
+)
+. Each patch concedes the premise that the
+raw signal is inadequate without asking the prior question: under what
+conditions can any threshold on such a signal make a cascade worthwhile at all?
+That question has a formal answer, which to our knowledge has not been stated.
+We give it. Modeling the routing decision as a binary test characterized by its
+operating point on a receiver-operating-characteristic curve, and denominating
+local and escalation cost separately through an architecture cost ratio
+\kappa
+Bouchard (2026)
+characterizes
+the cascade cost–quality frontier and finds that cascade performance is limited
+primarily by structural cost rather than by routing-signal strength. We build on
+that finding directly and locate its scope.
+The structural-cost conclusion holds where local compute is a billed cost, the
+cloud-API regime, in which
+\kappa
+\kappa\to 0
+6
+)
+and signal quality instead determines the operating point the cascade achieves.
+On this account, decentralization alters which lever moves the outcome, rather
+than only reducing cost.
+The condition is diagnostic but not only diagnostic. It implies necessary
+requirements for any architecture meant to cross the ceiling rather than tune
+beneath it: a calibrated escalation signal available at near-zero marginal cost,
+a cross-tier payload compressible below the available bandwidth, and placement
+that respects tier locality. Each requirement is already met in isolation by a
+trained-in primitive, calibrated early exit
+(
+Jin & Wu, 2024
+;
+Schuster et al., 2022
+)
+, learned activation bottlenecks
+(
+Matsubara et al., 2022
+)
+,
+and locality-aware routing objectives
+(
+Li et al., 2024
+)
+, yet no current
+model meets all three jointly. We frame the unified, tier-native co-design that
+would as a research program and outline a protocol to test it. We do not
+implement or evaluate that architecture here. This is a position
+paper, and the architecture is its forward-looking conclusion rather than a
+validated result.
+Contributions.
+•
+A unifying critique.
+We show that four families of tiered LLM
+inference share a single property, deployment-layer orchestration of frozen
+checkpoints, and isolate the confidence-signal dependence common to the
+routing, cascading, and cross-tier speculative-decoding forms, and tellingly
+absent from the one form, phase disaggregation, that has reached production
+(Section
+3
+).
+•
+A feasibility condition for tiered cascades.
+We introduce the
+architecture cost ratio
+\kappa
+N^{\star}
+6
+).
+•
+Design requirements and a primitive gap.
+We show the condition
+implies three necessary requirements for an architecture that escapes the
+ceiling, and we map existing trained-in primitives onto them, establishing that
+each is satisfied in isolation and none jointly
+(Section
+7
+).
+•
+A regime inversion and a research program.
+We bound the
+structural-cost conclusion of
+Bouchard (2026)
+to the
+paid-compute regime, identify the sunk-cost decentralized regime in which
+signal quality alone determines the achievable operating point, and specify a
+candidate co-designed architecture with
+a validation protocol as future work
+(Sections
+7
+–
+8
+).
+Section
+2
+fixes terminology and the tier model.
+Section
+3
+develops the unifying critique.
+Sections
+4
+–
+5
+state the gap and our claims as
+falsifiable propositions. Section
+6
+derives the feasibility
+condition and the regime inversion. Section
+7
+turns the
+condition into design requirements, and Section
+8
+states the
+candidate architecture and its validation protocol. The remaining sections cover
+discussion, limitations, ethics, and future work.
+2
+Background and definitions
+This section fixes the objects the rest of the paper reasons about: the tier
+model and the boundary we call the seam, the two phases of inference, the
+selective-prediction machinery that supplies the routing decision, and the cost
+ratio that distinguishes deployment regimes. Notation is collected in
+Table
+1
+.
+2.1
+The tier model and the seam
+We model tiered inference as a chain of compute tiers ordered by capability and
+distance from the user: a
+local
+tier (the user’s own device), one or more
+edge
+and
+regional
+tiers, and a
+datacenter
+(DC) tier hosting
+the most capable model. We refer to any tier below the datacenter as a
+forward tier
+and to the datacenter model as the
+backstop
+. A query
+is resolved at the lowest tier whose output is accepted; otherwise it is
+escalated
+upstream. The
+seam
+is the boundary between a forward tier
+and the next tier up: the point at which a routing decision is taken and across
+which an escalated query, or an intermediate representation of it, must travel.
+Tiers differ not only in capability but in
+who owns the compute
+, and this
+distinction is central to our analysis. On rented or metered infrastructure, a
+cloud API, a per-token endpoint, a forward-tier forward pass carries a billed
+marginal cost. On hardware the operator already owns, an edge node, an
+on-premises accelerator, a user device, the capital is sunk and the marginal
+cost of an additional forward pass approaches zero. We treat this as a property
+of the deployment, not of the model, and make it explicit through the cost ratio
+defined in Section
+2.4
+.
+A forward-tier model is typically a
+small language model
+(SLM). We adopt
+the working convention of
+Belcak et al. (2025)
+, who, as of 2025, regard
+models below roughly ten billion parameters as small; nothing in our argument
+depends on a sharp threshold.
+2.2
+Inference phases
+Autoregressive inference has two phases with distinct resource profiles. The
+prefill
+phase ingests the prompt and is compute-bound; the
+decode
+phase generates tokens one at a time and is bound by memory bandwidth, since each
+step rereads the model weights and the growing key–value cache
+(
+Zhong et al., 2024
+;
+Patel et al., 2024
+)
+. Two consequences matter here.
+First, phase disaggregation, assigning prefill and decode to separate hardware, is a form of tiering that splits by phase rather than by query difficulty, and
+so does not consult a confidence signal. Second, any routing signal that requires
+generating one or more full responses (Section
+2.3
+)
+incurs decode cost proportional to the number of responses generated, which is
+the mechanism by which a more reliable signal can become an expensive one.
+2.3
+Selective prediction and the routing decision
+The decision to resolve a query locally or escalate it is an instance of
+selective prediction
+: a model abstains, or defers, rather than commit to a
+prediction it is unlikely to get right. The framework originates in selective
+classification with a reject option
+(
+Geifman & El-Yaniv, 2017
+;
+Geifman & El-Yaniv, 2019
+)
+and in learning to defer to an expert
+(
+Mozannar & Sontag, 2020
+)
+; tiered inference instantiates it with the backstop in
+the role of the expert.
+A routing rule thresholds a
+confidence signal
+. We group signals by the
+decode cost they incur.
+Cheap
+signals are read from a single forward pass:
+the sequence log-probability, token entropy, or the margin between the top two
+token probabilities.
+Verbalized
+signals prompt the model to state a
+confidence and cost roughly one additional pass. The
+robust
+alternative,
+self-consistency
+, samples
+N
+N
+(
+Wen et al., 2025
+;
+Kotte, 2026
+)
+.
+For the analysis in Section
+6
+we abstract the routing rule to a
+binary test of whether the forward model has
+erred
+on a query. Let
+q
+u
+sensitivity
+s=\Pr(\text{escalate}\mid\text{forward model wrong})
+false-escalation rate
+f=\Pr(\text{escalate}\mid\text{forward model correct})
+(f,s)
+(0,1)
+s=f
+escalation rate
+is
+e\;=\;s\,(1-q)\;+\;f\,q.
+(1)
+The same trade-off is reported as a
+risk–coverage
+curve, where coverage is
+the fraction of queries answered locally (
+1-e
+\delta
+2.4
+Cost and the architecture ratio
+Let
+c_{L}
+c_{D}
+architecture
+cost ratio
+\kappa\;=\;\frac{c_{L}}{c_{D}},
+(2)
+the cost of a local forward pass relative to an escalation. As argued in
+Section
+2.1
+,
+\kappa
+N
+c_{L}\mapsto N\,c_{L}
+\kappa
+N
+6
+shows that whether a cascade is feasible at all,
+and which of signal quality or signal cost limits what it achieves, is governed
+by
+\kappa
+Symbol
+Meaning
+q
+accuracy of the forward (small) model on the workload
+u
+error rate of the datacenter backstop model
+\delta
+tolerated excess error over the backstop baseline
+s
+router sensitivity,
+\Pr(\text{escalate}\mid\text{wrong})
+f
+router false-escalation rate,
+\Pr(\text{escalate}\mid\text{correct})
+e
+escalation rate,
+s(1-q)+fq
+c_{L},\,c_{D}
+marginal cost of a local pass; of an escalation
+\kappa
+architecture cost ratio,
+c_{L}/c_{D}
+N
+number of self-consistency samples
+Table 1:
+Notation used throughout. Section
+6
+derives the
+feasibility condition in these terms.
+Figure 1:
+The tier model and the seam. Forward tiers (local, edge, regional)
+resolve queries that a routing decision at the seam accepts; the datacenter
+backstop receives escalations. The architecture cost ratio
+\kappa
+2.4
+) is small where forward-tier compute is
+sunk and appreciable where it is billed.
+3
+Four mechanisms, one fault line
+The current toolkit for tiered inference comprises four families of work. They
+are usually presented separately, as systems contributions with different
+benchmarks and different vocabularies. We organize them instead by a single
+question (does the mechanism consult a confidence signal to decide what crosses the seam?) because the answer, and not the systems detail, predicts which
+mechanisms have consolidated into production standards and which remain a tuning
+problem. The four are summarized in Table
+2
+.
+Pipeline-distributed serving.
+A single model’s layers are partitioned across nodes, so that a forward pass
+traverses the network: tokens enter at the first shard and activations are
+relayed shard to shard. Petals
+(
+Borzunov et al., 2023
+)
+runs this over
+volunteer hardware across the wide-area network; subsequent work optimizes block
+placement and request routing for geographically distributed deployments
+(
+Sun et al., 2025
+)
+. Every query runs every layer; there is no
+difficulty assessment and no escalation decision. What crosses the seam is the
+full activation tensor at each partition boundary, on every token. The mechanism
+operates on a frozen checkpoint and consults no confidence signal. Its limiting
+cost is communication, and it has remained a niche deployment rather than a
+production default.
+Phase disaggregation.
+Prefill and decode are assigned to separate hardware pools, eliminating the
+interference that arises when the compute-bound and bandwidth-bound phases share a
+device
+(
+Zhong et al., 2024
+;
+Patel et al., 2024
+)
+. What crosses the seam is
+the key–value cache, transferred once per request from the prefill pool to the
+decode pool, a cost driven below significance by intra-datacenter interconnect
+(
+Qin et al., 2025
+)
+. The split is by computational phase, not by query
+difficulty; no confidence signal is read. Disaggregation operates on a frozen
+checkpoint and has been adopted as a default across production serving frameworks.
+Routing and cascades.
+A small forward model attempts each query; a routing rule decides whether to
+accept its answer or escalate to a larger model. Cascades escalate after
+generating a candidate and judging it inadequate
+(
+Chen et al., 2024
+;
+Aggarwal et al., 2023
+)
+; predictive routers decide before generation from features of
+the query
+(
+Ding et al., 2024
+;
+Ong et al., 2024
+)
+. What crosses the seam is the
+query itself, and only for the fraction escalated. The decision is a threshold on
+a confidence signal, and the central engineering problem is choosing that
+threshold: it is tuned per deployment, and supplemented with post-hoc calibration
+or a learned router when the raw signal proves inadequate
+(
+Kotte, 2026
+;
+Zellinger & Thomson, 2025a
+)
+. The mechanism operates on frozen checkpoints and is
+wholly dependent on the confidence signal.
+Cross-tier speculative decoding.
+The forward tier drafts tokens and the backstop verifies them, exploiting the
+gap between the cost of generating a token and the cost of checking one. In its
+basic form every drafted token is verified, gated by the backstop’s distribution
+rather than by a forward-tier signal. Its collaborative edge–cloud variants are
+selective: the forward model resolves high-confidence tokens locally and escalates
+only the uncertain ones, reintroducing a confidence threshold and, with it, the
+round-trip latency of stop-and-wait coordination
+(
+Zheng & Yang, 2025
+;
+Zhang et al., 2026
+)
+. What crosses the seam is a stream of draft tokens and
+verifications. The mechanism operates on frozen checkpoints; its selective
+variants depend on the confidence signal, its basic form does not.
+All four families share a forward-tier model that is small by the working
+convention of
+Belcak et al. (2025)
+, and all four orchestrate frozen
+checkpoints: none re-engineers the model so that its parameters are aware of the
+tier boundary they will be split across. That shared property is the first half of
+the critique. The second half is the division visible in the last column of
+Table
+2
+. Two mechanisms, pipeline-distributed serving and
+phase disaggregation, split the computation
+structurally
+, by layer or by
+phase, and consult no confidence signal. Two, routing/cascades and the selective
+form of cross-tier speculative decoding, split it by
+difficulty
+, and
+stake their correctness on a forward model’s estimate of its own reliability.
+Mechanism
+Tier scope
+Crosses the seam
+Frozen
+Signal-gated
+Pipeline-distributed
+spans tiers
+layer activations, every token
+yes
+no
+Phase disaggregation
+within datacenter
+KV cache, once per request
+yes
+no
+Routing / cascades
+forward
+\to
+the query, when escalated
+yes
+yes
+Cross-tier spec. decoding
+forward
+\to
+draft tokens + verification
+yes
+partial
+Table 2:
+Four families of tiered inference, organized by whether a confidence
+signal gates what crosses the seam. All operate on frozen checkpoints; the
+signal dependency, not the systems detail, separates the structural splits
+(top two) from the difficulty-routed forms (bottom two).
+This division tracks a difference in outcome. The structural splits have
+consolidated: disaggregation is a production default, and the layer-split form is
+limited only by communication, a quantity that does not depend on the model’s
+self-knowledge. The difficulty-routed forms have not consolidated in the same
+sense. They are deployed, but each deployment re-solves the same problem, selecting and maintaining a threshold on a signal that drifts with the workload, and the literature that supports them is, to a first approximation, a catalogue of
+methods for propping up that signal. The mechanism that avoids the confidence
+signal scales with bandwidth; the mechanism that depends on it scales with the
+quality of an estimate that the forward model is, by construction, not reliably
+able to make. The confidence signal is the fault line.
+We are not the first to enumerate these methods. A recent survey catalogues
+routing and cascading techniques and their reported trade-offs in detail
+(
+Moslem & Kelleher, 2026
+)
+. Our purpose is different: not to catalogue
+the methods but to locate the dependency they share, and to ask what that
+dependency costs in the limit. The next section states the gap that question
+exposes, and Section
+6
+answers it with a feasibility condition
+that holds regardless of how the threshold is chosen.
+4
+The gap: a shared dependency, uncharacterized
+The confidence signal has been studied from two directions, and both take the
+dependency on it as given. From below, the selective-prediction and abstention
+literature measures how well the signal separates correct outputs from incorrect
+ones, and documents that it does so poorly: confidence is miscalibrated, brittle
+to prompting, and reliable only when made expensive
+(
+Geifman & El-Yaniv, 2017
+;
+Guo et al., 2017
+;
+Wen et al., 2025
+)
+. From above, the systems literature
+treats the deferral threshold as the object to optimize, tuning it per
+deployment
+(
+Chen et al., 2024
+)
+, modeling the cascade probabilistically to
+set it
+(
+Zellinger & Thomson, 2025b
+)
+, or replacing the raw signal with a
+calibrated or learned one
+(
+Kotte, 2026
+;
+Zellinger & Thomson, 2025a
+)
+.
+Both directions improve the operating point. Neither asks whether an operating
+point that clears the bar exists at all.
+The nearest step toward that question is recent.
+Bouchard (2026)
+characterizes the cascade cost–quality frontier and finds, across the settings
+studied, that cascade performance is limited primarily by structural cost rather
+than by the strength of the routing signal. This is a characterization rather than
+another method, and we build on it directly. But it is a characterization at a
+fixed location in cost space: the analysis reads off the binding constraint in the
+regime where local computation is a billed cost. Whether that constraint is
+intrinsic to tiered cascades or an artifact of the cost regime, and what becomes
+of it when the marginal cost of a local forward pass goes to zero, is left open.
+The gap is therefore narrow and specific. What is missing, to our knowledge, is a
+closed-form condition, expressed in the quantities the selective-prediction
+literature already measures: the router’s sensitivity and false-escalation rate,
+the two tiers’ error rates, and the tolerated excess error, stating when no
+threshold makes the cascade worthwhile, together with the dependence of that
+condition on the architecture cost ratio
+\kappa
+before
+tuning a threshold, whether any threshold can succeed on a given workload and cost
+structure. And by treating
+\kappa
+\kappa
+5
+states the argument this exposes as falsifiable propositions, and
+Section
+6
+derives the condition.
+5
+Claims
+We state our claims as four propositions, ordered by what this paper does with
+each. The first we argue from the structure of existing mechanisms; the next two
+we derive; the last we hypothesize and specify a test for. Each is stated so that
+a concrete result would falsify it.
+P1 (Dependency).
+The quality–cost trade-off achievable by difficulty-routed tiering is governed by
+the forward model’s confidence signal, concretely, by the router’s operating
+point
+(f,s)
+Support:
+Section
+3
+, where every difficulty-routed
+mechanism is shown to reduce to a threshold on this signal.
+A falsifier:
+a
+difficulty-routed system whose quality–cost frontier is insensitive to controlled
+degradation of the confidence signal.
+P2 (Ceiling).
+There exist workloads and cost structures, combinations of forward-model accuracy
+q
+u
+\delta
+\kappa
+Support:
+Section
+6
+, where the region is
+derived in closed form.
+A falsifier:
+a threshold achieving net benefit on a
+workload and cost structure the condition places in the empty region.
+P3 (Inversion).
+Which quantity governs the outcome is regime-dependent through
+\kappa
+\kappa
+\kappa^{\star}_{\mathrm{ceil}}
+Bouchard (2026)
+finds structural cost
+dominant. As
+\kappa\to 0
+1
+) and signal quality
+instead determines the achievable operating point: the locally resolved fraction
+1-e_{q}
+\kappa
+\kappa
+Support:
+Section
+6
+.
+A falsifier:
+a demonstration that signal improvements fail to move the
+achieved operating point on genuinely sunk-cost hardware, or that cost-structure
+changes continue to dominate the outcome as
+\kappa\to 0
+P4 (Co-design escape).
+The ceiling is a property of frozen-checkpoint orchestration, not of tiering as
+such. A model co-designed so that its parameters are aware of the tier boundary
+they are split across, one that jointly meets the three requirements of
+Section
+7
+, can reach operating points unattainable by
+thresholding a frozen model’s signal. This proposition is a hypothesis, not a
+result: we do not build or evaluate such a model here.
+Test:
+the protocol
+specified in Section
+8
+.
+A falsifier:
+a demonstration
+that the three requirements cannot be met jointly, or that a model meeting them
+fails to improve the quality–cost frontier over a tuned frozen-checkpoint cascade.
+P2 and P3 are the formal core, and the remainder of the paper turns on them.
+Section
+6
+derives both from the definitions of
+Section
+2
+.
+6
+The feasibility condition
+We now make the dependency of Section
+3
+precise. Modeling the
+router as the binary test of Section
+2.3
+, we write the
+cascade’s cost and error in the notation of Table
+1
+and ask when
+some operating point
+(f,s)
+\kappa
+\kappa
+6.1
+Two constraints
+We analyze the generate-then-judge cascade: every query is run on the forward
+model
+L
+c_{L}
+D
+c_{D}
+e=s(1-q)+fq
+1
+). We compare
+against the baseline of sending every query to
+D
+c_{D}
+Cost.
+The cascade’s per-query cost is
+c_{L}+e\,c_{D}
+c_{L}+e\,c_{D}<c_{D}\;\;\Longleftrightarrow\;\;e<1-\kappa,
+(3)
+dividing by
+c_{D}
+\kappa=c_{L}/c_{D}
+2
+).
+Quality.
+Each query falls in one of four cells according to whether
+L
+L
+D
+\displaystyle E_{\text{cascade}}
+\displaystyle=\underbrace{q(1-f)\cdot 0}_{\text{$L$ right, kept}}+\underbrace{qf\cdot u}_{\text{$L$ right, escalated}}+\underbrace{(1-q)(1-s)\cdot 1}_{\text{$L$ wrong, kept}}+\underbrace{(1-q)s\cdot u}_{\text{$L$ wrong, escalated}}
+\displaystyle=(1-q)(1-s)+u\,\big[\,qf+(1-q)s\,\big]=(1-q)(1-s)+u\,e.
+(4)
+Tolerating excess error
+\delta
+u
+(1-q)(1-s)+u\,e\;\leq\;u+\delta.
+(5)
+We assume throughout the non-degenerate regime
+0<\delta<(1-q)-u
+\,(1-q)>u
+L
+u
+10
+discusses relaxing this, which strengthens
+the result.
+6.2
+When no threshold suffices
+Let
+e_{q}
+5
+). A better-discriminating router catches
+L
+e_{q}
+Proposition 1
+(Feasibility)
+.
+A cascade admits an operating point satisfying both (
+3
+) and
+(
+5
+) if and only if
+\kappa\;<\;1-e_{q}.
+(6)
+Proof.
+Quality requires
+e\geq e_{q}
+e_{q}
+e<1-\kappa
+3
+). A common
+e
+e_{q}<1-\kappa
+\kappa<1-e_{q}
+\square
+The content of Proposition
+1
+is that
+e_{q}
+1-\kappa
+\kappa
+e_{q}
+Corollary 1
+(Signal-free floor; conditional impossibility)
+.
+For an uninformative signal (the ROC diagonal
+s=f
+e=s
+s\geq 1-\delta/[(1-q)-u]
+e_{q}=1-\delta/[(1-q)-u]
+\kappa\;<\;\kappa^{\star}_{\mathrm{floor}}\;=\;\frac{\delta}{(1-q)-u}.
+(7)
+Equivalently, when
+\kappa\,[(1-q)-u]\geq\delta
+requires
+a strictly
+informative signal.
+Corollary 2
+(Perfect-signal ceiling; absolute impossibility)
+.
+For a perfectly discriminating signal (
+f=0
+L
+e_{q}=[(1-q)-u-\delta]/(1-u)
+\kappa\;<\;\kappa^{\star}_{\mathrm{ceil}}\;=\;1-\frac{(1-q)-u-\delta}{1-u}.
+(8)
+For
+\kappa\geq\kappa^{\star}_{\mathrm{ceil}}
+Between the two thresholds,
+\kappa^{\star}_{\mathrm{floor}}\leq\kappa<\kappa^{\star}_{\mathrm{ceil}}
+e_{q}
+1-\kappa
+6.3
+The inversion
+Read Proposition
+1
+along the
+\kappa
+2
+). As
+\kappa\to 0
+1-\kappa\to 1
+\kappa<\kappa^{\star}_{\mathrm{floor}}
+6
+) holds for every
+signal (Corollary
+1
+): feasibility becomes unconditional. What remains
+signal-limited is the operating point. Cost-minimizing operation escalates at the
+quality-minimal rate
+e=e_{q}
+1-e_{q}
+e_{q}\approx 0.94
+6.5
+), while a discriminating signal keeps the
+workload local. Cost stops excluding operating points; signal quality prices them.
+As
+\kappa
+\kappa^{\star}_{\mathrm{ceil}}
+\kappa
+Bouchard (2026)
+finds structural cost dominant is the
+upper part of this axis; the decentralized regime sits at the lower end, where the
+same analysis makes signal quality the quantity that sets the outcome.
+Decentralization does not loosen a fixed ceiling: it moves the system to the part of
+the axis where feasibility is free and value is signal-priced (P3).
+6.4
+The price of a robust signal
+The one signal that reliably beats the diagonal is self-consistency, which samples
+N
+2.3
+).
+It multiplies the local cost,
+c_{L}\mapsto Nc_{L}
+\kappa\mapsto N\kappa
+6
+), the affordable sample budget is
+N^{\star}=(1-e_{q})/\kappa
+N^{\star}\;=\;\frac{\delta}{\kappa\,[(1-q)-u]}\;=\;\frac{\delta\,\rho}{(1-q)-u},\qquad\rho\equiv\frac{1}{\kappa}=\frac{c_{D}}{c_{L}}.
+(9)
+For
+q=0.6
+u=0.05
+\delta=0.02
+\rho=30
+N^{\star}=(0.02)(30)/0.35\approx 1.7
+e_{q}
+N
+N\kappa<1-e_{q}(N)
+e_{q}(N)
+N
+9
+) evaluates it at the signal-free floor and is therefore a lower
+bound on the affordable budget, under the pessimistic assumption that the samples do
+not improve discrimination. Evaluating instead at the perfect-signal point of
+Corollary
+2
+gives the upper extreme,
+N<(1-e^{\mathrm{pf}}_{q})/\kappa\approx 19.6
+\rho=30
+\rho=1/\kappa
+\rho=1000
+\kappa\to 0
+6.3
+arriving through a second door: where local
+compute is billed, even the robust signal must fit a budget of tens of samples;
+where it is sunk, signal quality alone decides.
+6.5
+A worked point
+The same parameters fix the two thresholds. With
+(1-q)-u=0.35
+7
+) gives
+\kappa^{\star}_{\mathrm{floor}}=0.02/0.35\approx 0.057
+8
+) gives
+\kappa^{\star}_{\mathrm{ceil}}=1-0.33/0.95\approx 0.65
+\kappa\approx 0.057
+0.65
+\kappa\to 0
+2
+plots the feasible region in the
+(\kappa,\text{signal-quality})
+Figure 2:
+The feasibility region of Proposition
+1
+in the
+cost-ratio / signal-quality plane. Below
+\kappa^{\star}_{\mathrm{floor}}
+\kappa^{\star}_{\mathrm{ceil}}
+\kappa^{\star}_{\mathrm{floor}}
+q=0.6
+u=0.05
+\delta=0.02
+The condition rests on assumptions stated where they were made: the
+generate-then-judge cost model, two tiers,
+u
+e_{q}
+10
+examines each
+and argues that the realistic relaxations tighten rather than loosen the ceiling.
+Section
+7
+turns (
+6
+) from a diagnostic into
+design requirements.
+7
+From condition to requirements
+Proposition
+1
+is diagnostic: given a workload and a
+deployment, it says whether any threshold can work. Read prescriptively, it also
+says what an architecture must provide to enlarge the feasible region rather than
+search within it. The feasibility margin
+1-\kappa-e_{q}
+e_{q}
+\kappa
+\kappa
+7.1
+Three requirements
+R1: a calibrated escalation signal at near-zero marginal cost.
+This requirement comes directly from Section
+6
+. The feasibility
+margin is destroyed in two ways: by a poorly calibrated signal, which raises
+e_{q}
+1
+; and by buying calibration through
+self-consistency, which multiplies
+\kappa
+\kappa
+9
+). A frozen checkpoint offers one or the other: its
+cheap single-pass signals are miscalibrated, and its one reliable signal is
+expensive. R1 requires both at once, a signal that is calibrated
+and
+read
+at the cost of the forward pass already being computed, not a multiple of it.
+R2: a cross-tier payload compressible below the link.
+The inequality treats the escalation cost
+c_{D}
+c_{D}
+2
+), and is bandwidth-bound as a result. R2
+requires that whatever crosses the seam on escalation be compressible below the
+available bandwidth, so that the handoff is cheap rather than a second bottleneck.
+R3: placement that respects tier locality.
+The decentralized regime that drives the inversion of
+Section
+6.3
+depends on the local-pass cost
+c_{L}
+c_{L}
+R1 follows from the inequality; R2 and R3 follow from requiring its cost terms be
+physically achievable in a tiered deployment rather than nominal. Together they
+describe a model whose parameters are aware of the seam, which is precisely what
+frozen-checkpoint orchestration, by construction, is not.
+7.2
+The primitive gap
+None of the three requirements is speculative; each is met, in isolation, by an
+existing trained-in primitive (Table
+3
+). Calibrated early exit
+attaches confidence-bearing exit heads inside the network, yielding a per-layer
+signal at the cost of the forward pass already in flight
+(
+Schuster et al., 2022
+;
+Jin & Wu, 2024
+;
+Elhoushi et al., 2024
+)
+; this addresses R1, with the caveat that the
+exploitable headroom appears to shrink on the deepest modern models
+(
+Wei et al., 2026
+)
+. Learned activation bottlenecks, developed for
+split computing, compress the representation that crosses a partition boundary to a
+fraction of its size
+(
+Matsubara et al., 2022
+;
+Ma et al., 2025
+)
+; this
+addresses R2. Locality-aware routing objectives train a mixture-of-experts model so
+that token-to-expert assignment clusters by locality rather than scattering across
+devices
+(
+Li et al., 2024
+;
+Nie et al., 2024
+)
+; this addresses R3, where the
+prevailing alternative optimizes placement after training rather than as an
+objective
+(
+Wu et al., 2025
+)
+.
+Trained-in primitive
+R1 signal
+R2 payload
+R3 locality
+Calibrated early exit
+(
+Schuster et al., 2022
+;
+Jin & Wu, 2024
+)
+✓
+Learned activation bottleneck
+(
+Matsubara et al., 2022
+)
+✓
+Locality-aware MoE
+(
+Li et al., 2024
+)
+✓
+Table 3:
+Each requirement of Section
+7.1
+is satisfied in
+isolation by a trained-in primitive; no single trained model satisfies all three.
+The primitives originate in three separate literatures, adaptive-depth
+inference, split computing, and mixture-of-experts systems, developed for
+unrelated ends.
+The pattern in Table
+3
+is the gap. The diagonal is filled and the
+rest is empty: the early-exit models are not built with compressible cross-tier
+handoffs or locality-aware placement; the split-computing bottlenecks carry no
+calibrated exit signal and no expert-placement objective; the locality-aware
+mixtures expose no calibrated escalation signal. The primitives have not been
+co-developed because they answer to different communities and different benchmarks.
+A model that satisfied all three jointly, a calibrated signal at the seam, a
+compressible handoff across it, and placement that keeps the forward pass local, is not a combination any current checkpoint provides. Whether such a model can be
+trained, and whether it clears the operating points a tuned frozen cascade cannot,
+is the empirical question Section
+8
+frames as future work.
+8
+A candidate architecture and how to test it
+What follows is a proposal, not an evaluation. We describe an architecture that
+would satisfy R1–R3 jointly, state the hypothesis it embodies in the terms of
+Section
+6
+, and specify a protocol that would test it. We do not
+build or evaluate this architecture in this paper; it is the
+position’s forward-looking conclusion, and its validation is left as the
+program below.
+8.1
+The architecture
+The three requirements describe one model, not three. A single network is trained
+so that a prefix of its layers constitutes the forward-tier model and the whole
+constitutes the backstop, with three trained-in features at the layer we have been
+calling the seam.
+First, a calibrated exit head at the seam (R1) produces both an answer and a
+confidence, trained with a calibration-aware objective so that the confidence is
+usable as an escalation signal at the cost of the forward pass already computed,
+rather than a multiple of it
+(
+Schuster et al., 2022
+;
+Jin & Wu, 2024
+;
+Elhoushi et al., 2024
+)
+. Second, a learned bottleneck at the seam (R2) compresses
+the hidden state into a compact code, trained end-to-end so that the upstream layers
+can resume computation from the decompressed code; escalation then transmits the
+code and
+continues
+the forward pass on the backstop rather than re-running it
+from the prompt
+(
+Matsubara et al., 2022
+;
+Ma et al., 2025
+)
+. Third, a
+locality objective on the model’s sparsity (R3) places the prefix experts on the
+forward tier and the remainder on the backstop, so that a non-escalated forward pass
+stays local and
+c_{L}
+(
+Li et al., 2024
+)
+. The forward tier runs its prefix locally, emits an answer
+and a calibrated confidence at no added cost, and on low confidence escalates a
+compressed code from which the backstop resumes. The synthesis is the contribution:
+each feature exists, but no current checkpoint carries all three, and the point of
+training them together is that they interact at the same seam.
+8.2
+What it would change
+In the terms of Section
+6
+, the architecture targets the
+\kappa\to 0
+e_{q}
+2
+that a frozen
+cascade cannot reach. A frozen cascade reaches that corner only by accident: its
+cheap signal has high
+e_{q}
+N^{\star}
+9
+), and its escalation re-runs from scratch. The co-designed model
+is built to occupy the corner, a calibrated seam signal lowers
+e_{q}
+\kappa
+c_{L}
+\kappa
+\kappa^{\star}=1-e_{q}
+8.3
+A validation protocol
+The protocol tests P4 against its own falsifier from Section
+5
+:
+that a model meeting R1–R3 fails to improve the quality–cost frontier over a
+tuned
+frozen-checkpoint cascade.
+Go/no-go gate.
+The first experiment measures the one risk that can end the program early. R1 assumes
+a calibrated, accurate exit head is attainable at the seam, and recent evidence
+suggests the exploitable early-exit headroom narrows on the deepest models
+(
+Wei et al., 2026
+)
+. Before training the full architecture, we would
+measure, at the target scale, whether an exit head at the chosen prefix depth yields
+a risk–coverage curve usefully better than the cheap single-pass signals it must
+replace. If it does not, R1’s primitive does not hold at that scale, and the
+architecture’s premise fails; the honest outcome is to report that and stop.
+Comparison.
+Conditional on the gate, the treatment is the co-designed model and the baseline is
+the strongest tuned frozen cascade on a matched parameter budget: the same prefix
+model as the small tier and the same full model as the backstop, with a calibrated
+router and its threshold swept to trace the baseline frontier
+(
+Chen et al., 2024
+)
+.
+Sweeping the co-designed model’s exit threshold traces its frontier. The primary
+metric is the empirical analogue of Figure
+2
+: whether the
+co-designed frontier dominates, lower cost at equal quality, or higher quality at
+equal cost, and whether it remains feasible at values of
+\kappa
+Mechanism measurements.
+To attribute any difference to the three requirements rather than to confounds, we
+would separately measure each leg: the calibration of the seam signal as a
+risk–coverage curve (R1), the seam payload size and its contribution to escalation
+latency (R2), and the cross-tier traffic of a non-escalated forward pass (R3).
+Evaluation would span an in-distribution workload
+(
+Cobbe et al., 2021
+)
+and a
+distribution-shifted one, since the premise under test is signal reliability under
+field conditions, where the cheap signals are known to degrade.
+Scope.
+This is a focused frontier comparison on a single small/large pair and a small number
+of workloads, not a production system and not a frontier-scale training effort. It is
+a multi-week study on modest accelerator capacity, and its deliverable is the
+frontier comparison above, evidence for or against P4, rather than a deployable
+artifact. We flag the cost here so the program is read as falsifiable and bounded,
+not open-ended.
+9
+Discussion
+The feasibility condition changes how the activity around tiered inference reads.
+We draw out three consequences and one caution.
+Fragmentation as a symptom.
+The routing and cascading literature is large and still growing, and it is usually
+read as a healthy diversity of methods, a catalogue of routers, calibrators, and
+thresholds, each improving on the last
+(
+Moslem & Kelleher, 2026
+)
+.
+Proposition
+1
+suggests a different reading. Each method is a
+way of reaching a lower
+e_{q}
+1-\kappa
+The inversion redirects the question.
+Decentralized inference is normally argued as a cost, latency, or data-residency
+play. The
+\kappa
+\kappa\to 0
+Bouchard (2026)
+finds dominant in the paid regime stops excluding
+operating points, and signal quality instead sets the fraction of the workload the
+deployment resolves locally (Section
+6.3
+). The operative
+research question for decentralized inference is therefore not how to route cheaply (cost is already slack) but how to obtain a calibrated escalation signal at the
+seam, which is R1. The same move that makes decentralization attractive on cost
+makes signal quality the thing that decides whether it works. Effort spent driving
+down routing cost in this regime is spent against a constraint that no longer binds.
+Structural change, not signal engineering.
+The one form of tiering that consolidated into a production standard did so by
+sidestepping the confidence signal entirely: phase disaggregation splits by
+structure, not by difficulty, and is limited by a quantity, interconnect bandwidth, that does not depend on a model’s self-knowledge
+(
+Zhong et al., 2024
+)
+. The
+lesson generalizes. Durable gains in tiered inference have come from structural
+changes to how computation is divided, not from better estimates of a frozen model’s
+reliability. The co-designed architecture of Section
+8
+is that
+lesson applied to the difficulty-routing problem: rather than bolt a smarter router
+onto a frozen checkpoint, build the tier boundary into the model. Whether that
+succeeds is open, but the direction follows from where the boundary actually sits.
+A caution on where the margin is measured.
+The feasibility margin
+1-\kappa-e_{q}
+(
+Wen et al., 2025
+;
+Kotte, 2026
+)
+. A deployment that appears comfortably
+inside the feasible region on a benchmark can sit on its boundary in the field, as
+e_{q}
+8.3
+tests under distribution shift rather than
+in distribution alone. Section
+10
+turns to the assumptions on
+which the condition itself rests.
+10
+Limitations
+We separate limitations of three kinds: assumptions inside the formal model,
+exposure carried by the architectural proposal, and the evidential base the
+argument rests on. For each assumption in the model we state the direction of the
+effect when it is relaxed, because several of them are conservative (the realistic case tightens the ceiling rather than loosening it), and a limitations section that
+did not say so would understate the result as readily as overstate it.
+10.1
+Assumptions in the formal model
+The cost model is generate-then-judge.
+Proposition
+1
+charges every query the forward-pass cost
+c_{L}
+6.1
+). This is the cascade case, and it is the
+case the paper is about: a signal read from the forward model’s own output. A
+predictive
+router that decides before running the small model, from features
+of the query alone, has a different cost structure and is not covered by this form
+of the condition. We regard this as a scope boundary rather than a threat, with one
+regime-dependent observation: a pre-generation router forgoes the forward model’s
+output as a signal source and must route on weaker query-level features, but it also
+avoids paying
+c_{L}
+\kappa
+\kappa
+Bouchard (2026)
+reports exactly this inversion
+empirically.
+The backstop’s error is taken independent of the escalated set.
+We set the backstop error to a constant
+u
+also
+weaker on them, so the realistic
+error on the escalated set is some
+u^{\prime}\geq u
+u^{\prime}
+u
+4
+) raises
+E_{\text{cascade}}
+e_{q}
+u
+strengthens
+the impossibility. We sketch the
+monotonicity here and give the formal statement in
+Appendix
+A
+.
+Confidence: high
+that the direction is
+as stated; the magnitude depends on the correlation between the two models’
+difficulty, which is workload-specific.
+The analysis is two-tier.
+The condition concerns a single seam between a forward tier and a backstop, while
+deployments chain several tiers (local, edge, regional, datacenter). We do not prove
+the multi-tier case. We expect it does not loosen the two-tier result: each seam in a
+chain is a two-tier decision subject to its own instance of
+Proposition
+1
+, and a chain is feasible only where every seam is,
+so the multi-tier feasible region is an intersection of two-tier regions and no
+larger than the tightest.
+Confidence: moderate
+; this is a composition
+argument, not a derivation, and cross-tier interactions we have not modeled could
+complicate it.
+Only the extremes of router quality are solved in closed form.
+We evaluate
+e_{q}
+1
+and
+2
+), which bracket the feasible
+range of
+\kappa
+6.2
+) is defined operationally; its exact shape
+depends on the router’s ROC parameterization, which we do not commit to. The bracket
+is what the argument needs (P2 and P3 follow from the two thresholds), but a reader wanting the middle curve for a specific signal would supply an ROC model (for
+example binormal) that we leave open.
+Cost is a single scalar, and latency is folded into it.
+The ratio
+\kappa
+(
+Zhang et al., 2026
+)
+), a single
+\kappa
+Sunk cost is an idealization, not literally zero.
+The inversion is stated at
+\kappa\to 0
+\kappa
+\kappa
+\kappa=0
+10.2
+The architectural proposal
+The candidate architecture of Section
+8
+is a hypothesis, and its
+three legs are not equally grounded. R1 (calibrated early exit) and R3
+(locality-aware placement) map onto established primitives; R2 as we use it, training a bottleneck so the backstop
+resumes
+a partially computed forward pass
+from a compressed seam code, rather than merely compressing a transmitted activation, goes beyond what the split-computing literature establishes
+(
+Matsubara et al., 2022
+)
+. Whether a backstop can resume from such a code across
+the seam, with a different upper stack, is part of what the protocol of
+Section
+8.3
+would test, not something we assume. The R2
+leg therefore carries more unvalidated weight than the other two, and we mark it as
+the architectural bet most likely to fail.
+10.3
+The evidential base
+The argument is motivated by a finding we cite rather than establish: that cheap,
+single-pass confidence signals are miscalibrated and brittle, and that the reliable
+alternative is expensive
+(
+Wen et al., 2025
+;
+Kotte, 2026
+)
+. If that
+finding were wrong, or held only on narrow workloads, the motivation for the whole
+analysis would weaken: a well-calibrated cheap signal would keep
+e_{q}
+9
+) would not bite. We rely on
+it because it is replicated across the abstention and calibration literature, but it
+is an input to our argument, not an output of it, and the protocol’s
+distribution-shift arm (Section
+8.3
+) is in part a test of
+whether it holds where deployments actually run.
+The net picture: the cost-model scope, the two-tier restriction, and the scalar
+\kappa
+u
+11
+Ethics and broader impact
+Tiered inference is argued, in part, on privacy: keep computation on the user’s
+device and escalate only when necessary, so that most data never leaves the local
+tier. The mechanism this paper analyzes has a consequence that cuts against that
+framing, and the consequence is structural rather than incidental.
+The privacy inversion.
+The escalation criterion is the forward model’s low confidence, and a model is least
+confident on inputs that are atypical for it: this is the basis of selective
+prediction itself
+(
+Geifman & El-Yaniv, 2017
+)
+. The fraction of traffic that crosses
+the seam to the datacenter is therefore not a random sample of queries; it is
+selected for atypicality. Atypical queries are disproportionately the unusual, rare,
+long-tail cases, and sensitivity tends to live in that same tail: the unusual medical
+situation, the identifying personal detail, the edge-case circumstance a common query
+does not contain. A system that keeps the mundane local and escalates the atypical
+thus ships the more sensitive fraction of traffic off-device while retaining the
+benign remainder, close to the opposite of the privacy guarantee the local-first
+framing suggests. We state the correlation between atypicality and sensitivity as a
+reasoned expectation, not a measured fact; it is itself an empirical claim, and one a
+deployment should verify rather than assume.
+Confidence: moderate.
+Who escalates.
+The forward model’s accuracy
+q
+q
+Mitigations, and their tensions.
+The architecture of Section
+8
+inherits these consequences and,
+because it is co-designed, is also where they could be addressed, though not without
+tension. The learned bottleneck of R2 could be trained to suppress identifying detail
+in the escalated code, but the backstop needs enough of the representation to answer,
+so a privacy-preserving bottleneck trades against the quality the escalation exists to
+provide; this is an open problem, not a solved one. Per-group escalation rates can be
+made a first-class deployment metric, surfacing the disparity that the mean hides, but
+measuring it requires the group labels that privacy-conscious deployments avoid
+collecting. A user can be allowed to refuse escalation for a sensitive query and accept
+the local model’s answer, but that returns the user to the lower-accuracy tier exactly
+when the query is hardest. We raise these not as fixes but as the design space the
+inversion opens, and as reasons the privacy case for tiered inference should be made on
+the escalated fraction, not the local one.
+Scope.
+None of this is an argument against tiered or decentralized inference, which has real
+privacy and efficiency benefits. It is an argument that those benefits are not
+automatic, that they accrue to the queries that stay local and not to the ones that
+leave, and that the selection of which queries leave is correlated with both
+sensitivity and group membership in ways a deployment should measure. The point is to
+design and report against the consequence, not to abandon the architecture that
+produces it.
+12
+Future work
+The central direction is the validation program of
+Section
+8.3
+: train a model that meets R1–R3 jointly and
+test, against a tuned frozen-checkpoint cascade, whether it clears operating points
+the cascade cannot (P4). That experiment is the paper’s natural sequel, and its
+go/no-go gate, whether usable early-exit headroom survives at the target scale, is the first thing it would resolve.
+Three extensions would strengthen the formal result. The condition is two-tier;
+generalizing it to a chain of tiers requires either proving the composition argument
+of Section
+10.1
+, that a multi-tier feasible region is the
+intersection of its per-seam two-tier regions, or finding the cross-tier interaction
+that breaks it. The cost ratio is a scalar; a multi-objective form that separates
+compute cost from wide-area latency would cover the deployments, such as selective
+cross-tier speculative decoding, where round-trip time binds independently of compute
+(
+Zhang et al., 2026
+)
+. And the contingent band between the chance and
+perfect thresholds is defined operationally; instantiating
+e_{q}
+6.2
+into a full
+feasibility surface, at the cost of committing to a parameterization the argument does
+not currently need.
+Two of the paper’s claims are empirical and unsettled, and testing them matters more
+than extending the algebra. The feasibility margin is evaluated where the signal is
+best, in distribution, and how far it shrinks in the field, as
+e_{q}
+11
+are likewise testable: whether escalation rates are in fact
+higher for the users a small model serves worst, and whether the atypicality that
+triggers escalation correlates with sensitivity as we expect, are questions a
+deployment can answer with per-group instrumentation. The argument depends on the
+first of these and implies the second; both deserve measurement rather than the
+reasoned expectation we have offered.
+13
+Conclusion
+We began with a question about tiered inference: whether pushing computation outward
+relocates the constraint that binds, or only relocates the compute. The answer is
+that it depends on a single quantity the literature had left implicit. Modeling the
+routing decision as a binary test and denominating local and escalation cost through
+the architecture cost ratio
+\kappa
+1
+), bracketed by a signal-free floor below which a
+cascade works at any signal quality and a perfect-signal ceiling above which none can
+(Corollaries
+1
+and
+2
+). The four mechanisms that make up
+the current toolkit share the dependency the condition is about, and the one that
+escaped it, phase disaggregation, is the one that reached production. The
+condition turns into design requirements that existing trained-in primitives meet
+only in isolation, never jointly.
+The condition’s most consequential reading is along the
+\kappa
+Appendix A
+Full derivation of the feasibility condition
+This appendix reproduces in full the steps shown in outline in
+Section
+6
+, and proves the two claims deferred to it: that the
+signal-free floor never exceeds the perfect-signal ceiling
+(Lemma
+1
+), and that relaxing the constant-backstop-error assumption
+tightens the ceiling (Lemma
+2
+). Notation is that of
+Table
+1
+; we work in the non-degenerate regime
+(1-q)>u,\qquad 0<\delta<(1-q)-u,
+(10)
+so that the forward model errs more often than the backstop (escalation can reduce
+error) and the tolerance is smaller than the gap to be closed (the cascade is not
+satisfied by the forward model alone).
+A.1
+Cost constraint
+Every query is run on the forward model at cost
+c_{L}
+e
+c_{D}
+c_{L}+e\,c_{D}
+c_{D}
+c_{L}+e\,c_{D}<c_{D}\;\Longleftrightarrow\;c_{L}<(1-e)\,c_{D}\;\Longleftrightarrow\;\kappa<1-e\;\Longleftrightarrow\;e<1-\kappa,
+(11)
+dividing by
+c_{D}>0
+\kappa=c_{L}/c_{D}
+A.2
+Error decomposition and quality constraint
+Partition the workload by whether the forward model
+L
+L
+escalate?
+probability
+answer / error contribution
+yes
+no
+q(1-f)
+L
+\Rightarrow 0
+yes
+yes
+qf
+D
+u\Rightarrow qf\,u
+no
+no
+(1-q)(1-s)
+L
+\Rightarrow(1-q)(1-s)
+no
+yes
+(1-q)s
+D
+u\Rightarrow(1-q)s\,u
+Summing the error column and using
+e=qf+(1-q)s
+E_{\text{cascade}}=(1-q)(1-s)+u\big[qf+(1-q)s\big]=(1-q)(1-s)+u\,e.
+(12)
+Requiring the cascade error to exceed the baseline
+u
+\delta
+(1-q)(1-s)+u\,e\leq u+\delta.
+(13)
+A.3
+Feasibility
+For a router with a fixed ROC curve, sliding the decision threshold traces operating
+points
+(f,s)
+e
+e_{q}
+13
+). (The set of quality-satisfying
+e
+e_{q}
+Proposition 2
+(restatement of Proposition
+1
+)
+.
+A cascade admits an operating point satisfying both (
+11
+) and
+(
+13
+) if and only if
+\kappa<1-e_{q}
+Proof.
+Cost requires
+e<1-\kappa
+e\geq e_{q}
+[e_{q},\,1-\kappa)
+e_{q}<1-\kappa
+\kappa<1-e_{q}
+e
+e_{q}
+e
+e_{q}
+1-\kappa
+A.4
+The two thresholds
+Evaluating
+e_{q}
+Chance signal (floor).
+An uninformative signal lies on the ROC diagonal
+s=f
+e=s(1-q)+sq=s
+s=e
+13
+),
+\displaystyle(1-q)(1-e)+u\,e
+\displaystyle\leq u+\delta
+\displaystyle(1-q)-u-\delta
+\displaystyle\leq e\big[(1-q)-u\big]
+\displaystyle e\;\geq\;e_{q}^{\mathrm{ch}}
+\displaystyle=\frac{(1-q)-u-\delta}{(1-q)-u}=1-\frac{\delta}{(1-q)-u},
+(14)
+using
+(1-q)-u>0
+\kappa<1-e_{q}^{\mathrm{ch}}=\delta/[(1-q)-u]=\kappa^{\star}_{\mathrm{floor}}
+\kappa\,[(1-q)-u]\geq\delta
+Perfect signal (ceiling).
+A perfectly discriminating signal escalates only the forward model’s errors (
+f=0
+e\leq 1-q
+s=e/(1-q)
+(1-q)s=e
+(1-q)(1-s)=(1-q)-e
+13
+) becomes
+\displaystyle(1-q)-e+u\,e
+\displaystyle\leq u+\delta
+\displaystyle(1-q)-u-\delta
+\displaystyle\leq e\,(1-u)
+\displaystyle e\;\geq\;e_{q}^{\mathrm{pf}}
+\displaystyle=\frac{(1-q)-u-\delta}{1-u}.
+(15)
+The requirement
+e_{q}^{\mathrm{pf}}\leq 1-q
+10
+): it reduces to
+-qu\leq\delta
+\delta>0
+\kappa<1-e_{q}^{\mathrm{pf}}=\kappa^{\star}_{\mathrm{ceil}}
+Lemma 1
+(Ordering)
+.
+Under (
+10
+),
+\kappa^{\star}_{\mathrm{floor}}\leq\kappa^{\star}_{\mathrm{ceil}}
+e_{q}^{\mathrm{pf}}\leq e_{q}^{\mathrm{ch}}
+Proof.
+Write
+a=(1-q)-u>0
+14
+) and
+(
+15
+),
+e_{q}^{\mathrm{ch}}=(a-\delta)/a
+e_{q}^{\mathrm{pf}}=(a-\delta)/(1-u)
+a-\delta>0
+10
+). Dividing,
+e_{q}^{\mathrm{pf}}/e_{q}^{\mathrm{ch}}=a/(1-u)
+a=(1-q)-u\leq 1-u
+q\geq 0
+e_{q}^{\mathrm{pf}}\leq e_{q}^{\mathrm{ch}}
+1-e_{q}
+For
+\kappa^{\star}_{\mathrm{floor}}\leq\kappa<\kappa^{\star}_{\mathrm{ceil}}
+A.5
+Self-consistency
+A self-consistency signal of
+N
+c_{L}\mapsto Nc_{L}
+\kappa\mapsto N\kappa
+N\kappa<1-e_{q}
+N<N^{\star}=(1-e_{q})/\kappa
+1-e_{q}^{\mathrm{ch}}=\delta/[(1-q)-u]
+N^{\star}=\frac{\delta}{\kappa\,[(1-q)-u]}=\frac{\delta\,\rho}{(1-q)-u},\qquad\rho=1/\kappa.
+(16)
+A.6
+Monotonicity in backstop difficulty
+We now relax the assumption that the backstop error is the constant
+u
+10.1
+). Let
+u_{e}
+escalated
+subset; the baseline error over the whole
+workload remains
+u
+u
+u_{e}
+12
+), while the baseline on the right of
+(
+13
+) stays
+u
+(1-q)(1-s)+u_{e}\,e\leq u+\delta.
+(17)
+Lemma 2
+(Monotonicity)
+.
+For a fixed router, the minimum quality-feasible escalation rate
+e_{q}
+u_{e}
+u_{e}\in[u,\,1-q)
+\kappa^{\star}=1-e_{q}
+u_{e}
+u_{e}=u
+u_{e}>u
+Proof.
+Take the chance router (
+s=e
+17
+) with
+s=e
+(1-q)-(1-q)e+u_{e}e\leq u+\delta\;\Longleftrightarrow\;e\geq\frac{(1-q)-u-\delta}{(1-q)-u_{e}}\equiv e_{q}(u_{e}),
+valid while
+(1-q)-u_{e}>0
+(1-q)-u-\delta>0
+10
+) and independent of
+u_{e}
+(1-q)-u_{e}
+u_{e}
+e_{q}(u_{e})
+u_{e}
+e_{q}(u)=e_{q}^{\mathrm{ch}}
+14
+) and
+e_{q}(u_{e})\to\infty
+u_{e}\to(1-q)^{-}
+\kappa^{\star}=1-e_{q}
+u_{e}
+Because escalated queries are those the forward model found hard, and a capable
+backstop is typically also weaker on them, the realistic case is
+u_{e}>u
+2
+the constant-
+u
+6
+hold a
+fortiori under the realistic relaxation.
+A.7
+Worked values
+For
+q=0.6
+u=0.05
+\delta=0.02
+(1-q)-u=0.35
+14
+) gives
+e_{q}^{\mathrm{ch}}=1-0.02/0.35\approx 0.943
+\kappa^{\star}_{\mathrm{floor}}\approx 0.057
+15
+) gives
+e_{q}^{\mathrm{pf}}=0.33/0.95\approx 0.347
+\kappa^{\star}_{\mathrm{ceil}}\approx 0.653
+1
+; and (
+16
+) at
+\rho=30
+N^{\star}=0.6/0.35\approx 1.7
+References
+Aggarwal et al. (2023)
+Pranjal Aggarwal, Aman Madaan, et al.
+Automix: Automatically mixing language models, 2023.
+Ahuja (2024)
+Sumit P. Ahuja.
+Zero-Party Data Infrastructure.
+U.S. Patent Application No. 19/265,795, 2024.
+Provisional filed 2024-07-12; non-provisional filed 2025-07-10; pending.
+Belcak et al. (2025)
+Peter Belcak, Greg Heinrich, Shizhe Diao, Yonggan Fu, Xin Dong, Saurav Muralidharan, Yingyan Celine Lin, and Pavlo Molchanov.
+Small language models are the future of agentic ai, 2025.
+Borzunov et al. (2023)
+Alexander Borzunov, Dmitry Baranchuk, Tim Dettmers, Maksim Ryabinin, Younes Belkada, Artem Chumachenko, Pavel Samygin, and Colin Raffel.
+Petals: Collaborative inference and fine-tuning of large models.
+In
+Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 3: System Demonstrations)
+, pp.  558–568, 2023.
+Bouchard (2026)
+Dylan Bouchard.
+Is escalation worth it? a decision-theoretic characterization of llm cascades, 2026.
+Chen et al. (2024)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+Frugalgpt: How to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research
+, 2024.
+Cobbe et al. (2021)
+Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano, et al.
+Training verifiers to solve math word problems, 2021.
+Ding et al. (2024)
+Dujian Ding, Ankur Mallick, Chi Wang, Robert Sim, Subhabrata Mukherjee, Victor Ruhle, Laks V. S. Lakshmanan, and Ahmed Hassan Awadallah.
+Hybrid llm: Cost-efficient and quality-aware query routing.
+In
+The Twelfth International Conference on Learning Representations (ICLR)
+, 2024.
+Elhoushi et al. (2024)
+Mostafa Elhoushi et al.
+Layerskip: Enabling early exit inference and self-speculative decoding.
+In
+Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (ACL)
+, 2024.
+Geifman & El-Yaniv (2017)
+Yonatan Geifman and Ran El-Yaniv.
+Selective classification for deep neural networks.
+In
+Advances in Neural Information Processing Systems 30 (NeurIPS 2017)
+, pp.  4878–4887, 2017.
+Geifman & El-Yaniv (2019)
+Yonatan Geifman and Ran El-Yaniv.
+Selectivenet: A deep neural network with an integrated reject option.
+In
+Proceedings of the 36th International Conference on Machine Learning (ICML)
+, pp.  2151–2159, 2019.
+Guo et al. (2017)
+Chuan Guo, Geoff Pleiss, Yu Sun, and Kilian Q. Weinberger.
+On calibration of modern neural networks.
+In
+Proceedings of the 34th International Conference on Machine Learning (ICML)
+, pp.  1321–1330, 2017.
+Jin & Wu (2024)
+Hongpeng Jin and Yanzhao Wu.
+Ce-collm: Efficient and adaptive large language models through cloud-edge collaboration, 2024.
+Kotte (2026)
+Varun Kotte.
+Ucci: Calibrated uncertainty for cost-optimal llm cascade routing, 2026.
+Li et al. (2024)
+Jing Li, Zhijie Sun, Dachao Lin, Xuan He, Yi Lin, Binfan Zheng, Li Zeng, Rongqian Zhao, and Xin Chen.
+Locmoe+: Enhanced router with token feature awareness for efficient llm pre-training, 2024.
+Ma et al. (2025)
+Jian Ma, Xinchen Lyu, Jun Jiang, Longhao Zou, Chenshan Ren, Qimei Cui, and Xiaofeng Tao.
+Fouriercompress: Layer-aware spectral activation compression for efficient and accurate collaborative llm inference, 2025.
+Matsubara et al. (2022)
+Yoshitomo Matsubara et al.
+Bottlefit: Learning compressed representations in deep neural networks for effective and efficient split computing, 2022.
+Moslem & Kelleher (2026)
+Yasmin Moslem and John D. Kelleher.
+Dynamic model routing and cascading for efficient llm inference: A survey, 2026.
+Mozannar & Sontag (2020)
+Hussein Mozannar and David Sontag.
+Consistent estimators for learning to defer to an expert.
+In
+Proceedings of the 37th International Conference on Machine Learning (ICML)
+, 2020.
+Nie et al. (2024)
+Xiaonan Nie, Qibin Liu, Fangcheng Fu, Shenhan Zhu, Xupeng Miao, Xiaoyang Li, Yang Zhang, Shouda Liu, and Bin Cui.
+Lsh-moe: Communication-efficient moe training via locality-sensitive hashing.
+In
+Advances in Neural Information Processing Systems 37 (NeurIPS 2024)
+, 2024.
+Ong et al. (2024)
+Isaac Ong et al.
+Routellm: Learning to route llms with preference data, 2024.
+Patel et al. (2024)
+Pratyush Patel, Esha Choukse, Chaojie Zhang, Aashaka Shah, Íñigo Goiri, Saeed Maleki, and Ricardo Bianchini.
+Splitwise: Efficient generative llm inference using phase splitting.
+In
+2024 ACM/IEEE 51st Annual International Symposium on Computer Architecture (ISCA)
+, 2024.
+Qin et al. (2025)
+Ruoyu Qin et al.
+Mooncake: Trading more storage for less computation : A kvcache-centric architecture for serving llm chatbot.
+In
+23rd USENIX Conference on File and Storage Technologies (FAST 25)
+, pp.  155–170, 2025.
+Schuster et al. (2022)
+Tal Schuster, Adam Fisch, Jai Gupta, Mostafa Dehghani, Dara Bahri, Vinh Q. Tran, Yi Tay, and Donald Metzler.
+Confident adaptive language modeling.
+In
+Advances in Neural Information Processing Systems 35 (NeurIPS 2022)
+, 2022.
+Sun et al. (2025)
+Tingyang Sun, Ting He, Bo Ji, and Parimal Parag.
+Optimizing resource allocation for geographically-distributed inference by large language models, 2025.
+Wei et al. (2026)
+Rui Wei, Rui Du, Hanfei Yu, Devesh Tiwari, Jian Li, Zhaozhuo Xu, and Hao Wang.
+The diminishing returns of early-exit decoding in modern llms, 2026.
+Wen et al. (2025)
+Bingbing Wen, Jihan Yao, Shangbin Feng, Chenjun Xu, Yulia Tsvetkov, Bill Howe, and Lucy Lu Wang.
+Know your limits: A survey of abstention in large language models.
+Transactions of the Association for Computational Linguistics
+, 13:529–556, 2025.
+doi:
+10.1162/tacl_a_00754
+.
+Wu et al. (2025)
+Tian Wu, Liming Wang, Zijian Wen, Xiaoxi Zhang, Xu Chen, Jingpu Duan, Xianwei Zhang, and Jinhang Zuo.
+Accelerating edge inference for distributed moe models with latency-optimized expert placement, 2025.
+Zellinger & Thomson (2025a)
+Michael J. Zellinger and Matt Thomson.
+Cost-saving llm cascades with early abstention, 2025a.
+Zellinger & Thomson (2025b)
+Michael J. Zellinger and Matt Thomson.
+Rational tuning of llm cascades via probabilistic modeling, 2025b.
+Zhang et al. (2026)
+Yida Zhang, Zhiyong Gao, Shuaibing Yue, Jie Li, and Rui Wang.
+A pipelined collaborative speculative decoding framework for efficient edge-cloud llm inference, 2026.
+Zheng & Yang (2025)
+Ce Zheng and Tingting Yang.
+Communication-efficient collaborative llm inference via distributed speculative decoding, 2025.
+Zhong et al. (2024)
+Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, and Hao Zhang.
+Distserve: Disaggregating prefill and decoding for goodput-optimized large language model serving.
+In
+18th USENIX Symposium on Operating Systems Design and Implementation (OSDI 24)
+, pp.  193–210, 2024.

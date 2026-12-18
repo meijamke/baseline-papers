@@ -1,0 +1,3033 @@
+Truthful and Expected-Payment-Optimal Model Routing in Graph-Based Agentic Workflows
+Jiayuan Liu
+1,2
+Mingyu Guo
+3
+Jiarui Gan
+4
+Vincent Conitzer
+1,2
+1
+Carnegie Mellon University
+2
+Foundations of Cooperative AI Lab (FOCAL)
+3
+Adelaide University
+4
+University of Oxford
+jiayuan4@cs.cmu.edu
+mingyu.guo@adelaide.edu.au
+jiarui.gan@cs.ox.ac.uk
+conitzer@cs.cmu.edu
+Abstract
+Assigning routine tasks to cheaper large language model (LLM) providers can reduce generation cost, but switching providers may require processing accumulated context again. Keeping dependent tasks with the same provider can instead reuse eligible context. Graph-based workflows therefore couple routing decisions across tasks. Independent providers may also privately know their real-time unit costs and strategically misreport them.
+We formulate this routing problem as a single-parameter procurement auction and propose
+Star
+(
+S
+trategy-proof
+T
+opology-aware
+A
+gent
+R
+outing), which minimizes virtual-cost-weighted graph workloads. Its allocation rule and payments, computed by integrating workload over possible cost reports, make truthful reporting utility-maximizing regardless of other providers’ reports and cover each truthful provider’s execution cost. With independent cost distributions and non-decreasing virtual costs,
+Star
+additionally minimizes the user’s expected total payment to providers. Controlled synthetic experiments separate the execution-cost benefit of topology awareness from the payment benefit of virtual-cost optimization: the former grows with fan-out and transferred payload, while the latter increases gradually along the tested prior-shape heterogeneity path. A paired sensitivity study quantifies how payment savings vary with prior misspecification while strategy-proofness is preserved.
+Keywords:
+Mechanism design, procurement auctions, strategy-proofness, LLM routing, graph-based agentic workflows, context reuse.
+Figure 1:
+Star
+overview.
+Star
+assigns a fixed workflow’s tasks to eligible model providers and determines their payments. Providers privately know unit costs
+c_{i}
+Star
+uses reported costs
+b_{i}
+w_{i}=q_{i}(A)
+b_{i}=c_{i}
+Star
+minimizes the user’s expected total payment among truthful, cost-covering mechanisms.
+Introduction
+Large language model (LLM) systems increasingly organize model calls into dependent workflows. Frameworks such as Graph of Thoughts
+[
+2
+]
+, MetaGPT
+[
+7
+]
+, and ChatDev
+[
+12
+]
+use structured interactions to address complex tasks. Routing can reserve more capable models for demanding tasks and assign routine tasks to cheaper models that meet their requirements, reducing the cost of executing the workflow
+[
+3
+,
+11
+,
+20
+]
+.
+We consider a user who needs a workflow executed and selects a model provider for each task node. Providers independently supply model services and seek to maximize profit. Before they submit bids, the orchestrator identifies the providers that meet each task’s requirements and specifies how their inference work is measured. Provider
+i
+c_{i}
+c_{i}
+First, a task’s cost depends on the providers assigned to neighboring tasks. Its provider must generate output and process the context received from upstream tasks. Keeping adjacent tasks with the same provider can reuse cached input; switching providers requires fresh processing. For example, a coding assistant may use a more capable, more expensive model for planning, switch to a cheaper, less capable model for a routine edit it can handle, and return to the more capable model for verification. With separate serving contexts and no eligible cache reuse for the transferred context, the cheaper model processes the accumulated context, and the more capable model processes the updated context on return. These two context-processing charges can exceed the saving on the routine edit. Globally economical routing therefore balances cheaper task execution against the cost of context switches, especially when a large context feeds many downstream tasks.
+Second, providers may privately know their instantaneous unit execution costs. These costs can vary with hardware utilization, available capacity, electricity prices, and local demand.
+1
+1
+1
+Capacity-sensitive compute pricing is already illustrated by AWS EC2 Spot Instances (
+https://aws.amazon.com/ec2/spot/
+) and Google Cloud Spot VMs (
+https://cloud.google.com/solutions/spot-vms
+), which advertise discounts of up to 90% and 91%, respectively, relative to regular on-demand prices.
+If paid their submitted bids, providers have incentives to quote costs above their actual costs. A truthful mechanism jointly designs task assignments and payments so that reporting the actual cost maximizes each provider’s utility.
+We propose
+Star
+, a strategy-proof mechanism that assigns workflow tasks and pays providers using their reported unit costs and public graph-dependent workloads. It scores providers by the procurement analogue of Myerson’s virtual value: the
+virtual cost
+\phi_{i}(c)=c+F_{i}(c)/f_{i}(c)
+F_{i}
+f_{i}
+i
+[
+9
+]
+. Its cost prior is the probability distribution of its private unit cost. The added term accounts for the payment incentive associated with that distribution. Under normalized truthful payments, expected total payment equals expected virtual-cost-weighted workload. Minimizing this objective for each reported cost profile therefore minimizes the user’s expected total payment under independent regular priors, meaning independent cost distributions with non-decreasing virtual costs.
+Star
+is
+dominant-strategy incentive compatible
+(DSIC): reporting the true unit cost maximizes a provider’s utility for any reports by the others. This strategy-proofness follows from a simple allocation property: increasing a provider’s reported unit cost can only decrease or preserve its assigned workload. Comparing the optimal assignments before and after the increase proves this property even when neighboring assignments and cache reuse change together. Integrating the allocated workload over possible cost reports yields truthful payments and
+ex-post individual rationality
+(IR): each truthful provider receives at least its execution cost
+[
+1
+]
+. Virtual-cost scoring selects the expected-payment-optimal allocation within this truthful framework.
+Figure
+1
+summarizes this direct-report mechanism: providers submit their unit costs, and
+Star
+jointly computes task assignments and payments.
+We distinguish two sources of economic improvement. Topology awareness can reduce realized execution cost by avoiding repeated fresh-input processing. Separately, virtual-cost optimization can reduce the user’s expected payment relative to a graph-aware raw-score truthful mechanism. This second effect reflects differences in providers’ cost distributions: provider-specific priors induce different virtual-cost markups and can change the globally preferred workflow allocation.
+Contributions.
+First, we model task assignment and provider payments through graph-dependent workloads that capture the trade-off between cheaper models and repeated context processing. Second, we establish strategy-proofness and expected-payment optimality using the single-parameter framework, give exact allocation formulations, and derive an efficient payment formula for affine scores. Third, our controlled experiments quantify execution savings from topology awareness, payment savings from heterogeneous priors, and their sensitivity to prior specification, together with the runtime of the complete mechanism.
+Related Work
+We provide a condensed overview here. Appendix
+A
+gives a comprehensive discussion.
+LLM orchestration and routing.
+Chain-, tree-, and graph-structured prompting and multi-agent frameworks organize LLM calls into dependent workflows
+[
+14
+,
+17
+,
+2
+,
+15
+,
+7
+,
+12
+]
+. Cost-aware routers and cascades select among heterogeneous models
+[
+3
+,
+11
+,
+20
+]
+. MasRouter jointly selects collaboration modes, roles, and LLMs
+[
+18
+]
+; BAMAS selects model pools and collaboration topologies under a budget
+[
+16
+]
+. Our setting adds strategic provider cost reports and truthful payments to routing on a public workflow.
+Mechanism design.
+Our mechanism uses procurement virtual costs from Myerson’s optimal-auction framework
+[
+9
+]
+and the single-parameter monotonicity/payment characterization of
+Archer and Tardos [1]
+. Prior work studies truthful cloud-resource and crowdsourcing procurement
+[
+19
+,
+13
+]
+, and frugal procurement over public set systems including paths and vertex covers
+[
+4
+]
+. Our model accounts for workload changes across the complete task assignment and optimizes the user’s expected payment. Public workload functions connect these graph interactions to the single-parameter incentive framework.
+Context reuse.
+PagedAttention, SGLang, and prompt caching reduce repeated context processing
+[
+8
+,
+21
+,
+6
+]
+. We represent the applicable reuse discount by a public edge-level cached-input fraction
+\kappa_{u,v}
+System Model
+.1  Workflow and Feasible Allocations
+We represent a workflow as a finite directed acyclic graph (DAG)
+\mathcal{G}=(\mathcal{V},\mathcal{E})
+v_{\mathrm{user}}\in\mathcal{V}
+\mathcal{V}_{T}=\mathcal{V}\setminus\{v_{\mathrm{user}}\}
+N
+\mathcal{M}=\{1,\ldots,N\}
+v
+\mathcal{M}_{v}\subseteq\mathcal{M}
+v
+A:\mathcal{V}_{T}\rightarrow\mathcal{M}
+A(v)\in\mathcal{M}_{v}
+v\in\mathcal{V}_{T}
+\mathcal{A}
+A(v_{\mathrm{user}})=0
+0\notin\mathcal{M}
+\mathcal{E}_{\mathrm{src}}=\{(v_{\mathrm{user}},v)\in\mathcal{E}\},\qquad\mathcal{E}_{\mathrm{int}}=\mathcal{E}\setminus\mathcal{E}_{\mathrm{src}}.
+(1)
+All token quantities below are measured in millions of tokens. Let
+L_{v}^{\mathrm{out}}
+v
+L_{u,v}^{\mathrm{trans}}
+(u,v)
+L_{v_{\mathrm{user}},v}^{\mathrm{trans}}
+.2  Public Graph-Dependent Workloads
+For allocation
+A
+x_{v,i}(A)=\mathbf{1}\{A(v)=i\}
+x_{v_{\mathrm{user}},i}(A)=0
+(u,v)
+\delta_{u,v,i}(A)=x_{v,i}(A)\bigl(1-x_{u,i}(A)\bigr).
+(2)
+Thus,
+\delta_{u,v,i}(A)=1
+i
+v
+u
+Provider
+i
+\rho_{i}
+(u,v)
+\kappa_{u,v}\in[0,1]
+\kappa_{u,v}=0
+\kappa_{u,v}=1
+\kappa_{u,v}=1
+Running example.
+Consider a hub
+h
+H
+L
+\kappa
+h
+H
+2\rho_{H}\kappa L
+2\rho_{H}L
+2\rho_{H}(1-\kappa)L
+6
+accounts for both in the corresponding score threshold.
+The total standardized workload assigned to provider
+i
+A
+\displaystyle q_{i}
+\displaystyle(A)={}\sum_{v\in\mathcal{V}_{T}}L_{v}^{\mathrm{out}}x_{v,i}(A)
+(3)
+\displaystyle+\rho_{i}\sum_{(u,v)\in\mathcal{E}}L_{u,v}^{\mathrm{trans}}\left[\kappa_{u,v}x_{v,i}(A)+(1-\kappa_{u,v})\delta_{u,v,i}(A)\right].
+For an internal edge whose endpoints are both assigned to provider
+i
+\rho_{i}\kappa_{u,v}L_{u,v}^{\mathrm{trans}}
+\rho_{i}L_{u,v}^{\mathrm{trans}}
+Equation (
+3
+) measures input-processing work using public cache eligibility and discounts:
+\kappa_{u,v}=1
+.3  Private Costs, Reports, and Utilities
+Provider
+i
+c_{i}\in[a_{i},d_{i}]
+[a_{i},d_{i}]
+q_{i}(A)
+A
+C_{i}(A;c_{i})=c_{i}q_{i}(A)
+i
+b_{i}\in[a_{i},d_{i}]
+p_{i}(\mathbf{b})
+u_{i}(\mathbf{b};c_{i})=p_{i}(\mathbf{b})-c_{i}q_{i}(A(\mathbf{b})).
+(4)
+The provider’s private information is the single number
+c_{i}
+q_{i}:\mathcal{A}\rightarrow\mathbb{R}_{\geq 0}
+\rho_{i}
+\kappa_{u,v}
+\mathcal{M}_{v}
+Star
+: Strategy-Proof Topology-Aware Routing
+.1  Score-Based Graph Allocation
+We first define a general score-based allocation rule. For each provider
+i
+s_{i}:[a_{i},d_{i}]\rightarrow\mathbb{R}
+\mathbf{b}=(b_{1},\ldots,b_{N})
+A^{s}(\mathbf{b})\in\arg\min_{A\in\mathcal{A}}\sum_{j\in\mathcal{M}}s_{j}(b_{j})q_{j}(A).
+(5)
+When multiple allocations attain the same primary objective, the mechanism uses a fixed deterministic tie-breaking order that is independent of all reports.
+For
+Star
+, provider costs are independently drawn from provider-specific distributions with CDF
+F_{i}
+f_{i}
+[a_{i},d_{i}]
+\phi_{i}(c)=c+\frac{F_{i}(c)}{f_{i}(c)}.
+(6)
+We assume regularity, so that
+\phi_{i}
+Star
+instantiates Eq. (
+5
+) with
+s_{i}=\phi_{i}
+A^{\textsc{Star}}(\mathbf{b})\in\arg\min_{A\in\mathcal{A}}\sum_{i}\phi_{i}(b_{i})q_{i}(A).
+(7)
+As a special case, for the uniform prior
+c_{i}\sim\operatorname{Uniform}[a_{i},d_{i}]
+\phi_{i}(c)=2c-a_{i}
+The term
+F_{i}(c)/f_{i}(c)
+p_{i}-c_{i}q_{i}(A)
+.2  Workload Monotonicity
+We prove workload monotonicity by comparing the optimal assignments at two reported costs. The graph determines the workload functions and thus the objective minimized in each comparison, incorporating all neighboring assignments and cache effects.
+Proposition 1
+(Workload Monotonicity)
+.
+Fix provider
+i
+\mathbf{b}_{-i}
+s_{i}
+5
+) is solved exactly using the fixed report-independent tie-breaking rule. Then
+q_{i}\!\left(A^{s}(b_{i},\mathbf{b}_{-i})\right)
+(8)
+is non-increasing in
+b_{i}
+Proof.
+Take two reports
+z<z^{\prime}
+A=A^{s}(z,\mathbf{b}_{-i}),\qquad A^{\prime}=A^{s}(z^{\prime},\mathbf{b}_{-i}).
+Define the contribution of all other providers as
+R_{i}(B)=\sum_{j\neq i}s_{j}(b_{j})q_{j}(B).
+(9)
+Optimality of
+A
+z
+s_{i}(z)q_{i}(A)+R_{i}(A)\leq s_{i}(z)q_{i}(A^{\prime})+R_{i}(A^{\prime}).
+(10)
+Optimality of
+A^{\prime}
+z^{\prime}
+s_{i}(z^{\prime})q_{i}(A^{\prime})+R_{i}(A^{\prime})\leq s_{i}(z^{\prime})q_{i}(A)+R_{i}(A).
+(11)
+Adding Eqs. (
+10
+) and (
+11
+) yields
+\bigl(s_{i}(z^{\prime})-s_{i}(z)\bigr)\bigl(q_{i}(A^{\prime})-q_{i}(A)\bigr)\leq 0.
+(12)
+If
+s_{i}(z^{\prime})>s_{i}(z)
+q_{i}(A^{\prime})\leq q_{i}(A)
+\square
+The proof covers changes to several neighboring assignments at once. Their effects on cache reuse and provider workloads are captured by the functions
+q_{j}(A)
+R_{i}(A)
+.3  Payments, Strategy-Proofness, and Individual Rationality
+For fixed
+\mathbf{b}_{-i}
+q_{i}(z)=q_{i}\!\left(A^{s}(z,\mathbf{b}_{-i})\right)
+p_{i}(\mathbf{b})=b_{i}q_{i}(b_{i})+\int_{b_{i}}^{d_{i}}q_{i}(z)\,dz.
+(13)
+Equation (
+13
+) pays each marginal unit of workload at its critical cost report: the highest reported cost at which that unit remains assigned to the provider. The integral is an area under a workload curve; payments are monetary amounts.
+Theorem 2
+(DSIC and Ex-Post Individual Rationality)
+.
+Under the conditions of Proposition
+1
+, the score-based allocation rule in Eq. (
+5
+) together with the payment rule in Eq. (
+13
+) is dominant-strategy incentive compatible and ex-post individually rational.
+Proof.
+Fix provider
+i
+c_{i}
+\mathbf{b}_{-i}
+u_{i}(c_{i},\mathbf{b}_{-i};c_{i})=\int_{c_{i}}^{d_{i}}q_{i}(z)\,dz\geq 0,
+(14)
+which establishes ex-post individual rationality.
+For an alternative report
+r_{i}>c_{i}
+\displaystyle u_{i}(c_{i},\mathbf{b}_{-i};c_{i})-u_{i}(r_{i},\mathbf{b}_{-i};c_{i})
+\displaystyle\qquad=\int_{c_{i}}^{r_{i}}\bigl(q_{i}(z)-q_{i}(r_{i})\bigr)\,dz\geq 0,
+(15)
+because
+q_{i}
+r_{i}<c_{i}
+\displaystyle u_{i}(c_{i},\mathbf{b}_{-i};c_{i})-u_{i}(r_{i},\mathbf{b}_{-i};c_{i})
+\displaystyle\qquad=\int_{r_{i}}^{c_{i}}\bigl(q_{i}(r_{i})-q_{i}(z)\bigr)\,dz\geq 0.
+(16)
+Thus truthful reporting maximizes provider
+i
+\mathbf{b}_{-i}
+\square
+Theorem
+2
+is the standard single-parameter payment characterization applied to the graph-dependent workload in Eq. (
+3
+)
+[
+1
+]
+.
+.4  Expected-Payment Optimality
+The preceding truthfulness result applies to any non-decreasing score function. The particular choice
+s_{i}=\phi_{i}
+Theorem 3
+(Expected-Payment Optimality)
+.
+Suppose costs are independent, provider
+i
+[a_{i},d_{i}]
+\phi_{i}
+u_{i}(d_{i},\mathbf{c}_{-i};d_{i})=0
+Star
+minimizes
+\mathbb{E}_{\mathbf{c}}\left[\sum_{i}p_{i}(\mathbf{c})\right]
+\mathcal{A}
+Proof.
+Fix provider
+i
+\mathbf{c}_{-i}
+q_{i}(c)=q_{i}(A(c,\mathbf{c}_{-i}))
+i
+F_{i}
+\displaystyle\mathbb{E}_{c_{i}}\!\left[\int_{c_{i}}^{d_{i}}q_{i}(z)\,dz\right]
+\displaystyle=\int_{a_{i}}^{d_{i}}q_{i}(z)\!\left(\int_{a_{i}}^{z}f_{i}(c)\,dc\right)dz
+\displaystyle=\int_{a_{i}}^{d_{i}}F_{i}(z)q_{i}(z)\,dz.
+(17)
+Thus the expected payment, conditional on
+\mathbf{c}_{-i}
+\displaystyle\mathbb{E}_{c_{i}}[p_{i}(c_{i},\mathbf{c}_{-i})]
+\displaystyle=\int_{a_{i}}^{d_{i}}\bigl[cf_{i}(c)+F_{i}(c)\bigr]q_{i}(c)\,dc
+\displaystyle=\mathbb{E}_{c_{i}}[\phi_{i}(c_{i})q_{i}(c_{i})].
+(18)
+Taking expectation over the other costs and summing over providers yields
+\mathbb{E}_{\mathbf{c}}\Big[\sum_{i}p_{i}(\mathbf{c})\Big]=\mathbb{E}_{\mathbf{c}}\Big[\sum_{i}\phi_{i}(c_{i})q_{i}(A(\mathbf{c}))\Big].
+Equation (
+7
+) minimizes the expression inside the expectation pointwise for every type profile. Regularity makes the virtual scores non-decreasing, so Proposition
+1
+and Theorem
+2
+make this minimizing allocation truthful and individually rational. For any DSIC allocation, the payment characterization adds the provider’s utility at its upper cost endpoint
+d_{i}
+B
+records the normalization details.
+\square
+Execution cost, virtual objective, and payment.
+We distinguish three economic quantities:
+\displaystyle C_{\mathrm{exec}}(A;\mathbf{c})
+\displaystyle=\sum_{i}c_{i}q_{i}(A),
+(19)
+\displaystyle J_{\phi}(A;\mathbf{b})
+\displaystyle=\sum_{i}\phi_{i}(b_{i})q_{i}(A),
+(20)
+\displaystyle P(\mathbf{b})
+\displaystyle=\sum_{i}p_{i}(\mathbf{b}).
+(21)
+Star
+minimizes
+J_{\phi}
+\mathbb{E}[P]
+C_{\mathrm{exec}}
+P
+Corollary 4
+(Raw-Score DSIC)
+.
+Setting
+s_{i}(b_{i})=b_{i}
+5
+) and using Eq. (
+13
+) yields a DSIC and ex-post individually rational mechanism. Under truthful reports, its allocation minimizes realized execution cost:
+A^{\mathrm{raw}}(\mathbf{c})\in\arg\min_{A\in\mathcal{A}}\sum_{i}c_{i}q_{i}(A).
+(22)
+Corollary 5
+(Misspecified Monotone Scores)
+.
+Any public non-decreasing score functions preserve DSIC and ex-post IR with the payment rule in Eq. (
+13
+). Using the true virtual costs additionally gives expected-payment optimality under Theorem
+3
+.
+.5  Exact Allocation
+We give a mixed-integer linear program (MILP) for finite directed acyclic graphs (DAGs), used in all reported experiments, followed by an exact dynamic program for rooted trees and chains. Appendix
+G
+extends dynamic programming to graphs of bounded treewidth
+[
+5
+]
+.
+Using the edge partition in Eq. (
+1
+), let
+x_{v,i}\in\{0,1\}
+v\in\mathcal{V}_{T}
+i\in\mathcal{M}
+(u,v)\in\mathcal{E}
+\delta_{u,v,i}\in[0,1]
+v
+i
+u
+i
+For generic provider scores
+s_{i}(b_{i})
+\displaystyle\min_{x,\delta}\quad
+\displaystyle\sum_{i\in\mathcal{M}}s_{i}(b_{i})\Bigg[\sum_{v\in\mathcal{V}_{T}}L_{v}^{\mathrm{out}}x_{v,i}
+\displaystyle\qquad+\rho_{i}\sum_{(u,v)\in\mathcal{E}}L_{u,v}^{\mathrm{trans}}\Bigl(\kappa_{u,v}x_{v,i}+(1-\kappa_{u,v})\delta_{u,v,i}\Bigr)\Bigg]
+(23)
+s.t.
+\displaystyle\sum_{i\in\mathcal{M}_{v}}x_{v,i}=1,\quad v\in\mathcal{V}_{T},
+(24)
+\displaystyle x_{v,i}=0,\quad v\in\mathcal{V}_{T},\ i\notin\mathcal{M}_{v},
+(25)
+\displaystyle\delta_{u,v,i}\geq x_{v,i}-x_{u,i},\quad(u,v)\in\mathcal{E}_{\mathrm{int}},\ i\in\mathcal{M},
+(26)
+\displaystyle\delta_{u,v,i}\leq x_{v,i},\quad(u,v)\in\mathcal{E}_{\mathrm{int}},\ i\in\mathcal{M},
+(27)
+\displaystyle\delta_{u,v,i}\leq 1-x_{u,i},\quad(u,v)\in\mathcal{E}_{\mathrm{int}},\ i\in\mathcal{M},
+(28)
+\displaystyle\delta_{v_{\mathrm{user}},v,i}=x_{v,i},\quad(v_{\mathrm{user}},v)\in\mathcal{E}_{\mathrm{src}},\ i\in\mathcal{M},
+(29)
+\displaystyle x_{v,i}\in\{0,1\},\quad v\in\mathcal{V}_{T},\ i\in\mathcal{M},
+\displaystyle 0\leq\delta_{u,v,i}\leq 1,\quad(u,v)\in\mathcal{E},\ i\in\mathcal{M}.
+(30)
+The objective is the score-weighted workload in Eq. (
+3
+); Eqs. (
+24
+)–(
+25
+) assign each task to exactly one eligible provider. Constraints (
+26
+)–(
+28
+) enforce
+\delta_{u,v,i}=\allowbreak x_{v,i}(1-x_{u,i})
+\kappa_{u,v}
+29
+) charges every source-to-root payload as fresh input.
+Star
+uses
+s_{i}(b_{i})=\phi_{i}(b_{i})
+s_{i}(b_{i})=b_{i}
+Equal-objective allocations are resolved by the lexicographic order of public node ordering and provider identifiers. This tie order is fixed before reports are submitted.
+All reported allocations are computed with the COIN-OR Branch-and-Cut (CBC) optimization solver through the Python modeling library PuLP, requesting zero relative and absolute optimality gap. We retain solutions with solver status
+Optimal
+, using documented floating-point tolerances. Exact score minimization supplies the workload monotonicity required by Proposition
+1
+; an approximation-based extension would likewise need a monotone allocation rule to preserve strategy-proofness.
+Exact optimization on rooted trees.
+For rooted trees and chains, exact dynamic programming combines optimal child assignments from leaves to root, accounting for their connecting edges and fresh user input. It computes the optimal objective in
+O(|\mathcal{V}_{T}|N^{2})
+F
+gives the recurrence, correctness proof, assignment reconstruction, and extension to forests.
+.6  A Computational Special Case: Affine Scores
+For affine scores, which are linear functions of the reported cost plus a constant,
+s_{i}(b)=\alpha_{i}b+\gamma_{i}
+\alpha_{i}>0
+J_{i}(t;\mathbf{b}_{-i})=\min_{A\in\mathcal{A}}\left[tq_{i}(A)+\sum_{j\neq i}s_{j}(b_{j})q_{j}(A)\right].
+(31)
+The payment in Eq. (
+13
+) then equals
+p_{i}(\mathbf{b})=b_{i}q_{i}(A^{s}(\mathbf{b}))+\frac{J_{i}(s_{i}(d_{i});\mathbf{b}_{-i})-J_{i}(s_{i}(b_{i});\mathbf{b}_{-i})}{\alpha_{i}}.
+(32)
+This formula evaluates the payment integral through repeated optimization of the same task-assignment problem. We first find the optimal assignment at the submitted costs; its objective value is reused for every provider’s payment. For each provider assigned positive workload, we then recompute the optimum with that provider’s report set to its upper endpoint
+d_{i}
+1
+2
+1+1/k_{i}
+C
+proves the optimal-value identity and specifies these score families.
+.7  When Topology Awareness Matters
+Proposition 6
+(Broadcaster Threshold)
+.
+Consider a hub node
+h
+m
+L^{\mathrm{trans}}
+\kappa
+H
+h
+L
+H
+s_{L}
+s_{H}
+I_{L}
+I_{H}
+h
+\Delta_{\mathrm{in}}=I_{H}-I_{L}
+h
+H
+m(1-\kappa)\rho_{H}L^{\mathrm{trans}}s_{H}>L_{h}^{\mathrm{out}}(s_{H}-s_{L})+\Delta_{\mathrm{in}}.
+(33)
+Proof.
+Assigning
+h
+L
+s_{L}L_{h}^{\mathrm{out}}+m\rho_{H}L^{\mathrm{trans}}s_{H}+I_{L}
+H
+s_{H}L_{h}^{\mathrm{out}}+m\kappa\rho_{H}L^{\mathrm{trans}}s_{H}+I_{H}
+33
+).
+\square
+The left side is the saved input-processing cost at the children; the right side is the extra generation and incoming-input cost at the hub. When
+h
+\Delta_{\mathrm{in}}=0
+\kappa=1
+Star
+and graph-aware raw-score routing capture this trade-off; virtual-cost scoring further accounts for provider-specific payment incentives.
+Experiments
+We validate the incentive and payment implementation, separate execution-cost gains from payment gains, and test prior-shape heterogeneity, deliberate prior misspecification, and payload/cache controls. Appendix
+I.7
+reports computational costs.
+.1  Experimental Setup
+Structural-prior stress suite.
+Our primary payment study uses a frozen broadcaster-market construction and three pre-specified regular-prior profiles. Each provider follows the power family
+F_{i}(c)=\left(\frac{c-a_{i}}{d_{i}-a_{i}}\right)^{k_{i}},\qquad c\in[a_{i},d_{i}],
+(34)
+whose virtual cost is given in Appendix
+C
+. The shape parameter
+k_{i}>0
+k_{i}=1
+k_{i}>1
+k_{i}<1
+k_{i}
+I.2
+.
+Scope and workflows.
+Four hand-constructed synthetic DAG families inspired by creative writing, software engineering, web development, and legal analysis provide the S1–S4 reference. They vary fan-out, fan-in, and high-bandwidth broadcaster motifs, with eligibility specified by manually assigned capability tiers. Appendix
+H
+gives each workflow’s graph and task requirements.
+Synthetic workflow reference.
+S1–S4 use nine providers in three capability tiers, with fixed base-cost anchors in a
+1{:}5{:}25
+\rho_{i}=1/3
+\kappa_{u,v}=0.1
+\kappa_{u,v}=1
+\sigma=0.3
+5\mathrm{k}
+100\mathrm{k}
+H
+gives the cost and token distributions and base-cost anchors.
+Mechanisms and routing diagnostics.
+Star
+minimizes the full graph-dependent virtual-cost objective and uses Eq. (
+13
+), evaluated by Eq. (
+32
+) for affine scores. Raw-DSIC minimizes
+\sum_{i}b_{i}q_{i}(A)
+\sum_{i}c_{i}q_{i}(A)
+Star
+and Raw-DSIC by payments to providers and execution costs. The true-cost oracle provides the execution-cost benchmark, while Myopic is evaluated by execution cost only.
+Metrics.
+We separately report realized execution cost
+C_{\mathrm{exec}}=\sum_{i}c_{i}q_{i}(A)
+P=\sum_{i}p_{i}
+R=P-C_{\mathrm{exec}}
+C_{\mathrm{oracle}}
+P_{\textsc{Star}}-C_{\mathrm{oracle}}=\underbrace{C_{\textsc{Star}}-C_{\mathrm{oracle}}}_{\text{allocation distortion}}+\underbrace{P_{\textsc{Star}}-C_{\textsc{Star}}}_{\text{information rent}}.
+(35)
+We use the same random draws for each mechanism in a comparison and report paired-bootstrap 95% confidence intervals (CIs).
+Figure 2:
+Payment savings under heterogeneous regular priors.
+A:
+Each point is one of the 24 pre-specified structural cells for the indicated prior profile; the larger marker and range summarize the cell-level point estimates, and the annotation reports how many paired 95% intervals are strictly above zero.
+B:
+In the representative degree-100 high-payload graph,
+Star
+’s payment reduction along the continuous prior-shape path. Provider supports, graph semantics, and latent cost quantiles remain fixed; the band denotes a paired-bootstrap 95% confidence interval.
+.2  Implementation Validation
+The theorems establish DSIC and ex-post individual rationality; exhaustive small-instance enumeration and dense bid sweeps validate the implementation. The final suite contains 159 passing tests. Across all reported exact experiment rows, CBC returns status
+Optimal
+with zero reported gap; when providers report their actual costs, Raw-DSIC assigns each task to exactly the provider selected by the execution-cost oracle; the minimum truthful provider utility is zero; and all payment-decomposition checks pass up to floating-point tolerance. The monotonicity case study evaluates 901 bids and contains four workload plateaus. Workload never increases with the bid, and no sampled misreport gives higher utility than reporting the actual cost.
+.3  Payment Savings under Heterogeneous Regular Priors
+We first isolate the condition that distinguishes
+Star
+from Raw-DSIC: provider-specific regular cost distributions. Both mechanisms optimize the same graph-dependent workload and use the DSIC payment rule, with Raw-DSIC scoring provider
+i
+b_{i}
+Star
+scoring it by
+\phi_{i}(b_{i})
+Prior profile
+Reduction range
+Positive cells
+Uniform
+1.49%–3.34%
+2/24
+Heterogeneous mild
+10.23%–10.30%
+24/24
+Heterogeneous strong
+21.99%–31.48%
+24/24
+Table 1:
+Star
+payment reductions across prior profiles. Ranges are the minimum and maximum point estimates over all 24 pre-specified structural cells; all cells are retained. A positive cell has a paired-bootstrap 95% interval strictly above zero.
+Table
+1
+shows consistent payment savings across all 24 structural cells for the tested mild and strong prior-shape profiles. Under the strong profile,
+Star
+reduces payment relative to Raw-DSIC by
+21.99\%
+31.48\%
+10.23\%
+10.30\%
+1.49\%
+3.34\%
+In the representative degree-100 high-payload cell with
+\rho=1/3
+[-0.39\%,\,3.58\%]
+[3.44\%,16.73\%]
+[22.56\%,40.73\%]
+True cost
+distribution
+Correct-prior
+Star
+reduction (95% CI)
+|\delta|
+Negative-direction error
+\delta=-|\delta|
+Positive-direction error
+\delta=+|\delta|
+Uniform
+0.79% [0.31,1.25]
+0.05
+0.85% [0.28,1.38]
+0.72% [0.26,1.15]
+0.1
+0.71% [0.07,1.32]
+0.56% [0.10,0.97]
+0.2
+0.34% [-0.54,1.16]
+0.20% [-0.31,0.69]
+Heterogeneous
+power priors
+30.04% [27.88,32.21]
+0.05
+30.01% [27.84,32.14]
+29.98% [27.79,32.09]
+0.1
+30.15% [28.02,32.29]
+29.92% [27.76,32.03]
+0.2
+30.16% [28.06,32.27]
+30.13% [27.93,32.23]
+Table 2:
+User-payment savings (%) under prior-estimation errors. All three result columns and their bracketed paired 95% bootstrap confidence intervals show the user’s total-payment savings relative to Raw-DSIC in percent:
+100(1-\overline{P}_{\textsc{Star}}/\overline{P}_{\mathrm{Raw}})\%
+|\delta|
+\widehat{k}_{i}=k_{i}e^{\delta r_{i}}
+r=(1,-1,0,1,-1)
+k_{i}=1
+k=(0.5,2,0.2,5,1)
+I.7
+provides payment details.
+.4  Continuous Prior-Shape Heterogeneity
+To test whether the heterogeneous-prior gain depends on a selected endpoint, we hold each provider’s support
+[a_{i},d_{i}]
+\lambda\in\{0,0.1,\ldots,1\}
+\displaystyle k_{i}(\lambda)
+\displaystyle=\left(k_{i}^{\mathrm{strong}}\right)^{\lambda},
+(36)
+\displaystyle F_{i}(c;\lambda)
+\displaystyle=\left(\frac{c-a_{i}}{d_{i}-a_{i}}\right)^{k_{i}(\lambda)}.
+The corresponding virtual cost is
+\phi_{i}(c;\lambda)=\left(1+\frac{1}{k_{i}(\lambda)}\right)c-\frac{a_{i}}{k_{i}(\lambda)}.
+(37)
+We use 200 paired holdout trials per
+\lambda
+Figure
+2
+B shows a gradual increase in payment savings across the prior-shape path. The payment reduction rises from
+2.11\%
+\lambda=0
+27.22\%
+\lambda=1
+2.14
+For each cost draw, a rank reversal occurs when a pair of providers eligible for the same task have opposite orderings under raw and virtual costs. Counting each eligible pair once, the fraction with a reversal increases from
+0.072
+0.171
+0.998
+0.936
+Star
+and Raw-DSIC choose different task assignments. These descriptive associations summarize how allocation decisions and payment savings co-vary along the tested synthetic path.
+At
+\lambda=0
+a_{i}
+\phi_{i}(c)=2c-a_{i}
+Star
+/Raw-DSIC difference at this endpoint.
+At
+\lambda=1
+(P,C_{\mathrm{exec}},R)
+(1.8382,1.4530,0.3851)
+Star
+and
+(2.5256,1.2587,1.2670)
+1.2587
+0.6875
+Star
+reduces information rent by
+0.8818
+0.1944
+The degree-10, degree-20, and degree-100 continuum instances replicate the same consumer structure. Their coincident normalized payment-reduction and unique-pair rank-reversal curves provide a consistent view of the prior-shape sweep at three scales. Increasing degree scales the absolute saving from
+0.276
+0.687
+\lambda=1
+.5  Sensitivity to Prior-Estimation Error Magnitude
+We test how
+Star
+’s payment advantage changes as errors in estimated provider cost distributions increase. True costs follow the power family in Eq. (
+34
+): the uniform profile has
+k_{i}=1
+k=(0.5,2,0.2,5,1)
+I.2
+). We change only the assumed shapes,
+\widehat{k}_{i}=k_{i}e^{\delta r_{i}}
+r=(1,-1,0,1,-1)
+|\delta|\in\{0.05,0.1,0.2\}
+5.13\%
+10.52\%
+22.14\%
+Star
+and Raw-DSIC.
+Table
+2
+reports correct-prior savings of
+0.79\%
+30.04\%
+29.92\%
+30.16\%
+0.72\%
+0.85\%
+|\delta|=0.05
+0.56\%
+0.71\%
+|\delta|=0.1
+0.20\%
+0.34\%
+|\delta|=0.2
+|\delta|=0.05
+0.1
+|\delta|=0.2
+3
+. At
+|\delta|=0.2
+93\%
+96.9\%
+I.7
+reports the full assignment-stability and payment-decomposition results.
+.6  Topology Stress Tests and Structural Controls
+Control
+Execution
+cost
+reduction
+Paired 95% CI
+Low payload (ratio 1)
+2.13%
+[1.16%, 3.24%]
+Higher payload (ratio 16)
+67.47%
+[66.12%, 68.48%]
+No cache advantage (
+\kappa=1
+0.00%
+[0.00%, 0.00%]
+Table 3:
+Degree-100 fan-out controls (
+\rho=1/3
+20,000
+20,000
+320,000
+\kappa=0.1
+1,000,000
+\kappa=1
+1,000,000
+8
+instead uses ratio 50 and
+\kappa=0
+\kappa=1
+\rho
+Table
+3
+isolates the roles of payload and reuse at fixed degree 100 and
+\rho=1/3
+6
+. Raising the transferred-context/child-output ratio from one to sixteen increases execution-cost reduction from 2.13% to 67.47%; removing reuse with
+\kappa=1
+Topology awareness and virtual-cost optimization generate distinct effects. In the tested degree-100 high-payload fan-out construction, graph-aware raw-cost routing reduces realized execution cost by
+90.20\%
+96.91\%
+\rho
+Star
+with the already topology-aware Raw-DSIC then isolates the additional payment benefit of provider-specific virtual-cost scoring.
+Appendices
+I.1
+,
+I.3
+,
+I.4
+, and
+I.6
+report the synthetic S1–S4 uniform-prior reference, the complete stress grid, prior-continuum diagnostics, and the support-width comparison, respectively.
+Conclusion and Future Directions
+Star
+combines topology-aware workflow assignment with truthful provider payments. Workload monotonicity and the workload-integrating payment rule establish DSIC and ex-post IR; independent, correctly specified regular cost priors yield expected-payment optimality. Controlled synthetic experiments distinguish execution savings from avoided context processing and payment savings from virtual costs, with prior-shape sweeps and paired misspecification tests characterizing the latter.
+Affine scores enable efficient payment computation. Learned cost priors, measured serving workloads, and richer private service attributes provide directions for future work.
+Acknowledgments
+Jiayuan Liu and Vincent Conitzer thank the Cooperative AI Foundation, Macroscopic Ventures (formerly Polaris Ventures / the Center for Emerging Risk Research) and Jaan Tallinn’s donor-advised fund at Founders Pledge for financial support.
+References
+[1]
+A. Archer and É. Tardos
+(2001)
+Truthful mechanisms for one-parameter agents
+.
+In
+Proceedings 42nd IEEE Symposium on Foundations of Computer Science
+,
+pp. 482–491
+.
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+,
+§4.3
+.
+[2]
+M. Besta, N. Blach, A. Kubicek, R. Gerstenberger, M. Podstawski, L. Gianinazzi, J. Gajda, T. Lehmann, H. Niewiadomski, P. Nyczyk,
+et al.
+(2024)
+Graph of thoughts: solving elaborate problems with large language models
+.
+In
+Proceedings of the AAAI conference on artificial intelligence
+,
+Vol.
+38
+,
+pp. 17682–17690
+.
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[3]
+L. Chen, M. Zaharia, and J. Zou
+(2024)
+FrugalGPT: how to use large language models while reducing cost and improving performance
+.
+Transactions on Machine Learning Research
+.
+Note:
+Featured Certification
+External Links:
+ISSN 2835-8856
+,
+Link
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[4]
+N. Chen, E. Elkind, N. Gravin, and F. Petrov
+(2010)
+Frugal mechanism design via spectral techniques
+.
+In
+2010 IEEE 51st Annual Symposium on Foundations of Computer Science
+,
+pp. 755–764
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[5]
+M. Cygan, F. V. Fomin, Ł. Kowalik, D. Lokshtanov, D. Marx, M. Pilipczuk, M. Pilipczuk, and S. Saurabh
+(2015)
+Parameterized algorithms
+.
+Vol.
+5
+,
+Springer
+.
+Cited by:
+Appendix G
+,
+§4.5
+.
+[6]
+I. Gim, G. Chen, S. Lee, N. Sarda, A. Khandelwal, and L. Zhong
+(2024)
+Prompt cache: modular attention reuse for low-latency inference
+.
+Proceedings of Machine Learning and Systems
+6
+,
+pp. 325–338
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[7]
+S. Hong, M. Zhuge, J. Chen, X. Zheng, Y. Cheng, J. Wang, C. Zhang, Z. Wang, S. K. S. Yau, Z. Lin,
+et al.
+(2023)
+MetaGPT: meta programming for a multi-agent collaborative framework
+.
+In
+The Twelfth International Conference on Learning Representations
+,
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[8]
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. Gonzalez, H. Zhang, and I. Stoica
+(2023)
+Efficient memory management for large language model serving with pagedattention
+.
+In
+Proceedings of the 29th symposium on operating systems principles
+,
+pp. 611–626
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[9]
+R. B. Myerson
+(1981)
+Optimal auction design
+.
+Mathematics of operations research
+6
+(
+1
+),
+pp. 58–73
+.
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[10]
+N. Nisan, T. Roughgarden, E. Tardos, and V. V. Vazirani (Eds.)
+(2007)
+Algorithmic game theory
+.
+Cambridge University Press
+.
+Cited by:
+Appendix A
+.
+[11]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+(2024)
+RouteLLM: learning to route LLMs with preference data
+.
+arXiv preprint arXiv:2406.18665
+.
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[12]
+C. Qian, W. Liu, H. Liu, N. Chen, Y. Dang, J. Li, C. Yang, W. Chen, Y. Su, X. Cong,
+et al.
+(2024)
+Chatdev: communicative agents for software development
+.
+In
+Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)
+,
+pp. 15174–15186
+.
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[13]
+A. Singla and A. Krause
+(2013)
+Truthful incentives in crowdsourcing tasks using regret minimization mechanisms
+.
+In
+Proceedings of the 22nd international conference on World Wide Web
+,
+pp. 1167–1178
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[14]
+J. Wei, X. Wang, D. Schuurmans, M. Bosma, F. Xia, E. Chi, Q. V. Le, D. Zhou,
+et al.
+(2022)
+Chain-of-thought prompting elicits reasoning in large language models
+.
+In
+Advances in Neural Information Processing Systems (NeurIPS)
+,
+Vol.
+35
+,
+pp. 24824–24837
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[15]
+Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu,
+et al.
+(2024)
+Autogen: enabling next-gen LLM applications via multi-agent conversations
+.
+In
+First Conference on Language Modeling
+,
+Cited by:
+Appendix A
+,
+§2
+.
+[16]
+L. Yang, J. Luo, X. Liu, Y. Lou, and Z. Chen
+(2026)
+BAMAS: structuring budget-aware multi-agent systems
+.
+In
+Proceedings of the AAAI Conference on Artificial Intelligence
+,
+Vol.
+40
+,
+pp. 29802–29810
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[17]
+S. Yao, D. Yu, J. Zhao, I. Shafran, T. Griffiths, Y. Cao, and K. Narasimhan
+(2023)
+Tree of thoughts: deliberate problem solving with large language models
+.
+Advances in neural information processing systems
+36
+,
+pp. 11809–11822
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[18]
+Y. Yue, G. Zhang, B. Liu, G. Wan, K. Wang, D. Cheng, and Y. Qi
+(2025)
+Masrouter: learning to route llms for multi-agent systems
+.
+In
+Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers)
+,
+pp. 15549–15572
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[19]
+S. Zaman and D. Grosu
+(2013)
+A combinatorial auction-based mechanism for dynamic vm provisioning and allocation in clouds
+.
+IEEE Transactions on Cloud Computing
+1
+(
+2
+),
+pp. 129–141
+.
+Cited by:
+Appendix A
+,
+§2
+.
+[20]
+Y. Zhang, S. Lu, Q. Chen, W. Luo, D. Zhan, and H. Ye
+(2025)
+Let the LLM stick to its strengths: learning to route economical LLM
+.
+In
+The Thirty-ninth Annual Conference on Neural Information Processing Systems
+,
+Cited by:
+Appendix A
+,
+§1
+,
+§2
+.
+[21]
+L. Zheng, L. Yin, Z. Xie, J. Huang, C. Sun, C. Yu, S. Cao, C. Kozyrakis, I. Stoica, J. E. Gonzalez,
+et al.
+(2023)
+Efficiently programming large language models using sglang.
+.
+Cited by:
+Appendix A
+,
+§2
+.
+Appendix A
+Detailed Related Work
+Structured LLM workflows and economical routing.
+Chain-, tree-, and graph-based reasoning and multi-agent systems structure dependent model calls
+[
+14
+,
+17
+,
+2
+,
+15
+,
+7
+,
+12
+]
+. FrugalGPT, RouteLLM, and economical model routing select among models using performance and cost information
+[
+3
+,
+11
+,
+20
+]
+. Building on this motivation for economical model selection, our formulation incorporates independently compensated providers and incentives for truthful cost reporting.
+Joint multi-agent configuration.
+MasRouter selects collaboration modes, roles, and LLMs in a cascaded router
+[
+18
+]
+. BAMAS jointly selects a model pool and collaboration topology subject to a budget
+[
+16
+]
+. These systems demonstrate joint optimization of multi-agent configurations. Our complementary procurement setting fixes the workflow and eligibility sets before bidding, then uses strategic provider cost reports to determine task assignments and payments.
+Single-parameter procurement.
+Our incentive analysis applies the single-parameter characterization for providers whose private information is one unit-cost value
+[
+1
+]
+. For any bid-independent feasible set and public quantities
+q_{i}(A)
+\sum_{i}s_{i}(b_{i})q_{i}(A)
+[
+9
+,
+10
+]
+. We develop the graph-dependent workload formulation, exact allocation methods, payment computation, and economic comparisons within this framework.
+Graph and infrastructure procurement.
+Truthful cloud-resource allocation and crowdsourcing procurement study related incentive problems
+[
+19
+,
+13
+]
+. Frugal mechanism design on public set systems includes path and vertex-cover procurement
+[
+4
+]
+; its overpayment benchmarks and worst-case frugality objectives differ from our correct-prior expected-payment objective. A provider here can execute multiple tasks, and its public amount of work changes with neighboring assignments and input-reuse terms. Our public quantity functions represent this allocation-dependent work while preserving a single private unit cost per provider. The same framework also accommodates public setup- and placement-dependent workload rules.
+Context processing and caching.
+PagedAttention, SGLang, and prompt caching motivate attention to context-processing work
+[
+8
+,
+21
+,
+6
+]
+. Actual reuse depends on the model, serving instance, cache state, and token-prefix structure. Our workload model encodes the applicable eligibility and discount in public edge parameters, with
+\kappa_{u,v}=1
+Appendix B
+Expected-Payment Identity
+Section
+4.4
+proves the expected-payment identity by exchanging the order of integration in the payment rule. This appendix records how the choice of upper-type utility enters that identity. For fixed other types
+\mathbf{c}_{-i}
+q_{i}(z)=q_{i}(A(z,\mathbf{c}_{-i}))
+U_{i}^{\mathrm{top}}(\mathbf{c}_{-i})
+i
+d_{i}
+p_{i}(c_{i},\mathbf{c}_{-i})=c_{i}q_{i}(c_{i})+\int_{c_{i}}^{d_{i}}q_{i}(z)\,dz+U_{i}^{\mathrm{top}}(\mathbf{c}_{-i}).
+(38)
+Ex-post individual rationality implies
+U_{i}^{\mathrm{top}}(\mathbf{c}_{-i})\geq 0
+\mathbb{E}[p_{i}]=\mathbb{E}[\phi_{i}(c_{i})q_{i}(A(\mathbf{c}))]+\mathbb{E}[U_{i}^{\mathrm{top}}(\mathbf{c}_{-i})]
+Appendix C
+Derivation of the Affine-Score Payment Shortcut
+Equation (
+13
+) defines the general truthful payment for any monotone score-based allocation rule. We now give a computational specialization for the case in which provider
+i
+s_{i}(b)=\alpha_{i}b+\gamma_{i},\ \alpha_{i}>0
+2
+establishes the incentive guarantee for general monotone scores.
+For fixed
+\mathbf{b}_{-i}
+J_{i}(t;\mathbf{b}_{-i})=\min_{A\in\mathcal{A}}\big[tq_{i}(A)+\sum_{j\neq i}s_{j}(b_{j})q_{j}(A)\big].
+(39)
+Then the general integral payment in Eq. (
+13
+) has the exact affine-score representation
+p_{i}(\mathbf{b})=b_{i}q_{i}\!\left(A^{s}(\mathbf{b})\right)+\frac{J_{i}(s_{i}(d_{i});\mathbf{b}_{-i})-J_{i}(s_{i}(b_{i});\mathbf{b}_{-i})}{\alpha_{i}}.
+(40)
+All score families used in our reported experiments are affine. In particular:
+Raw score:
+\displaystyle s_{i}(b)=b,\ (\alpha_{i},\gamma_{i})=(1,0),
+(41)
+Uniform prior:
+\displaystyle\phi_{i}(b)=2b-a_{i},\ (\alpha_{i},\gamma_{i})=(2,-a_{i}),
+(42)
+Power prior:
+\displaystyle\phi_{i}(b)=\left(1+\frac{1}{k_{i}}\right)b-\frac{a_{i}}{k_{i}},
+\displaystyle\hskip 18.00005pt(\alpha_{i},\gamma_{i})=\left(1+\frac{1}{k_{i}},-\frac{a_{i}}{k_{i}}\right).
+(43)
+The allocation is solved once at the submitted profile. For each provider with positive allocated workload, we solve one additional allocation problem with that provider’s score set to its upper-support value and apply Eq. (
+32
+). If the current workload is zero, monotonicity implies that all higher-report workloads are also zero, so the provider’s normalized payment is zero.
+For a general regular prior with a non-affine virtual cost, Eq. (
+13
+) directly supplies the truthful payment used in Theorems
+2
+and
+3
+. Our implementation and reported experiments use the affine families above, enabling the optimal-value shortcut in Eq. (
+32
+).
+The main paper defines the general normalized payment as
+p_{i}(\mathbf{b})=b_{i}q_{i}\!\left(A^{s}(\mathbf{b})\right)+\int_{b_{i}}^{d_{i}}q_{i}\!\left(A^{s}(z,\mathbf{b}_{-i})\right)\,dz.
+(44)
+This section derives a computational shortcut for the special case
+s_{i}(b)=\alpha_{i}b+\gamma_{i},\qquad\alpha_{i}>0.
+(45)
+For fixed
+\mathbf{b}_{-i}
+J_{i}(t;\mathbf{b}_{-i})=\min_{A\in\mathcal{A}}\left[tq_{i}(A)+\sum_{j\neq i}s_{j}(b_{j})q_{j}(A)\right].
+(46)
+As the pointwise minimum of affine functions of
+t
+J_{i}
+t
+\frac{\partial J_{i}(t;\mathbf{b}_{-i})}{\partial t}=q_{i}\!\left(A_{i}(t;\mathbf{b}_{-i})\right),
+(47)
+where
+A_{i}(t;\mathbf{b}_{-i})\in\arg\min_{A\in\mathcal{A}}\left[tq_{i}(A)+\sum_{j\neq i}s_{j}(b_{j})q_{j}(A)\right].
+The fixed report-independent tie rule determines the selected optimizer at breakpoints; these finitely many points do not affect the integral.
+Therefore,
+\displaystyle J_{i}(s_{i}(d_{i});\mathbf{b}_{-i})-J_{i}(s_{i}(b_{i});\mathbf{b}_{-i})
+\displaystyle\qquad=\int_{s_{i}(b_{i})}^{s_{i}(d_{i})}q_{i}\!\left(A_{i}(t;\mathbf{b}_{-i})\right)\,dt
+\displaystyle\qquad=\alpha_{i}\int_{b_{i}}^{d_{i}}q_{i}\!\left(A^{s}(z,\mathbf{b}_{-i})\right)\,dz,
+(48)
+where the final equality uses
+t=s_{i}(z)=\alpha_{i}z+\gamma_{i}
+dt=\alpha_{i}\,dz
+48
+) into Eq. (
+44
+) yields
+p_{i}(\mathbf{b})=b_{i}q_{i}\!\left(A^{s}(\mathbf{b})\right)+\frac{J_{i}(s_{i}(d_{i});\mathbf{b}_{-i})-J_{i}(s_{i}(b_{i});\mathbf{b}_{-i})}{\alpha_{i}}.
+(49)
+This identity evaluates the general truthful payment exactly for affine scores. For arbitrary monotone scores, the workload integral in Eq. (
+44
+) remains the applicable payment formula.
+Appendix D
+Relation of Raw-Score DSIC to Vickrey–Clarke–Groves Payments
+The raw-score mechanism selects
+A^{\mathrm{raw}}(\mathbf{b})\in\arg\min_{A\in\mathcal{A}}\sum_{i}b_{i}q_{i}(A)
+(50)
+and uses the normalized single-parameter integral payment. The Vickrey–Clarke–Groves (VCG) rule compensates a provider according to the reduction in the other providers’ reported costs made possible by its participation.
+When provider
+i
+q_{i}(A^{\mathrm{raw}}(d_{i},\mathbf{b}_{-i}))=0,
+(51)
+the payment can be written as
+\displaystyle p_{i}^{\mathrm{raw}}(\mathbf{b})={}
+\displaystyle\min_{A:q_{i}(A)=0}\sum_{j\neq i}b_{j}q_{j}(A)
+\displaystyle-\sum_{j\neq i}b_{j}q_{j}(A^{\mathrm{raw}}(\mathbf{b})),
+(52)
+which is the Clarke-pivot VCG payment for the efficient allocation.
+A provider may also retain unavoidable workload at its upper type, for example when it is the sole feasible provider for a task. The top-type-normalized payment accommodates this case and preserves DSIC and ex-post individual rationality, using the upper-type assignment as its normalization reference.
+Appendix E
+Equivalent Breakpoint Representation
+We give an equivalent mathematical breakpoint representation of the general workload-integrating payment. The reported affine-score experiments compute the same payment through optimal-value differences.
+For fixed
+\mathbf{b}_{-i}
+q_{i}(z)
+b_{i}<d_{i}
+b_{i}=t_{0}<t_{1}<\cdots<t_{K}=d_{i}.
+Let
+Q_{k}
+(t_{k-1},t_{k})
+13
+) becomes
+p_{i}(\mathbf{b})=b_{i}q_{i}(b_{i})+\sum_{k=1}^{K}Q_{k}(t_{k}-t_{k-1}).
+(53)
+The first term uses the workload actually selected by the fixed tie-breaking rule at the current report, including when
+b_{i}
+d_{i}
+b_{i}=d_{i}
+d_{i}q_{i}(d_{i})
+i
+Appendix F
+Exact Dynamic Programming for Rooted Trees
+Section
+4.5
+uses an exact dynamic program for rooted trees and chains. We give its value recurrence and correctness proof before detailing assignment reconstruction and workflow forests.
+For each task node
+v
+i
+D_{v}(i)
+v
+v
+i
+v
+v
+r
+\min_{i\in\mathcal{M}_{r}}D_{r}(i)
+Write
+s_{i}=s_{i}(b_{i})
+\operatorname{ch}(v)
+v
+g_{v}(i)=s_{i}L_{v}^{\mathrm{out}}
+v\neq r
+g_{r}(i)=s_{i}[L_{r}^{\mathrm{out}}+\rho_{i}L_{v_{\mathrm{user}},r}^{\mathrm{trans}}]
+\eta_{v,u}(i,j)=\allowbreak s_{j}\rho_{j}L_{v,u}^{\mathrm{trans}}[\kappa_{v,u}+(1-\kappa_{v,u})\mathbf{1}\{i\neq j\}]
+\displaystyle D_{v}(i)
+\displaystyle=g_{v}(i)
+(54)
+\displaystyle+\sum_{u\in\operatorname{ch}(v)}\min_{j\in\mathcal{M}_{u}}\{D_{u}(j)+\eta_{v,u}(i,j)\}.
+Correctness.
+With
+v
+D_{v}(i)=g_{v}(i)
+O(|\mathcal{V}_{T}|N^{2})
+Root choice and reconstruction.
+Equivalently, the context-processing edge factor can be written as
+\eta_{v,u}(i,j)=s_{j}(b_{j})\rho_{j}L_{v,u}^{\mathrm{trans}}\bigl[\kappa_{v,u}+(1-\kappa_{v,u})\mathbf{1}\{i\neq j\}\bigr].
+(55)
+The root entry already includes fresh user-context processing, so the complete objective is
+\min_{i\in\mathcal{M}_{r}}D_{r}(i).
+(56)
+A workflow forest with several task roots is handled by applying Eq. (
+56
+) independently to each root and summing the resulting objectives.
+For reconstruction, each dynamic-programming entry stores its minimizing child-provider choices. Backtracking from an optimal root choice determines the assignment of every task. Among equal-objective subtree assignments, the public node and provider ordering selects the lexicographically smallest assignment; this ordering is fixed before reports are submitted, just as in the main mechanism.
+Evaluating the objective values requires
+O\left(\sum_{v\in\mathcal{V}_{T}}|\mathcal{M}_{v}|+\sum_{(v,u)\in\mathcal{E}_{\mathrm{int}}}|\mathcal{M}_{v}||\mathcal{M}_{u}|\right)
+(57)
+operations, bounded by
+O(|\mathcal{V}_{T}|N^{2})
+Appendix G
+Exact Tree-Decomposition Dynamic Programming
+This section gives an exact junction-tree dynamic program for finite DAGs whose underlying undirected task graph has bounded treewidth. A directed DAG may induce cycles in this underlying undirected graph, for example through multi-parent fan-in. This is distinct from a directed control-flow cycle: workflows with directed loops must first be unrolled into finite DAGs.
+Pairwise factorization.
+Let
+\mathcal{H}=(\mathcal{V}_{T},\mathcal{E}_{H})
+be the underlying undirected task graph, where
+\{u,v\}\in\mathcal{E}_{H}
+(u,v)
+(v,u)
+v
+\mathcal{M}_{v}
+The source-edge and generation contributions can be combined into the unary factor
+\psi_{v}(i)=s_{i}(b_{i})\left[L_{v}^{\mathrm{out}}+\rho_{i}\sum_{(v_{\mathrm{user}},v)\in\mathcal{E}_{\mathrm{src}}}L_{v_{\mathrm{user}},v}^{\mathrm{trans}}\right],\qquad i\in\mathcal{M}_{v}.
+(58)
+For every internal directed edge
+(u,v)
+\psi_{u\rightarrow v}(i,j)=s_{j}(b_{j})\rho_{j}L_{u,v}^{\mathrm{trans}}\left[\kappa_{u,v}+(1-\kappa_{u,v})\mathbf{1}\{i\neq j\}\right],
+(59)
+where
+i\in\mathcal{M}_{u}
+j\in\mathcal{M}_{v}
+\sum_{v\in\mathcal{V}_{T}}\psi_{v}(A(v))+\sum_{(u,v)\in\mathcal{E}_{\mathrm{int}}}\psi_{u\rightarrow v}(A(u),A(v)).
+(60)
+Equation (
+60
+) is exactly the objective in Eq. (
+5
+), expressed as unary and pairwise factors.
+Tree decomposition.
+A tree decomposition of
+\mathcal{H}
+\mathcal{T}=(\mathcal{I},\mathcal{F})
+\{B_{t}\subseteq\mathcal{V}_{T}:t\in\mathcal{I}\}
+1.
+for every vertex
+v
+v
+\mathcal{T}
+2.
+for every edge
+\{u,v\}\in\mathcal{E}_{H}
+u
+v
+The width is
+w=\max_{t\in\mathcal{I}}|B_{t}|-1.
+We root
+\mathcal{T}
+t_{0}
+60
+) is assigned to exactly one bag containing all variables in its scope. For example, one may assign each factor to the highest such bag under the rooted decomposition.
+Let
+\mathcal{Q}_{t}
+B_{t}
+\mathbf{a}_{t}\in\prod_{v\in B_{t}}\mathcal{M}_{v},
+define the local bag cost
+\Psi_{t}(\mathbf{a}_{t})=\sum_{\psi\in\mathcal{Q}_{t}}\psi\!\left(\mathbf{a}_{t}\big|_{\operatorname{scope}(\psi)}\right).
+(61)
+Because every factor is assigned to exactly one bag, no subtraction or double-counting correction is required.
+For every non-root bag
+t
+p(t)
+S_{t}=B_{t}\cap B_{p(t)}.
+The message from bag
+t
+\displaystyle m_{t\rightarrow p(t)}(\mathbf{a}_{S_{t}})=\min_{\mathbf{a}_{B_{t}\setminus S_{t}}}\Bigg[\Psi_{t}(\mathbf{a}_{t})+\sum_{c\in\operatorname{ch}(t)}m_{c\rightarrow t}\left(\mathbf{a}_{B_{c}\cap B_{t}}\right)\Bigg].
+(62)
+At the root bag
+t_{0}
+\min_{\mathbf{a}_{B_{t_{0}}}}\left[\Psi_{t_{0}}(\mathbf{a}_{t_{0}})+\sum_{c\in\operatorname{ch}(t_{0})}m_{c\rightarrow t_{0}}\left(\mathbf{a}_{B_{c}\cap B_{t_{0}}}\right)\right].
+(63)
+Backtracking through the minimizing assignments recovers a globally optimal workflow allocation.
+Let
+M_{\max}=\max_{v\in\mathcal{V}_{T}}|\mathcal{M}_{v}|.
+For a supplied tree decomposition of width
+w
+O\left(|\mathcal{I}|M_{\max}^{w+1}\right)
+(64)
+up to polynomial factors for evaluating local potentials and messages
+[
+5
+]
+. For fixed treewidth, the dynamic program runs in polynomial time; it is fixed-parameter tractable when parameterized jointly by
+w
+M_{\max}
+With an available low-width decomposition, this junction-tree formulation provides an exact theoretical allocation algorithm. Its complexity is parameterized by the supplied decomposition width. The reported experimental pipeline uses the MILP in Section
+4.5
+.
+Appendix H
+Synthetic Market and Workflow Configurations
+All four workflow families are hand-constructed finite DAGs. Nominal token values below are reported in thousands of tokens for readability; the solver converts them to millions of tokens before applying per-million-token costs. Unless otherwise stated, nominal values are sampled using Eq. (
+67
+) below.
+H.1  Cost and Token Sampling
+We simulate nine providers in three capability tiers, with synthetic base-cost anchors following a
+1{:}5{:}25
+c_{i}=C_{i}^{\mathrm{base}}S_{i},\qquad S_{i}\sim\operatorname{Uniform}(0.1,1.0),
+(65)
+so provider
+i
+[a_{i},d_{i}]=[0.1C_{i}^{\mathrm{base}},C_{i}^{\mathrm{base}}],\qquad\phi_{i}(c)=2c-a_{i}.
+(66)
+We set
+\rho_{i}=1/3
+\kappa_{u,v}=0.1
+\kappa_{u,v}=1
+For each nominal token quantity
+\bar{L}
+L\sim\operatorname{LogNormal}\left(\log\bar{L}-\frac{\sigma^{2}}{2},\sigma^{2}\right),\qquad\sigma=0.3.
+(67)
+The S2 source context is sampled separately from the configured truncated-Pareto distribution on
+5\mathrm{k}
+100\mathrm{k}
+H.2  Provider Tiers
+A provider in capability tier
+t
+t
+Tier
+Base-cost anchors
+Providers
+Tier 1
+$0.10, $0.20, $0.30
+3
+Tier 2
+$0.50, $1.00, $1.50
+3
+Tier 3
+$2.50, $5.00, $7.50
+3
+Table 4:
+Synthetic base-cost anchors in dollars per million standardized
+output-workload units.
+Setting
+Role
+Count
+Difficulty
+Nominal output (k)
+S1
+Planner
+5
+1
+300 each
+Writers
+15 (3 per stage)
+2
+40 each
+Aggregator
+5
+1
+50 each
+Final Editor
+1
+1
+20
+S2
+Scanner / Analyzer / Planner
+1 each
+1 / 2 / 3
+3 / 5 / 8
+SpecGenerator
+1
+1
+350
+Modules
+10
+1\times 3,\;7\times 2,\;2\times 1
+25 each
+File tasks
+30
+10\times 3,\;20\times 1
+15 each
+Merger / Tester
+1 each
+1 / 2
+15 / 8
+S3
+Architect / SpecWriter
+1 each
+2 / 1
+10 / 300
+Frontend / Backend / Interactive Lead
+1 each
+2 / 2 / 2
+50 / 40 / 30
+Frontend developers
+5
+3\times 1,\;2\times 2
+15 each
+Backend developers
+4
+1\times 1,\;3\times 2
+20 each
+Interactive developers
+3
+1\times 2,\;2\times 3
+15 each
+S4
+Expert Assessment / Case Retriever
+1 each
+3 / 1
+5 / 400
+Analysts
+5
+3\times 1,\;2\times 2
+40, 35, 30, 20, 18
+Aggregator
+1
+1
+80
+Strategists
+3
+2
+20 each
+Expert Synthesis
+1
+3
+10
+Table 5:
+Nominal synthetic workflow configurations. S1 repeats the Planner–Writers–Aggregator stage five times. In S2, the Scanner root context is sampled from the configured truncated-Pareto range, and the Merger receives all 30 file outputs, giving approximately 450k nominal fan-in tokens. The S3 Architect root input has 5k nominal tokens. The S4 Expert Assessment root input has 50k nominal tokens.
+Planner 1
+D1, 300k
+3 Writers
+D2, 40k each
+Aggregator 1
+D1, 50k
+Stages 2–4
+Planner 5
+D1, 300k
+3 Writers
+D2, 40k each
+Aggregator 5
+D1, 50k
+Final Editor
+D1, 20k
+Figure 3:
+S1: Repeated Broadcasters.
+Five repeated stages each contain one Diff-1 planner broadcasting a 300k-token plan to three Diff-2 writers, followed by a Diff-1 aggregator. The grouped writer boxes represent three parallel nodes per stage; stages 2–4 are omitted visually but are instantiated in the generator.
+Scanner
+D1
+Analyzer
+D2
+Planner
+D3
+SpecGenerator
+D1, 350k
+10 Modules
+1 D3, 7 D2, 2 D1
+30 File Tasks
+10 D3, 20 D1
+Merger
+D1
+Tester
+D2
+Figure 4:
+S2: Nested Fan-Out.
+A Diff-1 SpecGenerator broadcasts a 350k-token specification to ten modules, which decompose into thirty file tasks. All thirty file outputs feed the Merger, producing approximately 450k nominal fan-in tokens.
+Architect
+D2
+SpecWriter
+D1, 300k
+Backend Lead
+D2, 40k
+Frontend Lead
+D2, 50k
+Interactive Lead
+D2, 30k
+5 Frontend Devs
+3 D1, 2 D2
+4 Backend Devs
+1 D1, 3 D2
+3 Interactive Devs
+1 D2, 2 D3
+Figure 5:
+S3: Two-Level Team Fan-Out.
+A Diff-1 SpecWriter broadcasts a 300k-token specification to three Diff-2 team leads, which route work to twelve developers with heterogeneous capability requirements.
+Expert Assessment
+D3
+Case Retriever
+D1, 400k
+5 Analysts
+3 D1, 2 D2
+Aggregator
+D1, 80k
+3 Strategists
+D2, 20k each
+Expert Synthesis
+D3, 10k
+Figure 6:
+S4: Hourglass.
+A Diff-1 Case Retriever broadcasts a 400k-token payload to five analysts. Their outputs contract at a Diff-1 aggregator, expand to three Diff-2 strategists, and reconverge at the final Diff-3 synthesis node.
+Appendix I
+Additional Experimental Results
+I.1  Synthetic S1–S4 Uniform-Prior Reference
+Workflow
+Payment reduction
+Paired 95% CI
+S1
+1.44%
+[0.14%, 2.72%]
+S2
+0.36%
+[-0.39%, 1.13%]
+S3
+0.91%
+[0.07%, 1.79%]
+S4
+0.92%
+[0.11%, 1.71%]
+Table 6:
+Synthetic S1–S4 uniform-prior boundary reference. Intervals are paired-bootstrap 95% confidence intervals for
+Star
+relative to graph-aware Raw-DSIC.
+The synthetic reference evaluates the four richer S1–S4 DAG families under provider-specific uniform priors.
+Star
+lowers sample-mean payment relative to Raw-DSIC by
+1.44\%
+0.36\%
+0.91\%
+0.92\%
+Star
+and Raw-DSIC often select similar allocations, so the additional payment benefit of virtual-cost optimization is modest.
+I.2  Heterogeneous-Prior Stress Configuration
+Table
+7
+specifies the fixed provider cost ranges and prior shapes. Experimental provider identifiers are 0–4; capability tier 2 can also execute tier-1 tasks. The structural cells are specified below.
+Provider ID
+Capability
+tier
+Unit-cost range
+($/million work units)
+Uniform
+k_{i}
+Mild
+k_{i}
+Strong
+k_{i}
+a_{i}
+d_{i}
+0
+1
+0.05
+0.50
+1.0
+0.5
+0.5
+1
+1
+0.10
+0.80
+1.0
+2.0
+2.0
+2
+2
+0.25
+1.40
+1.0
+0.5
+0.2
+3
+2
+0.35
+1.10
+1.0
+1.0
+5.0
+4
+2
+0.45
+1.25
+1.0
+2.0
+1.0
+Table 7:
+Fixed provider cost ranges and distribution shapes for the structural-prior stress suite. Work units are the standardized workloads in Eq. (
+3
+). The cost ranges stay fixed across profiles; the listed shape parameters determine the virtual costs
+\phi_{i}(c)=(1+1/k_{i})c-a_{i}/k_{i}
+Cell
+Topology
+Degree
+\rho
+Paired trials
+C01
+Fanout
+1
+1/3
+50
+C02
+Fanout
+1
+1.00
+50
+C03
+Fanout
+10
+1/3
+50
+C04
+Fanout
+10
+1.00
+50
+C05
+Fanout
+30
+1/3
+50
+C06
+Fanout
+30
+1.00
+50
+C07
+Fanout
+100
+1/3
+50
+C08
+Fanout
+100
+1.00
+50
+C09
+Fanin
+1
+1/3
+50
+C10
+Fanin
+1
+1.00
+50
+C11
+Fanin
+10
+1/3
+50
+C12
+Fanin
+10
+1.00
+50
+C13
+Fanin
+30
+1/3
+50
+C14
+Fanin
+30
+1.00
+50
+C15
+Fanin
+100
+1/3
+50
+C16
+Fanin
+100
+1.00
+50
+C17
+Hourglass
+1
+1/3
+50
+C18
+Hourglass
+1
+1.00
+50
+C19
+Hourglass
+10
+1/3
+50
+C20
+Hourglass
+10
+1.00
+50
+C21
+Hourglass
+30
+1/3
+50
+C22
+Hourglass
+30
+1.00
+50
+C23
+Hourglass
+100
+1/3
+50
+C24
+Hourglass
+100
+1.00
+50
+Table 8:
+The 24 frozen structural cells used separately under each of the uniform, mild, and strong prior profiles. The fixed settings are
+\kappa=0.0
+1,000,000
+1,000,000
+20,000
+The uniform, mild, and strong profiles use the same frozen structural cells. Every pre-specified cell is retained, including weak or nonsignificant effects. The documented provider-to-prior assignment is fixed across these cells, making the comparison reproducible for each specified market profile.
+I.3  Complete Heterogeneous-Prior Results
+Topology
+Degree
+\rho
+Star
+–Raw payment
+Paired 95% CI
+Raw–Myopic execution
+Paired 95% CI
+Fanout
+1
+1/3
+3.34%
+[0.52%, 6.07%]
+1.77%
+[0.57%, 3.31%]
+Fanout
+1
+1.00
+1.49%
+[-0.36%, 3.41%]
+24.15%
+[20.89%, 27.28%]
+Fanout
+10
+1/3
+1.49%
+[-0.44%, 3.49%]
+67.79%
+[66.31%, 68.86%]
+Fanout
+10
+1.00
+1.49%
+[-0.39%, 3.48%]
+87.84%
+[87.16%, 88.34%]
+Fanout
+30
+1/3
+1.49%
+[-0.46%, 3.48%]
+84.60%
+[83.79%, 85.19%]
+Fanout
+30
+1.00
+1.49%
+[-0.37%, 3.41%]
+94.47%
+[94.12%, 94.71%]
+Fanout
+100
+1/3
+1.49%
+[-0.39%, 3.58%]
+91.11%
+[90.63%, 91.48%]
+Fanout
+100
+1.00
+1.49%
+[-0.38%, 3.41%]
+96.88%
+[96.68%, 97.02%]
+Fanin
+1
+1/3
+1.49%
+[-0.47%, 3.50%]
+9.07%
+[7.47%, 10.74%]
+Fanin
+1
+1.00
+1.49%
+[-0.53%, 3.50%]
+24.15%
+[20.77%, 27.45%]
+Fanin
+10
+1/3
+1.49%
+[-0.49%, 3.41%]
+10.09%
+[8.56%, 11.62%]
+Fanin
+10
+1.00
+1.49%
+[-0.52%, 3.42%]
+25.07%
+[21.80%, 28.15%]
+Fanin
+30
+1/3
+1.49%
+[-0.37%, 3.53%]
+10.17%
+[8.68%, 11.76%]
+Fanin
+30
+1.00
+1.49%
+[-0.48%, 3.47%]
+25.14%
+[22.02%, 28.34%]
+Fanin
+100
+1/3
+1.49%
+[-0.49%, 3.43%]
+10.19%
+[8.68%, 11.74%]
+Fanin
+100
+1.00
+1.49%
+[-0.55%, 3.52%]
+25.17%
+[21.90%, 28.29%]
+Hourglass
+1
+1/3
+2.31%
+[0.58%, 4.11%]
+6.28%
+[5.01%, 7.65%]
+Hourglass
+1
+1.00
+1.49%
+[-0.54%, 3.48%]
+24.51%
+[21.19%, 27.61%]
+Hourglass
+10
+1/3
+1.49%
+[-0.43%, 3.47%]
+24.98%
+[23.36%, 26.52%]
+Hourglass
+10
+1.00
+1.49%
+[-0.40%, 3.54%]
+52.57%
+[50.53%, 54.19%]
+Hourglass
+30
+1/3
+1.49%
+[-0.42%, 3.42%]
+28.30%
+[26.73%, 29.65%]
+Hourglass
+30
+1.00
+1.49%
+[-0.50%, 3.50%]
+55.01%
+[53.12%, 56.48%]
+Hourglass
+100
+1/3
+1.49%
+[-0.40%, 3.47%]
+29.49%
+[28.00%, 30.82%]
+Hourglass
+100
+1.00
+1.49%
+[-0.46%, 3.44%]
+55.88%
+[53.94%, 57.45%]
+Table 9:
+Complete frozen structural-grid results for the uniform prior. Payment columns compare
+Star
+with graph-aware Raw-DSIC; execution columns compare graph-aware Raw with Myopic. All 24 pre-specified cells are retained, and intervals are paired-bootstrap 95% confidence intervals.
+Topology
+Degree
+\rho
+Star
+–Raw payment
+Paired 95% CI
+Raw–Myopic execution
+Paired 95% CI
+Fanout
+1
+1/3
+10.30%
+[3.26%, 16.70%]
+2.27%
+[0.71%, 4.17%]
+Fanout
+1
+1.00
+10.23%
+[3.42%, 16.73%]
+22.65%
+[18.73%, 26.62%]
+Fanout
+10
+1/3
+10.23%
+[3.26%, 16.47%]
+67.75%
+[66.33%, 68.85%]
+Fanout
+10
+1.00
+10.23%
+[2.85%, 16.82%]
+87.92%
+[87.29%, 88.35%]
+Fanout
+30
+1/3
+10.23%
+[3.45%, 16.98%]
+84.68%
+[83.88%, 85.21%]
+Fanout
+30
+1.00
+10.23%
+[3.25%, 16.81%]
+94.52%
+[94.22%, 94.72%]
+Fanout
+100
+1/3
+10.23%
+[3.44%, 16.73%]
+91.19%
+[90.67%, 91.50%]
+Fanout
+100
+1.00
+10.23%
+[3.50%, 16.60%]
+96.91%
+[96.72%, 97.02%]
+Fanin
+1
+1/3
+10.23%
+[3.53%, 16.63%]
+8.31%
+[6.44%, 10.26%]
+Fanin
+1
+1.00
+10.23%
+[3.21%, 16.91%]
+22.65%
+[18.64%, 26.61%]
+Fanin
+10
+1/3
+10.23%
+[3.27%, 16.88%]
+9.38%
+[7.61%, 11.21%]
+Fanin
+10
+1.00
+10.23%
+[3.54%, 16.95%]
+23.61%
+[19.60%, 27.38%]
+Fanin
+30
+1/3
+10.23%
+[3.68%, 16.96%]
+9.47%
+[7.72%, 11.24%]
+Fanin
+30
+1.00
+10.23%
+[3.28%, 16.66%]
+23.69%
+[19.99%, 27.49%]
+Fanin
+100
+1/3
+10.23%
+[3.73%, 17.08%]
+9.49%
+[7.73%, 11.35%]
+Fanin
+100
+1.00
+10.23%
+[3.17%, 16.94%]
+23.71%
+[19.82%, 27.42%]
+Hourglass
+1
+1/3
+10.26%
+[4.23%, 16.00%]
+6.06%
+[4.49%, 7.70%]
+Hourglass
+1
+1.00
+10.23%
+[3.21%, 16.57%]
+22.99%
+[19.09%, 26.89%]
+Hourglass
+10
+1/3
+10.23%
+[3.40%, 16.92%]
+24.51%
+[22.74%, 26.19%]
+Hourglass
+10
+1.00
+10.23%
+[3.45%, 16.79%]
+52.16%
+[50.08%, 54.01%]
+Hourglass
+30
+1/3
+10.23%
+[3.23%, 16.66%]
+27.96%
+[26.39%, 29.50%]
+Hourglass
+30
+1.00
+10.23%
+[3.27%, 16.39%]
+54.66%
+[52.74%, 56.47%]
+Hourglass
+100
+1/3
+10.23%
+[3.49%, 16.92%]
+29.20%
+[27.70%, 30.64%]
+Hourglass
+100
+1.00
+10.23%
+[3.50%, 16.69%]
+55.55%
+[53.69%, 57.16%]
+Table 10:
+Complete frozen structural-grid results for the heterogeneous mild prior. Payment columns compare
+Star
+with graph-aware Raw-DSIC; execution columns compare graph-aware Raw with Myopic. All 24 pre-specified cells are retained, and intervals are paired-bootstrap 95% confidence intervals.
+Topology
+Degree
+\rho
+Star
+–Raw payment
+Paired 95% CI
+Raw–Myopic execution
+Paired 95% CI
+Fanout
+1
+1/3
+21.99%
+[14.04%, 29.82%]
+2.52%
+[0.80%, 4.58%]
+Fanout
+1
+1.00
+31.48%
+[21.92%, 40.29%]
+21.82%
+[17.46%, 25.88%]
+Fanout
+10
+1/3
+31.48%
+[21.96%, 40.40%]
+65.32%
+[62.29%, 67.52%]
+Fanout
+10
+1.00
+31.48%
+[21.78%, 40.66%]
+86.63%
+[84.98%, 87.72%]
+Fanout
+30
+1/3
+31.48%
+[21.78%, 40.41%]
+83.13%
+[81.04%, 84.43%]
+Fanout
+30
+1.00
+31.48%
+[21.60%, 40.12%]
+93.88%
+[93.05%, 94.40%]
+Fanout
+100
+1/3
+31.48%
+[22.56%, 40.73%]
+90.20%
+[88.91%, 91.03%]
+Fanout
+100
+1.00
+31.48%
+[22.30%, 40.32%]
+96.53%
+[96.05%, 96.84%]
+Fanin
+1
+1/3
+31.48%
+[22.27%, 40.39%]
+8.02%
+[6.05%, 9.96%]
+Fanin
+1
+1.00
+31.48%
+[21.98%, 40.82%]
+21.82%
+[17.44%, 26.01%]
+Fanin
+10
+1/3
+31.48%
+[21.82%, 40.50%]
+8.96%
+[7.09%, 11.02%]
+Fanin
+10
+1.00
+31.48%
+[21.65%, 40.27%]
+22.70%
+[18.51%, 26.69%]
+Fanin
+30
+1/3
+31.48%
+[21.87%, 40.61%]
+9.03%
+[7.13%, 10.98%]
+Fanin
+30
+1.00
+31.48%
+[21.48%, 40.63%]
+22.76%
+[18.55%, 26.72%]
+Fanin
+100
+1/3
+31.48%
+[21.84%, 40.35%]
+9.06%
+[7.19%, 11.00%]
+Fanin
+100
+1.00
+31.48%
+[22.18%, 40.90%]
+22.78%
+[18.55%, 26.99%]
+Hourglass
+1
+1/3
+27.55%
+[18.85%, 35.28%]
+5.87%
+[4.17%, 7.77%]
+Hourglass
+1
+1.00
+31.48%
+[21.52%, 41.01%]
+22.15%
+[17.71%, 26.42%]
+Hourglass
+10
+1/3
+31.48%
+[22.28%, 40.38%]
+22.85%
+[20.33%, 25.12%]
+Hourglass
+10
+1.00
+31.48%
+[22.19%, 40.72%]
+49.70%
+[45.98%, 52.66%]
+Hourglass
+30
+1/3
+31.48%
+[21.86%, 40.62%]
+26.03%
+[23.33%, 28.28%]
+Hourglass
+30
+1.00
+31.48%
+[21.73%, 40.69%]
+52.17%
+[48.63%, 54.82%]
+Hourglass
+100
+1/3
+31.48%
+[21.53%, 40.47%]
+27.17%
+[24.50%, 29.44%]
+Hourglass
+100
+1.00
+31.48%
+[21.85%, 40.53%]
+53.05%
+[49.61%, 55.75%]
+Table 11:
+Complete frozen structural-grid results for the heterogeneous strong prior. Payment columns compare
+Star
+with graph-aware Raw-DSIC; execution columns compare graph-aware Raw with Myopic. All 24 pre-specified cells are retained, and intervals are paired-bootstrap 95% confidence intervals.
+For the representative degree-100 high-payload cell with
+\rho=1/3
+Prior profile
+Raw graph-aware vs. Myopic execution reduction
+Star
+vs. Raw-DSIC payment reduction
+Uniform
+91.11\%\,[90.63,91.48]
+1.49\%\;[-0.39,3.58]
+Heterogeneous mild
+91.19\%\,[90.67,91.50]
+10.23\%\;[3.44,16.73]
+Heterogeneous strong
+90.20\%\,[88.91,91.03]
+31.48\%\;[22.56,40.73]
+Table 12:
+Representative degree-100 high-payload cell at
+\rho=1/3
+The graph-aware execution reduction remains near
+90\%
+I.4  Complete Prior-Shape Continuum
+\lambda
+Payment reduction
+Paired 95% CI
+Pair-reversal rate
+Allocation-disagreement rate
+0.0
+2.11%
+[1.11%, 3.10%]
+0.072
+0.060
+0.1
+2.97%
+[1.51%, 4.44%]
+0.072
+0.090
+0.2
+4.71%
+[2.58%, 6.78%]
+0.079
+0.100
+0.3
+6.73%
+[3.91%, 9.52%]
+0.089
+0.140
+0.4
+8.96%
+[5.79%, 12.10%]
+0.100
+0.210
+0.5
+11.35%
+[7.86%, 14.93%]
+0.115
+0.250
+0.6
+15.69%
+[11.87%, 19.54%]
+0.124
+0.235
+0.7
+19.02%
+[14.81%, 23.22%]
+0.136
+0.220
+0.8
+22.02%
+[17.44%, 26.35%]
+0.146
+0.240
+0.9
+25.08%
+[20.28%, 29.65%]
+0.163
+0.255
+1.0
+27.22%
+[22.41%, 32.02%]
+0.171
+0.285
+Table 13:
+Complete degree-100 prior-shape continuum. Supports and high-payload graph semantics are fixed; the mild prior serves as a separate off-path reference. Rank reversal and allocation disagreement are reported as rates, and payment intervals are paired-bootstrap 95% confidence intervals.
+Figure 7:
+Prior-continuum diagnostics for degree 100.
+The left panel reports the feasible-provider raw/virtual rank-reversal rate across
+\lambda
+Star
+’s payment reduction along the fixed synthetic path.
+Degree
+Absolute saving ($)
+Reduction
+10
+0.276
+27.22%
+20
+0.322
+27.22%
+100
+0.687
+27.22%
+Table 14:
+Degree scaling at
+\lambda=1
+The normalized curves coincide across degrees 10, 20, and 100 because the frozen construction replicates identical consumer branches while preserving the set of competing provider pairs. Degree increases absolute payment savings. The mild profile serves as a separate off-path reference: its least-squares log-
+k
+\lambda=0.338
+I.5  Structural Negative Controls
+Table
+3
+in Section
+5.6
+reports all three structural controls. The no-cache control makes graph-aware and myopic allocations agree row by row. The payload controls therefore support the mechanism in Proposition
+6
+: fan-out creates a large topology advantage only when each repeated edge carries substantial avoidable fresh-input workload.
+I.6  Support-Width Heterogeneity as a Boundary Case
+Structural cell
+\eta
+Treatment [95% CI]
+Control [95% CI]
+Treatment–control [95% CI]
+CI
+>0
+Degree-100 fan-out
+0.25
+0.000% [0.000%, 0.000%]
+0.000% [0.000%, 0.000%]
+0.000% [0.000%, 0.000%]
+No
+Degree-100 fan-out
+0.50
+0.096% [-1.718%, 1.804%]
+-0.323% [-2.167%, 1.088%]
+0.419% [-0.972%, 1.723%]
+No
+Degree-100 fan-out
+1.00
+2.538% [-0.658%, 5.790%]
+1.658% [-0.545%, 4.082%]
+0.879% [-2.050%, 3.744%]
+No
+S4 cached input
+0.25
+0.005% [0.000%, 0.012%]
+0.000% [0.000%, 0.000%]
+0.005% [0.000%, 0.012%]
+No
+S4 cached input
+0.50
+0.256% [-0.919%, 1.429%]
+-0.316% [-1.393%, 0.595%]
+0.572% [-0.387%, 1.477%]
+No
+S4 cached input
+1.00
+3.385% [0.973%, 5.752%]
+1.748% [-0.232%, 3.741%]
+1.637% [-0.271%, 3.602%]
+No
+Table 15:
+Region-inspired support-width contrasts. Treatment and control preserve provider means while varying support widths and aggregate dispersion. The parameter
+\eta
+\eta
+50\%\times\eta
+\kappa=0.1
+n=50
+The region-inspired experiment varies synthetic support-width profiles while holding normalized provider means fixed, allowing aggregate dispersion to change with the treatment. In the tested degree-100 and S4 cells, the additional treatment-control payment reduction is modest and its 95% interval includes zero. These paired estimates characterize the payment effect and uncertainty for the documented synthetic profiles, complementing the prior-shape comparisons above.
+I.7  Prior Misspecification and Runtime Details
+Prior-estimation-error magnitude grid (E2).
+The experiment uses the original five provider cost ranges, eligibility rules, degree-10 fan-out graph,
+\rho=1/3
+k_{i}=1
+k=(0.5,2,0.2,5,1)
+2
+. Appendix
+I.2
+gives their cost ranges. For each profile, we evaluate eight scoring conditions: correct-prior
+Star
+, six signed shape perturbations
+\widehat{k}_{i}=k_{i}e^{\delta r_{i}}
+r=(1,-1,0,1,-1)
+\delta\in\{-0.2,-0.1,-0.05,+0.05,+0.1,+0.2\}
+Before execution, we fix 1,000 new draw identifiers (30,000–30,999) per profile and retain every draw and signed perturbation. Each draw’s latent quantiles are shared across the two true profiles, and within a profile all scoring conditions share the identical true cost vector. The shapes obey
+\widehat{k}_{i}/k_{i}\in[e^{-m},e^{m}]
+m=|\delta|
+m=0.05,0.1,0.2
+4.88\%
+9.52\%
+18.13\%
+5.13\%
+10.52\%
+22.14\%
+Table
+16
+gives all condition-level payment decompositions and changes from correct-prior routing. All 95% intervals use 2,000 resamples of the 1,000 paired draw identifiers, with scoring conditions resampled together. The new cohort is analyzed separately from earlier runs; its means are not pooled with earlier draws.
+True prior
+Scoring condition
+P
+C_{\rm exec}
+R
+P-P_{\rm correct}
+(95% CI)
+Allocation
+disagreement
+Uniform
+Correct prior
+0.939
+0.686
+0.254
++0.0000 [+0.0000,+0.0000]
+0.0%
+Uniform
+\delta=-0.2
+0.944
+0.692
+0.252
++0.0043 [-0.0012,+0.0096]
+7.0%
+Uniform
+\delta=-0.1
+0.940
+0.688
+0.252
++0.0008 [-0.0019,+0.0035]
+3.5%
+Uniform
+\delta=-0.05
+0.939
+0.686
+0.253
+-0.0005 [-0.0019,+0.0008]
+1.0%
+Uniform
+\delta=+0.05
+0.940
+0.685
+0.255
++0.0007 [-0.0006,+0.0020]
+1.9%
+Uniform
+\delta=+0.1
+0.942
+0.685
+0.256
++0.0023 [-0.0002,+0.0047]
+3.4%
+Uniform
+\delta=+0.2
+0.945
+0.686
+0.260
++0.0056 [+0.0013,+0.0102]
+6.8%
+Uniform
+Raw-DSIC
+0.947
+0.682
+0.265
++0.0075 [+0.0029,+0.0119]
+8.9%
+Heterogeneous
+Correct prior
+0.694
+0.564
+0.130
++0.0000 [+0.0000,+0.0000]
+0.0%
+Heterogeneous
+\delta=-0.2
+0.693
+0.557
+0.136
+-0.0012 [-0.0052,+0.0025]
+3.1%
+Heterogeneous
+\delta=-0.1
+0.693
+0.560
+0.133
+-0.0010 [-0.0042,+0.0018]
+1.7%
+Heterogeneous
+\delta=-0.05
+0.694
+0.563
+0.132
++0.0003 [-0.0013,+0.0018]
+0.7%
+Heterogeneous
+\delta=+0.05
+0.695
+0.565
+0.129
++0.0006 [-0.0009,+0.0027]
+0.5%
+Heterogeneous
+\delta=+0.1
+0.695
+0.567
+0.128
++0.0013 [-0.0010,+0.0037]
+1.1%
+Heterogeneous
+\delta=+0.2
+0.693
+0.567
+0.126
+-0.0008 [-0.0045,+0.0028]
+2.0%
+Heterogeneous
+Raw-DSIC
+0.992
+0.476
+0.516
++0.2980 [+0.2754,+0.3195]
+26.6%
+Table 16:
+Complete decomposition for the prior-estimation-error magnitude grid. All rows use the same 1,000 paired cost draws per true profile as Table
+2
+. Uniform denotes
+k_{i}=1
+k=(0.5,2,0.2,5,1)
+2
+. Only assumed shapes vary, with
+\delta=\pm 0.05,\pm 0.1,\pm 0.2
+P=C_{\rm exec}+R
+Star
+; intervals use 2,000 paired bootstrap resamples. Disagreement is the fraction of draws with at least one task assigned differently.
+Optimization runtime (E1).
+These central processing unit (CPU) measurements time the task-assignment and payment optimizations required to run
+Star
+on a supplied workflow and provider reports. Synthetic graphs provide controlled inputs to those same computations. The reported mechanism time includes constructing and solving the allocation problems, report-independent tie-breaking, and every active provider’s payment computation; graph generation is outside this timer.
+On one Apple M2 Pro processor, all 36 chain/sparse-DAG instances complete within the time limits. We test 8, 32, and 64 task nodes, with 3 or 5 providers and three seeds. The largest complete-mechanism time is
+0.767
+268.9
+CBC uses one thread, zero requested relative and absolute optimality gap, and a 30-second limit for each allocation optimization. Each complete mechanism has a 180-second limit. Table
+17
+summarizes the timings by workflow size, and Table
+18
+gives the graph-family and provider-count breakdown.
+|\mathcal{V}_{T}|
+Completed instances
+Task-assignment
+time (seconds)
+All-provider payment
+time (seconds)
+Maximum total
+time (seconds)
+8
+12/12
+0.069
+0.118
+0.285
+32
+12/12
+0.094
+0.219
+0.512
+64
+12/12
+0.134
+0.361
+0.767
+Table 17:
+Full-mechanism CPU scaling. Times aggregate the chain and original sparse-DAG generators, provider counts
+N\in\{3,5\}
+family
+|\mathcal{V}_{T}|
+N
+solved
+allocation (s)
+payments (s)
+peak RSS (MiB)
+chain
+8
+3
+3/3
+0.124
+0.120
+183.3
+chain
+8
+5
+3/3
+0.067
+0.115
+182.0
+chain
+32
+3
+3/3
+0.078
+0.214
+183.7
+chain
+32
+5
+3/3
+0.104
+0.262
+187.2
+chain
+64
+3
+3/3
+0.113
+0.278
+187.8
+chain
+64
+5
+3/3
+0.194
+0.421
+268.9
+sparse DAG
+8
+3
+3/3
+0.068
+0.101
+182.6
+sparse DAG
+8
+5
+3/3
+0.070
+0.119
+181.6
+sparse DAG
+32
+3
+3/3
+0.090
+0.175
+187.0
+sparse DAG
+32
+5
+3/3
+0.122
+0.245
+189.1
+sparse DAG
+64
+3
+3/3
+0.134
+0.296
+193.1
+sparse DAG
+64
+5
+3/3
+0.201
+0.513
+204.3
+Table 18:
+Optimization runtime by graph family, task count, and provider count. Each row contains three fixed seeds.
+N
+I.8  Experiment Coverage and Validation
+The evaluation includes every pre-specified synthetic structural-stress and prior-continuum cell. E1 completes 36/36 instances, and E2 includes all 16,000 pre-specified condition-level results across both true profiles and all eight scoring conditions per profile. Every allocation optimization reports status
+Optimal
+with zero reported gap; the E2 minimum truthful provider utility is zero and payment-decomposition errors are at numerical precision. In every checked instance, when providers report their actual unit costs, Raw-DSIC assigns each task to exactly the same provider as the execution-cost-minimizing oracle.
+Appendix J
+Disclosure of AI Assistance
+OpenAI Codex assisted with language editing,
+L
+a
+T
+e
+X
+formatting, and implementing, running, and checking experiment code under the authors’ direction. The authors are responsible for the final manuscript, experiments, and references.

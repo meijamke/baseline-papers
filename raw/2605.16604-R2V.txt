@@ -1,0 +1,2672 @@
+R2V Agent: Teaching SLMs When to Ask for Help
+Raghu Vamshi Hemadri
+†
+†
+thanks:
+Both authors contributed equally to this research.
+Affiliation:
+New York University Tandon School of Engineering
+Humaira Firdowse Mohammed
+1
+1
+footnotemark:
+1
+Affiliation:
+University of California, San Diego
+Rishabh Maheshwary
+Affiliation:
+ServiceNow Research
+Srivatsava Daruru
+Affiliation:
+Stanford University
+Sagar Davasam
+Affiliation:
+ServiceNow Research
+Vikas Yadav
+Affiliation:
+ServiceNow Research
+Srinivas Sunkara
+Affiliation:
+ServiceNow Research
+Sai Rajeswar
+Affiliation:
+ServiceNow Research
+Affiliation:
+Mila - Quebec AI Institute
+Affiliation:
+Université de Montréal
+Abstract
+Efficient agentic systems should incur expensive frontier-model costs only on decisions where a cheaper local model is likely to fail. Existing LLM cascades usually route whole queries before execution, but task difficulty shifts mid-trajectory - after flaky tool calls, truncated observations, or compounding local errors - making pre-execution routing brittle. We introduce
+R2V-Agent
+, a risk-calibrated SLM-LLM routing framework for interactive agents. R2V combines four components: a distilled small language model (SLM) policy, a stronger teacher LLM, a lightweight process verifier that scores candidate actions at each step, and a calibrated step-level router. The router is our central contribution: after the SLM is trained, it estimates residual failure risk at each step and escalates only when teacher intervention is warranted. To make the routing problem well-defined, we first train a stable local SLM using a standard offline pipeline: behavioral cloning (BC) on teacher trajectories, followed by verifier-guided Direct Preference Optimization (DPO) with consistency regularization. The router is then trained on this fixed policy’s residual failures using Brier-calibrated probability estimation and a Conditional Value-at-Risk (CVaR)-constrained objective that penalizes worst-case failures across perturbation seeds. Across HumanEval+, TextWorld, and TerminalBench with four SLM backbones, R2V improves the reliability-cost frontier: it achieves
+94.3\%
+0.60\%
+64.6\%
+98.2\%
+41.7\%
+93.3\%
+33.9\%
+1
+Introduction
+Autonomous language-model agents increasingly operate in interactive settings such as software engineering
+(
+Cognition, 2024
+;
+Yang et al., 2024a
+)
+, web navigation
+(
+Zhou et al., 2024a
+)
+, tool use, and system administration. Reliability in these environments often depends on expensive frontier LLMs, especially when tasks require long-horizon planning, recovery from failed tool calls, or reasoning under incomplete observations
+(
+Mialon et al., 2023
+)
+. At the same time, inference-time scaling and process supervision suggest that additional computation is most valuable when allocated to the right intermediate decisions rather than spent uniformly across all steps
+(
+Snell et al., 2025
+;
+Xi et al., 2025b
+)
+. This raises a natural systems question: can a cheap local SLM execute routine agent steps while a stronger LLM is invoked only when the current decision is genuinely high risk?
+Figure 1:
+Traditional agentic workflows versus R2V-Agent. Monolithic frontier-LLM execution is robust but expensive; stateless query-level routing is cheaper but blind to mid-trajectory risk; R2V performs step-level escalation only when verifier-grounded risk exceeds the routing threshold.
+Existing LLM cascades and routers make progress toward cost reduction, but most are designed for static, query-level allocation. Systems such as FrugalGPT and RouteLLM decide which model should answer a request before execution, or cascade after a full response has already been generated
+(
+Chen et al., 2024
+;
+Ong et al., 2025
+;
+Dekoninck et al., 2025
+;
+Ding et al., 2024b
+)
+. This abstraction is poorly matched to agentic POMDPs, where difficulty is trajectory-dependent. A task may begin in-distribution, then become risky after a flaky tool call, truncated observation, prompt injection, or compounding local error. Routing the whole task to the SLM is brittle, while routing the whole task to the LLM is unnecessarily expensive. Figure
+1
+illustrates the difference: monolithic frontier execution is robust but costly, query-level routing is cheap but blind to mid-trajectory failures, and R2V-Agent escalates only at risk-critical steps.
+We propose
+R2V-Agent
+, a risk-calibrated framework for step-level SLM-LLM routing in interactive agents. R2V factorizes execution into four components: an efficient SLM policy
+\pi_{\theta}
+\pi_{T}
+V_{\phi}(x_{t},a_{t})
+r_{\psi}(f_{t})
+fixed deployed SLM
+should defer to the teacher based on residual step risk, rather than predicting the difficulty of the initial query.
+To make this routing problem well-defined, we first train a stable local SLM with an offline distillation pipeline. The SLM is warm-started with behavioral cloning on successful teacher trajectories, including their perturbed variants. It is then refined with verifier-guided DPO and consistency regularization across perturbation instantiations, while keeping the BC-trained policy frozen as the DPO reference. We use this setup because it is stable and reproducible, not because BC or DPO are themselves new optimization contributions. Only after the distilled SLM policy is fixed do we train the router on that policy’s residual failures. This separation ensures that the main experiments isolate compute allocation rather than entangling routing with changes to the local policy.
+The router is trained as a calibrated probabilistic decision interface. Brier regularization encourages
+r_{\psi}(f_{t})
+(
+Chow and Ghavamzadeh, 2014
+;
+Tamar et al., 2015
+)
+. The resulting deployment rule is simple: execute locally by default, but escalate when calibrated residual risk exceeds the routing threshold and budget remains.
+Empirically, R2V improves the reliability-cost frontier across HumanEval+, TextWorld, and TerminalBench. Averaged over Gemma-9B, LLaMA-3.1-8B, Qwen2.5-7B, and Qwen2.5-14B backbones, R2V reaches
+94.3\%
+0.6\%
+98.2\%
+41.7\%
+35.4\%
+81.1\%
+93.3\%
+33.9\%
+66.0\%
+Our contributions are three fold:
+•
+We formulate SLM-LLM agent routing as a
+stateful step-level
+allocation problem in perturbed POMDPs.
+•
+We introduce a residual-risk routing objective that combines Brier-calibrated probability estimation with CVaR-constrained tail-risk control.
+•
+We evaluate this router on top of a fixed, standard BC
+\rightarrow
+DPO recovery-distilled SLM across three benchmarks and four backbones, showing that calibrated step routing substantially reduces frontier-model calls while preserving high task success.
+2
+Related Work
+R2V-Agent builds on efficient model routing, process supervision, recovery-oriented policy improvement, and risk-sensitive decision making; Appendix
+E
+provides a more extensive review. Existing LLM cascades and routers reduce inference cost by selecting which model should answer a request, either before generation or after a cheaper model has produced a response
+(
+Chen et al., 2024
+;
+Dekoninck et al., 2025
+;
+Ong et al., 2025
+;
+Ding et al., 2024a
+;
+Zhuang et al., 2024
+;
+Hu et al., 2024
+)
+. These methods are effective for static request-level allocation, but they treat difficulty as a property of the initial prompt or completed response. R2V targets a different setting: in interactive agents, risk evolves after tool calls, partial observations, prompt perturbations, and earlier local actions. We therefore route at the step level, conditioning escalation on the unfolding agent state and verifier-grounded evidence about the deployed SLM’s residual failures.
+Table 1:
+Comparison of R2V-Agent with representative LLM routing, cascade, verifier, and agent-training frameworks. R2V is distinguished by stateful step-level routing, perturbation recovery, and calibrated tail-risk control.
+Method
+Step-Level
+Routing
+Stateful
+Agent
+Process
+Verifier
+Risk-Calib.
+(CVaR)
+Perturb.
+Robustness
+Recovery
+Training
+FrugalGPT
+(
+Chen et al., 2024
+)
+✗
+✗
+✗
+✗
+✗
+✗
+RouteLLM
+(
+Ong et al., 2025
+)
+✗
+✗
+✗
+✗
+✗
+✗
+Hybrid LLM
+(
+Ding et al., 2024a
+)
+✗
+✗
+✗
+✗
+✗
+✗
+Unified routing/cascading
+(
+Dekoninck et al., 2025
+)
+✗
+✗
+✗
+✗
+✗
+✗
+EmbedLLM
+(
+Zhuang et al., 2024
+)
+✗
+✗
+✗
+✗
+✗
+✗
+AgentPRM
+(
+Xi et al., 2025b
+)
+✗
+✓
+✓
+✗
+✗
+✗
+SCoRe
+(
+Kumar et al., 2025
+)
+✗
+✗
+✗
+✗
+✗
+✓
+R2V-Agent (ours)
+✓
+✓
+✓
+✓
+✓
+✓
+R2V also relates to process reward models and verifiers for multi-step reasoning and agentic control
+(
+Wang et al., 2024
+;
+Snell et al., 2025
+;
+Xi et al., 2025b
+)
+. We use the verifier not only to score candidate actions, but also to construct recovery preferences and routing features. This connects to preference optimization and recovery-style training
+(
+Rafailov et al., 2023
+;
+Kumar et al., 2025
+)
+; however, R2V uses the standard BC
+\rightarrow
+(
+Guo et al., 2017
+)
+, while CVaR discourages routers that are cheap on average but brittle under perturbations
+(
+Chow and Ghavamzadeh, 2014
+;
+Tamar et al., 2015
+)
+. Table
+1
+summarizes the distinction: prior routers are largely query-level and stateless, while R2V combines stateful step routing, process verification, perturbation recovery, and CVaR-calibrated escalation.
+3
+Preliminaries
+We model agent-environment interaction as a Partially Observable Markov Decision Process (POMDP)
+(
+Sutton and Barto, 2018
+)
+augmented with a latent perturbation seed
+z
+\mathcal{M}_{z}=(\mathcal{S},\mathcal{A},\mathcal{O},\mathcal{Z},\mathcal{T},\mathcal{O}_{z},R,\gamma),\qquad\mathcal{O}_{z}:\mathcal{S}\times\mathcal{A}\times\mathcal{Z}\to\Delta(\mathcal{O}),\qquad x_{t}=(G,o_{\leq t},a_{<t}).
+(1)
+Here
+z\in\mathcal{Z}
+G
+\pi(a\mid x)
+\pi_{\theta}(a\mid x)
+\pi_{T}(a\mid x)
+V_{\phi}(x,a)\in[0,1]
+r_{\psi}(f_{t})\in[0,1]
+R2V is trained as an
+ordered pipeline
+rather than a joint multi-loss objective. First, an offline trajectory pool is constructed by replaying teacher demonstrations under perturbation operators, yielding a mix of unperturbed and perturbed trajectories. Behavioral cloning (BC) on the episode-success subset of this pool produces a nominal policy
+\pi_{\theta}^{\mathrm{BC}}
+3.1
+Verifier-Guided Distillation on Perturbed Topologies
+Let
+\mathcal{D}_{\mathrm{exp}}=\{(x_{t},a_{t}^{\star})\}
+\pi_{T}
+\mathcal{P}_{k}
+\mathcal{D}_{\mathrm{pert}}
+\mathcal{D}_{\mathrm{traj}}=\mathcal{D}_{\mathrm{exp}}\cup\mathcal{D}_{\mathrm{pert}}
+\mathcal{L}_{\mathrm{BC}}(\theta)=-\mathbb{E}_{(x_{t},a_{t}^{\star})\sim\mathcal{D}_{\mathrm{traj}}}\left[\log\pi_{\theta}(a_{t}^{\star}\mid x_{t})\right].
+(2)
+At each
+x_{t}^{\prime}
+\mathcal{D}_{\mathrm{traj}}
+a_{t}^{(1)},\ldots,a_{t}^{(K)}\sim\pi_{\theta}^{\mathrm{BC}}(\cdot\mid x_{t}^{\prime}),
+which are scored by
+V_{\phi}
+\pi_{T}
+a_{t}^{T}
+(a_{t}^{+},a_{t}^{-})
+a_{t}^{+}
+a_{t}^{-}
+B
+gives auxiliary results on verifier-guided candidate selection and bounded pairwise verifier noise.
+After constructing preference pairs, we freeze the BC policy as the DPO reference,
+\pi_{\mathrm{ref}}=\operatorname{stopgrad}(\pi_{\theta}^{\mathrm{BC}})
+\pi_{\theta}^{\mathrm{BC}}
+\mathcal{L}_{\mathrm{DPO}}(\theta)=-\mathbb{E}_{(x_{t}^{\prime},a^{+},a^{-})}\left[\log\sigma\left(\beta\left[\log\frac{\pi_{\theta}(a^{+}\mid x_{t}^{\prime})}{\pi_{\mathrm{ref}}(a^{+}\mid x_{t}^{\prime})}-\log\frac{\pi_{\theta}(a^{-}\mid x_{t}^{\prime})}{\pi_{\mathrm{ref}}(a^{-}\mid x_{t}^{\prime})}\right]\right)\right].
+(3)
+This offline objective shifts the SLM toward perturbation-recovery actions without unstable multi-turn RL. To further stabilize behavior under partial observability, we regularize action distributions across different perturbation realizations of the same latent state:
+\mathcal{L}_{\mathrm{cons}}(\theta)=\mathbb{E}_{t,z,z^{\prime}}\left[\operatorname{JSD}\left(\pi_{\theta}(\cdot\mid x_{t}^{(z)})\;\middle\|\;\pi_{\theta}(\cdot\mid x_{t}^{(z^{\prime})})\right)\right].
+(4)
+This encourages perturbation-invariant action distributions
+(
+Lin, 1991
+;
+Qiang et al., 2024b
+;
+Wang et al., 2025b
+)
+; Appendix
+B
+shows that it controls the transfer gap between seen and unseen perturbation seeds.
+4
+Risk-Calibrated Routing & Verifier-Distillation (R2V)
+Figure 2:
+R2V-Agent pipeline.
+Phase I:
+Teacher trajectories are perturbed to train a BC-initialized SLM with verifier-guided DPO and consistency regularization; verifier and policy features then train a Brier-calibrated and CVaR-calibrated router.
+Phase II:
+At inference, the SLM acts by default, while the teacher LLM is invoked only when the router’s residual-risk estimate exceeds
+\tau^{*}_{\mathrm{route}}
+The fixed local policy used by the routing experiments is obtained in two explicit stages:
+\displaystyle\theta_{\mathrm{BC}}
+\displaystyle=\arg\min_{\theta}\mathcal{L}_{\mathrm{BC}}(\theta),
+(5)
+\displaystyle\theta^{\star}
+\displaystyle=\arg\min_{\theta:\,\theta_{0}=\theta_{\mathrm{BC}}}\left[\mathcal{L}_{\mathrm{DPO}}(\theta;\pi_{\mathrm{ref}})+\lambda_{\mathrm{cons}}\mathcal{L}_{\mathrm{cons}}(\theta)\right],\qquad\pi_{\mathrm{ref}}=\operatorname{stopgrad}(\pi_{\theta_{\mathrm{BC}}}).
+(6)
+Equations (
+5
+)–(
+6
+) specify the standard offline recovery-distillation scaffold used to produce a stable SLM. BC provides the nominal policy and frozen reference distribution; verifier-guided DPO and consistency provide perturbation-aware refinement. The core R2V contribution begins after
+\pi_{\theta}=\pi_{\theta^{\star}}
+4.1
+Risk-Calibrated Trajectory Routing via CVaR
+For each context
+x_{t}
+K
+f_{t}=\Phi(x_{t},\pi_{\theta},V_{\phi})\in\mathbb{R}^{15}.
+(7)
+The features include token-level entropy and log-probability statistics; verifier-score mean, standard deviation, spread, best score, and worst score over candidates; candidate consistency and semantic entropy; horizon fraction and absolute step index; normalized context length; and a goal-length proxy. Benchmark and perturbation-type one-hot features are implemented but disabled in the reported experiments.
+The routing label is derived from the downstream SLM episode outcome, not from counterfactual teacher success. For a logged SLM rollout
+\tau^{\mathrm{SLM}}(z)
+z
+S_{\mathrm{SLM}}(z)\in\{0,1\}
+y_{t}=\mathbf{1}\!\left[S_{\mathrm{SLM}}(z)=0\right].
+(8)
+Thus,
+y_{t}
+r_{\psi}(f_{t})
+For smooth offline training, the router probability
+p_{t}=r_{\psi}(f_{t})
+(9)
+relaxes the hard escalation decision. The cost-sensitive surrogate and Brier calibration loss are
+\displaystyle\ell_{\mathrm{route}}(p_{t},y_{t})
+\displaystyle=c_{\mathrm{SLM}}(1-p_{t})+c_{\mathrm{LLM}}p_{t}+\kappa y_{t}(1-p_{t}),\qquad c_{\mathrm{SLM}}<c_{\mathrm{LLM}},\;\kappa>0,
+(10)
+\displaystyle\mathcal{L}_{\mathrm{Brier}}(\psi)
+\displaystyle=\mathbb{E}_{(f_{t},y_{t})\sim\mathcal{D}_{\mathrm{route}}}\left[\left(r_{\psi}(f_{t})-y_{t}\right)^{2}\right].
+(11)
+To control tail failures across perturbation seeds, we aggregate stepwise routing losses into a seed-level risk
+\widetilde{R}_{\psi}(z)=\frac{1}{|\tau^{\mathrm{SLM}}(z)|}\sum_{t\in\tau^{\mathrm{SLM}}(z)}\ell_{\mathrm{route}}\!\left(r_{\psi}(f_{t}),y_{t}\right),
+(12)
+and train the router with the differentiable CVaR-constrained Lagrangian
+\min_{\psi}\max_{\lambda\geq 0}\;\mathbb{E}_{z}\!\left[\widetilde{R}_{\psi}(z)\right]+\lambda\left(\operatorname{CVaR}_{\alpha}\!\left(\widetilde{R}_{\psi}(z)\right)-\epsilon\right)+\lambda_{B}\mathcal{L}_{\mathrm{Brier}}(\psi).
+(13)
+The hard rule
+d_{t}=\mathbf{1}[r_{\psi}(f_{t})\geq\tau_{\mathrm{route}}]
+2
+; we do not differentiate through the threshold, environment transition, or remaining-budget gate. Optimization is therefore offline and smooth, while evaluation uses the actual thresholded routed policy.
+Appendix
+B
+shows that Brier minimization recovers the conditional episode-failure risk
+q^{\star}(f)=\mathbb{P}(y_{t}=1\mid f_{t}=f).
+(14)
+For the unconstrained one-step surrogate in Eq. (
+10
+), the Bayes threshold before clipping is
+\bar{\tau}_{\mathrm{route}}=\frac{c_{\mathrm{LLM}}-c_{\mathrm{SLM}}}{\kappa}.
+Since router probabilities lie in
+[0,1]
+\tau_{\mathrm{route}}^{\star}=\min\left\{1,\max\left\{0,\frac{c_{\mathrm{LLM}}-c_{\mathrm{SLM}}}{\kappa}\right\}\right\}.
+(15)
+When
+0\leq c_{\mathrm{LLM}}-c_{\mathrm{SLM}}\leq\kappa
+c_{\mathrm{LLM}}-c_{\mathrm{SLM}}>\kappa
+c_{\mathrm{LLM}}\leq c_{\mathrm{SLM}}
+2
+additionally enforces a finite LLM budget, so the remaining-budget check acts as a feasibility projection during online execution.
+For the plug-in hard router
+\widehat{d}_{t}=\mathbf{1}[r_{\psi}(f_{t})\geq\tau_{\mathrm{route}}^{\star}]
+\mathbb{E}\left[\ell_{\mathrm{route}}(\widehat{d}_{t},y_{t})-\ell_{\mathrm{route}}(d_{t}^{\star},y_{t})\right]\leq\kappa\mathbb{E}\left[\left|r_{\psi}(f_{t})-q^{\star}(f_{t})\right|\right].
+(16)
+This makes calibrated residual-risk probabilities, rather than ad hoc entropy thresholds, the central routing interface.
+4.2
+Inference with Risk-Calibrated Escalation
+At test time, the distilled SLM executes by default, while the teacher LLM is reserved for steps whose calibrated residual risk exceeds the routing threshold and for which budget remains. Algorithm
+2
+summarizes the full procedure: the SLM proposes actions, the verifier scores local quality, and the router allocates expensive teacher compute only at predicted high-risk steps.
+5
+Experiments
+We evaluate whether R2V-Agent preserves frontier-model reliability while invoking the LLM only on high-risk agent steps. Following the step-level execution interface in Figure
+1
+, Figure
+2
+, and Algorithm
+2
+, the SLM proposes candidate actions, the process verifier scores local action quality, and the router escalates only when the predicted residual risk exceeds the calibrated threshold.
+5.1
+Experimental Setup
+Benchmarks.
+We evaluate R2V on three sequential decision-making benchmarks that stress different forms of agent risk: code generation, text-based embodied control, and terminal engineering. All benchmarks use a task-level
+70/15/15
+42
+5
+HumanEval+
+(
+Liu et al., 2023
+)
+, we use all
+164
+write_code
+,
+test
+, and
+submit
+actions; Gemini 3 Flash Preview provides
+820
+TextWorld
+, we use ALFWorld
+(
+Shridhar et al., 2021a
+)
+, a household-control benchmark with
+250
+go to
+,
+take
+,
+put
+,
+clean
+, and
+heat
+; Gemini 3 Flash Preview provides
+800/200/250
+TerminalBench
+(
+Merrill et al., 2026
+)
+, we use
+89
+yoonholee/terminalbench-trajectories
+(
+yoonholee, 2026
+)
+, including toolchain compilation, git-history repair, gRPC implementation, and numerical-kernel optimization. TerminalBench teacher trajectories are collected from Claude Opus 4.6, GPT-5, and Gemini 3.1 Pro, and its perturbations are restricted to tool flakiness and partial observability because semantic prompt injection and distractors are less meaningful for shell execution.
+Verifiers and router.
+Each benchmark uses a lightweight CPU-only process verifier
+V_{\phi}(x_{t},a_{t})\in[0,1]
+y_{t}=1
+y_{t}=0
+C
+.
+The router
+r_{\psi}:\mathbb{R}^{15}\rightarrow[0,1]
+128
+64
+p=0.2
+(
+Guo et al., 2017
+)
+. Its inputs summarize SLM uncertainty, top-
+K
+K=5
+(
+Kwon et al., 2023
+)
+; unless otherwise stated, R2V uses
+\alpha=0.20
+\varepsilon=0.10
+c_{\mathrm{LLM}}/c_{\mathrm{SLM}}=50
+Baselines.
+We compare against
+SLM-only
+,
+LLM-only
+,
+Entropy Router
+,
+Heuristic Router
+, and an offline
+Oracle Router
+. The entropy router escalates using a validation-calibrated token-entropy threshold, while the heuristic router uses non-learned verifier rules. The oracle is a diagnostic upper bound: it has hindsight access to the SLM-only episode outcome and marks contexts on failed SLM rollouts before execution. It is therefore not an attainable policy under Algorithm
+2
+, since an online router must infer risk from
+f_{t}
+2
+evaluate step-level compute allocation rather than attributing gains to the standard BC/DPO distillation scaffold.
+5.2
+Main Results
+Table
+2
+reports success rate (SR) and LLM escalation rate averaged across four SLM backbones: Gemma-9B
+(
+Team, 2024
+)
+, LLaMA-3.1-8B
+(
+Grattafiori et al., 2024
+)
+, Qwen2.5-7B, and Qwen2.5-14B
+(
+Qwen et al., 2025
+)
+. Since all deployable methods share the same distilled SLM and verifier, these results isolate the routing decision. The theory in Section 4 predicts that a calibrated router should escalate only when the estimated residual failure risk justifies the teacher call, while the CVaR constraint should avoid policies that are cheap on average but brittle under perturbation seeds. The results match this behavior: R2V uses little teacher compute in low-failure regimes, escalates substantially when hidden state risk is high, and remains below heuristic-router escalation on the most heterogeneous benchmark.
+Table 2:
+Benchmark-level results
+averaged over four SLM backbones under noisy evaluation. “LLM%” is the fraction of steps escalated to the teacher. R2V uses
+\alpha{=}0.20
+\varepsilon{=}0.10
+Method
+HumanEval+
+TextWorld
+TerminalBench
+SR (%)
+LLM%
+SR (%)
+LLM%
+SR (%)
+LLM%
+SLM-only
+91.9
+0.0%
+64.6
+0.0%
+81.1
+0.0%
+Entropy Router
+92.9
+0.8%
+64.6
+0.0%
+87.4
+4.1%
+Heuristic Router
+97.4
+26.6%
+98.4
+99.9%
+95.0
+66.0%
+R2V (ours)
+94.3
+0.6%
+98.2
+41.7%
+93.3
+33.9%
+Oracle Router
+98.6
+8.1%
+98.6
+35.4%
+97.8
+18.4%
+LLM-only
+98.8
+100%
+98.7
+100%
+98.1
+100%
+HumanEval+.
+HumanEval+ is a low-failure regime: only
+8.11\%
+91.9\%
+94.3\%
+0.6\%
+26.6\%
+TextWorld.
+TextWorld is the clearest test of state-dependent risk under partial observability. The SLM-only policy reaches only
+64.6\%
+64.6\%
+0.0\%
+98.2\%
+41.7\%
+0.4
+98.6\%
+0.5
+98.4\%
+99.9\%
+TerminalBench.
+TerminalBench is the most heterogeneous setting. SLM-only performance is much lower at
+81.1\%
+93.3\%
+33.9\%
+66.0\%
+97.8\%
+18.4\%
+D.1
+show that R2V both recovers weaker models and reduces unnecessary escalation for stronger models.
+Figure 3:
+Cost-performance Pareto frontier.
+Each R2V point corresponds to one SLM backbone with 95% bootstrap confidence intervals. R2V gives near-free gains on HumanEval+, closely tracks the oracle on TextWorld, and recovers substantial SR for weaker TerminalBench backbones while remaining below heuristic-router cost.
+Figure
+3
+summarizes the same trend as a cost-performance frontier. HumanEval+ occupies a low-risk regime where escalation is rarely needed; TextWorld requires roughly
+40\%
+97.8\%
+18.4\%
+5.3
+Ablations
+Table
+3
+summarizes targeted ablations of the components most directly tied to R2V’s routing interface; full sweeps are in Appendix
+D.2
+. These ablations do not aim to causally decompose every SLM training stage. BC and DPO are used as a standard offline scaffold to produce a fixed deployed SLM; the main experimental question is whether a calibrated step-level router can allocate teacher compute more effectively than entropy or heuristic rules. Within this scope, the consistency rows test how perturbation regularization changes the operating point, while the feature rows test which inference-time signals are needed for risk estimation.
+Table 3:
+Compact ablation summary.
+Cells report SR / LLM%. Consistency and feature ablations are evaluated on Qwen2.5-7B. Feature ablations are applied at inference time without retraining. Closed-source rows are averaged over all four backbones.
+Ablation
+Variant
+HumanEval+
+TextWorld
+TerminalBench
+Consistency
+\lambda_{\mathrm{cons}}=0
+94.0 / 1.1
+97.8 / 35.4
+93.8 / 35.7
+Consistency
+\boldsymbol{\lambda_{\mathrm{cons}}=0.20}
+92.4 / 0.4
+98.3 / 41.2
+95.7 / 16.3
+Features
+w/o verifier
+92.4 / 1.5
+62.6 / 19.8
+90.6 / 2.2
+Features
+w/o entropy
+92.3 / 0.3
+62.6 / 31.8
+91.8 / 12.0
+Features
+entropy only
+96.0 / 20.4
+64.6 / 2.4
+87.6 / 18.7
+Closed API
+no entropy
+92.8 / 0.5
+97.4 / 37.0
+90.9 / 25.6
+Closed API
+pseudo-entropy
+94.2 / 0.6
+98.1 / 37.4
+92.8 / 27.1
+Consistency regularization mainly changes the cost–reliability operating point. On HumanEval+, moving from
+\lambda_{\mathrm{cons}}=0
+0.20
+1.1\%
+0.4\%
+94.0\%
+92.4\%
+97.8\%
+98.3\%
+\lambda_{\mathrm{cons}}=0.20
+93.8\%
+95.7\%
+35.7\%
+16.3\%
+The CVaR sweep in Appendix
+D.2
+supports the tail-risk objective. The canonical setting
+(\alpha,\varepsilon)=(0.20,0.10)
+97.76\%
+27.47\%
+(0.05,0.02)
+98.05\%
+56.63\%
+(0.20,0.15)
+21.11\%
+95.29\%
+\varepsilon
+Feature ablations show why calibrated routing needs both local quality evidence and uncertainty signals. TextWorld collapses to
+62.6\%
+64.6\%
+96.0\%
+20.4\%
+90.6\%
+91.8\%
+5.4
+Closed-Source Model Adaptation
+Commercial SLM APIs may hide token log-probabilities, so entropy-based router features may be unavailable. Table
+9
+(in Appendix
+D.3
+) evaluates two black-box variants:
+no-entropy
+, which zeros policy-uncertainty dimensions and uses verifier, candidate-diversity, and context features; and
+pseudo-entropy
+, which replaces token entropy with normalized entropy over verifier scores. For scores
+s_{k}=V_{\phi}(x_{t},a_{t}^{(k)})
+K
+\tilde{p}_{k}=\frac{\exp(s_{k})}{\sum_{j=1}^{K}\exp(s_{j})},\qquad H_{\mathrm{ver}}(x_{t})=-\frac{1}{\log K}\sum_{k=1}^{K}\tilde{p}_{k}\log\tilde{p}_{k}.
+This provides a black-box uncertainty proxy without SLM token log-probabilities.
+R2V degrades gracefully on HumanEval+ and TextWorld under closed-source constraints. On HumanEval+, no-entropy changes SR only from
+93.3\%
+92.8\%
+93.2\%
+98.1\%
+0.054
+0.106
+93.3\%
+90.9\%
+0.162
+0.238
+92.8\%
+0.181
+0.204
+6
+Conclusion
+We introduced
+R2V-Agent
+1
+1
+1
+Code:
+github.com/RaghuHemadri/r2v-agent
+.
+, a step-level routing framework that helps small language model agents decide when to ask a stronger LLM for help. Instead of routing the whole task before execution, R2V estimates risk at each agent step using SLM uncertainty, process-verifier signals, and trajectory features. The SLM is trained with a standard BC
+\rightarrow
+Across HumanEval+, TextWorld, and TerminalBench, R2V improves the reliability–cost trade-off: it keeps most steps local, escalates only when risk is high, and uses fewer teacher calls than heuristic routing at similar reliability. These results show that efficient agents do not need to choose between cheap but brittle SLM execution and expensive full LLM execution; calibrated step-level routing provides a practical middle ground.
+R2V still depends on the quality of the verifier and the risk features, and the remaining oracle gap on TerminalBench shows that some failures are not yet easy to detect online. Future work can improve the verifier, learn richer state features, and adapt the LLM budget dynamically across longer and more realistic agent tasks.
+References
+Chen
+et al.
+(2024)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance
+.
+Transactions on Machine Learning Research
+.
+Note:
+Featured Certification
+External Links:
+ISSN 2835-8856
+,
+Link
+Cited by:
+Appendix E
+,
+§1
+,
+Table 1
+,
+§2
+.
+Chow and Ghavamzadeh (2014)
+Y. Chow and M. Ghavamzadeh
+Algorithms for cvar optimization in mdps
+.
+External Links:
+1406.3339
+,
+Link
+Cited by:
+Appendix E
+,
+§1
+,
+§2
+.
+Cognition (2024)
+Cognition
+Introducing devin, the first ai software engineer
+.
+Cognition Blogs
+.
+External Links:
+Link
+Cited by:
+§1
+.
+Dekoninck
+et al.
+(2025)
+J. Dekoninck, M. Baader, and M. Vechev
+A unified approach to routing and cascading for LLMs
+.
+In
+First Workshop on Scalable Optimization for Efficient and Adaptive Foundation Models
+,
+External Links:
+Link
+Cited by:
+Appendix E
+,
+§1
+,
+Table 1
+,
+§2
+.
+Ding
+et al.
+(2024a)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Ruhle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid LLM: cost-efficient and quality-aware query routing
+.
+arXiv preprint arXiv:2404.14618
+.
+External Links:
+Link
+Cited by:
+Appendix E
+,
+Table 1
+,
+§2
+.
+Ding
+et al.
+(2024b)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Ruhle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid llm: cost-efficient and quality-aware query routing
+.
+External Links:
+2404.14618
+,
+Link
+Cited by:
+§1
+.
+Grattafiori
+et al.
+(2024)
+A. Grattafiori, A. Dubey, A. Jauhri, and et al.
+The llama 3 herd of models
+.
+External Links:
+2407.21783
+,
+Link
+Cited by:
+Table 11
+,
+§5.2
+.
+Guo
+et al.
+(2017)
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger
+On calibration of modern neural networks
+.
+External Links:
+1706.04599
+,
+Link
+Cited by:
+§C.3
+,
+Appendix E
+,
+§2
+,
+§5.1
+.
+Hu
+et al.
+(2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-llm routing system
+.
+External Links:
+2403.12031
+,
+Link
+Cited by:
+Appendix E
+,
+§2
+.
+Kuhn
+et al.
+(2023)
+L. Kuhn, Y. Gal, and S. Farquhar
+Semantic uncertainty: linguistic invariances for uncertainty estimation in natural language generation
+.
+External Links:
+2302.09664
+,
+Link
+Cited by:
+§C.3
+.
+Kumar
+et al.
+(2025)
+A. Kumar, V. Zhuang, R. Agarwal, Y. Su, J. D. Co-Reyes, A. Singh, K. Baumli, S. Iqbal, C. Bishop, R. Roelofs, L. M. Zhang, K. McKinney, D. Shrivastava, C. Paduraru, G. Tucker, D. Precup, F. Behbahani, and A. Faust
+Training language models to self-correct via reinforcement learning
+.
+In
+International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+,
+Table 1
+,
+§2
+.
+Kwon
+et al.
+(2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with pagedattention
+.
+External Links:
+2309.06180
+,
+Link
+Cited by:
+§C.3
+,
+Table 11
+,
+§5.1
+.
+Lightman
+et al.
+(2023)
+H. Lightman, V. Kosaraju, Y. Burda, H. Edwards, B. Baker, T. Lee, J. Leike, J. Schulman, I. Sutskever, and K. Cobbe
+Let’s verify step by step
+.
+External Links:
+2305.20050
+,
+Link
+Cited by:
+Appendix E
+.
+Lin (1991)
+J. Lin
+Divergence measures based on the shannon entropy
+.
+IEEE Transactions on Information Theory
+37
+(
+1
+),
+pp. 145–151
+.
+External Links:
+Document
+Cited by:
+§3.1
+.
+Liu
+et al.
+(2023)
+J. Liu, C. S. Xia, Y. Wang, and L. Zhang
+Is your code generated by chatGPT really correct? rigorous evaluation of large language models for code generation
+.
+In
+Thirty-seventh Conference on Neural Information Processing Systems
+,
+External Links:
+Link
+Cited by:
+§C.1
+,
+Appendix E
+,
+Table 11
+,
+§5.1
+.
+Loshchilov and Hutter (2019)
+I. Loshchilov and F. Hutter
+Decoupled weight decay regularization
+.
+External Links:
+1711.05101
+,
+Link
+Cited by:
+§C.3
+.
+Merrill
+et al.
+(2026)
+M. A. Merrill, A. G. Shaw, and N. C. et al.
+Terminal-bench: benchmarking agents on hard, realistic tasks in command line interfaces
+.
+External Links:
+2601.11868
+,
+Link
+Cited by:
+§C.1
+,
+Table 11
+,
+§5.1
+.
+Mialon
+et al.
+(2023)
+G. Mialon, C. Fourrier, C. Swift, T. Wolf, Y. LeCun, and T. Scialom
+GAIA: a benchmark for general ai assistants
+.
+External Links:
+2311.12983
+,
+Link
+Cited by:
+§1
+.
+Mialon
+et al.
+(2024)
+G. Mialon, C. Fourrier, C. Swift, T. Wolf, Y. LeCun, and T. Scialom
+GAIA: a benchmark for general AI assistants
+.
+In
+International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+.
+Ong
+et al.
+(2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route LLMs from preference data
+.
+In
+The Thirteenth International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+,
+§1
+,
+Table 1
+,
+§2
+.
+Qiang
+et al.
+(2024a)
+Y. Qiang, S. Nandi, N. Mehrabi, G. V. Steeg, A. Kumar, A. Rumshisky, and A. Galstyan
+Prompt perturbation consistency learning for robust language models
+.
+In
+Findings of the Association for Computational Linguistics: EACL 2024
+,
+pp. 1357–1370
+.
+External Links:
+Document
+,
+Link
+Cited by:
+Appendix E
+.
+Qiang
+et al.
+(2024b)
+Y. Qiang, S. Nandi, N. Mehrabi, G. Ver Steeg, A. Kumar, A. Rumshisky, and A. Galstyan
+Prompt perturbation consistency learning for robust language models
+.
+In
+Findings of the Association for Computational Linguistics: EACL 2024
+,
+Y. Graham and M. Purver (Eds.)
+,
+St. Julian’s, Malta
+,
+pp. 1357–1370
+.
+External Links:
+Link
+,
+Document
+Cited by:
+§3.1
+.
+Qwen
+et al.
+(2025)
+Qwen, :, A. Yang, B. Yang, B. Zhang, and et al.
+Qwen2.5 technical report
+.
+External Links:
+2412.15115
+,
+Link
+Cited by:
+Table 11
+,
+Table 11
+,
+§5.2
+.
+Rafailov
+et al.
+(2023)
+R. Rafailov, A. Sharma, E. Mitchell, C. D. Manning, S. Ermon, and C. Finn
+Direct preference optimization: your language model is secretly a reward model
+.
+Advances in Neural Information Processing Systems
+36
+,
+pp. 53728–53741
+.
+Cited by:
+Appendix E
+,
+§2
+.
+Shridhar
+et al.
+(2021a)
+M. Shridhar, X. Yuan, M. Côté, Y. Bisk, A. Trischler, and M. Hausknecht
+ALFWorld: aligning text and embodied environments for interactive learning
+.
+External Links:
+2010.03768
+,
+Link
+Cited by:
+§C.1
+,
+Table 11
+,
+§5.1
+.
+Shridhar
+et al.
+(2021b)
+M. Shridhar, X. Yuan, M. Côté, Y. Bisk, A. Trischler, and M. Hausknecht
+ALFWorld: aligning text and embodied environments for interactive learning
+.
+In
+International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+.
+Snell
+et al.
+(2025)
+C. V. Snell, J. Lee, K. Xu, and A. Kumar
+Scaling LLM test-time compute optimally can be more effective than scaling parameters for reasoning
+.
+In
+The Thirteenth International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+,
+§1
+,
+§2
+.
+Sutton and Barto (2018)
+R. S. Sutton and A. G. Barto
+Reinforcement learning: an introduction
+.
+2nd edition
+,
+The MIT Press
+.
+Cited by:
+§3
+.
+Tamar
+et al.
+(2015)
+A. Tamar, Y. Chow, M. Ghavamzadeh, and S. Mannor
+Policy gradients for CVaR-constrained policies
+.
+In
+Algorithmic Learning Theory
+,
+External Links:
+Link
+Cited by:
+Appendix E
+,
+§1
+,
+§2
+.
+Team (2024)
+G. Team
+Gemma 2: improving open language models at a practical size
+.
+External Links:
+2408.00118
+,
+Link
+Cited by:
+Table 11
+,
+§5.2
+.
+Wang
+et al.
+(2024)
+P. Wang, L. Li, Z. Shao, R. X. Xu, D. Dai, Y. Li, D. Chen, Y. Wu, and Z. Sui
+Math-shepherd: verify and reinforce llms step-by-step without human annotations
+.
+External Links:
+2312.08935
+,
+Link
+Cited by:
+Appendix E
+,
+§2
+.
+Wang
+et al.
+(2025a)
+Z. Wang, W. He, Z. Liang, X. Zhang, C. Bansal, Y. Wei, W. Zhang, and H. Yao
+CREAM: consistency regularized self-rewarding language models
+.
+In
+International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+.
+Wang
+et al.
+(2025b)
+Z. Wang, W. He, Z. Liang, X. Zhang, C. Bansal, Y. Wei, W. Zhang, and H. Yao
+CREAM: consistency regularized self-rewarding language models
+.
+External Links:
+2410.12735
+,
+Link
+Cited by:
+§3.1
+.
+Xi
+et al.
+(2025a)
+Z. Xi, C. Liao, G. Li, Y. Yang, W. Chen, Z. Zhang, B. Wang, S. Jin, Y. Zhou, J. Guan, W. Wu, T. Ji, T. Gui, Q. Zhang, and X. Huang
+AgentPRM: process reward models for llm agents via step-wise promise and progress
+.
+External Links:
+2511.08325
+,
+Link
+Cited by:
+Appendix E
+.
+Xi
+et al.
+(2025b)
+Z. Xi, C. Liao, G. Li, Y. Yang, W. Chen, Z. Zhang, B. Wang, S. Jin, Y. Zhou, J. Guan, W. Wu, T. Ji, T. Gui, Q. Zhang, and X. Huang
+AgentPRM: process reward models for llm agents via step-wise promise and progress
+.
+External Links:
+2511.08325
+,
+Link
+Cited by:
+§1
+,
+Table 1
+,
+§2
+.
+Yang
+et al.
+(2024a)
+J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. R. Narasimhan, and O. Press
+SWE-agent: agent-computer interfaces enable automated software engineering
+.
+In
+The Thirty-eighth Annual Conference on Neural Information Processing Systems
+,
+External Links:
+Link
+Cited by:
+§1
+.
+Yang
+et al.
+(2024b)
+J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press
+SWE-agent: agent-computer interfaces enable automated software engineering
+.
+In
+Advances in Neural Information Processing Systems
+,
+External Links:
+Link
+Cited by:
+Appendix E
+.
+yoonholee (2026)
+yoonholee
+Terminal-Bench 2.0 Trajectories
+.
+Hugging Face
+.
+Note:
+https://huggingface.co/datasets/yoonholee/terminalbench-trajectories
+Dataset; Apache-2.0 license; accessed May 3, 2026
+Cited by:
+§5.1
+.
+Zhou
+et al.
+(2024a)
+S. Zhou, F. F. Xu, H. Zhu, X. Zhou, R. Lo, A. Sridhar, X. Cheng, T. Ou, Y. Bisk, D. Fried, U. Alon, and G. Neubig
+WebArena: a realistic web environment for building autonomous agents
+.
+External Links:
+2307.13854
+,
+Link
+Cited by:
+§1
+.
+Zhou
+et al.
+(2024b)
+S. Zhou, F. F. Xu, H. Zhu, X. Zhou, R. Lo, A. Sridhar, X. Cheng, T. Ou, Y. Bisk, D. Fried, U. Alon, and G. Neubig
+WebArena: a realistic web environment for building autonomous agents
+.
+In
+International Conference on Learning Representations
+,
+External Links:
+Link
+Cited by:
+Appendix E
+.
+Zhuang
+et al.
+(2024)
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran
+EmbedLLM: learning compact representations of large language models
+.
+External Links:
+2410.02223
+,
+Link
+Cited by:
+Appendix E
+,
+Table 1
+,
+§2
+.
+Appendix A
+Algorithms
+Algorithm 1
+R2V-Agent Training Pipeline
+0:
+Teacher LLM
+\pi_{T}
+\pi_{\theta}
+V_{\phi}
+\{\mathcal{P}_{k}\}
+1:
+Collect expert trajectories
+\mathcal{D}_{\mathrm{exp}}
+\pi_{T}
+2:
+Apply
+\{\mathcal{P}_{k}\}
+z\in\mathcal{Z}
+\mathcal{D}_{\mathrm{pert}}
+\mathcal{D}_{\mathrm{traj}}\leftarrow\mathcal{D}_{\mathrm{exp}}\cup\mathcal{D}_{\mathrm{pert}}
+3:
+Warm-start the SLM by minimizing
+\mathcal{L}_{\mathrm{BC}}
+\mathcal{D}_{\mathrm{traj}}
+\pi_{\theta}^{\mathrm{BC}}
+4:
+Initialize empty datasets
+\mathcal{D}_{\mathrm{pref}},\mathcal{D}_{\mathrm{cons}},\mathcal{D}_{\mathrm{route}}
+5:
+for
+contexts
+x_{t}^{\prime}
+\mathcal{D}_{\mathrm{traj}}
+do
+6:
+Sample
+K
+a_{t}^{(1:K)}\sim\pi_{\theta}^{\mathrm{BC}}(\cdot\mid x_{t}^{\prime})
+7:
+Score candidates with
+V_{\phi}(x_{t}^{\prime},a_{t}^{(k)})
+a_{t}^{T}\sim\pi_{T}(\cdot\mid x_{t}^{\prime})
+8:
+Construct preference pairs
+(x_{t}^{\prime},a_{t}^{+},a_{t}^{-})
+\mathcal{D}_{\mathrm{pref}}
+9:
+Construct paired perturbation views for consistency regularization and add them to
+\mathcal{D}_{\mathrm{cons}}
+10:
+end
+for
+11:
+Freeze a DPO reference policy
+\pi_{\mathrm{ref}}\leftarrow\operatorname{stopgrad}(\pi_{\theta}^{\mathrm{BC}})
+12:
+Continue training the SLM from
+\pi_{\theta}^{\mathrm{BC}}
+\beta_{1}\mathcal{L}_{\mathrm{DPO}}+\beta_{2}\mathcal{L}_{\mathrm{cons}}
+\pi_{\theta}
+13:
+for
+rollouts of the distilled policy
+\pi_{\theta}
+do
+14:
+At each step, sample SLM candidates, score them with
+V_{\phi}
+f_{t}
+15:
+Define episode-failure label
+y_{t}
+z
+16:
+Add
+(f_{t},y_{t})
+\mathcal{D}_{\mathrm{route}}
+17:
+end
+for
+18:
+Train router
+r_{\psi}
+\mathcal{D}_{\mathrm{route}}
+19:
+return
+Distilled SLM
+\pi_{\theta}
+V_{\phi}
+r_{\psi}
+Algorithm 2
+R2V-Agent Risk-Calibrated Inference Loop
+0:
+Distilled SLM
+\pi_{\theta}
+\pi_{T}
+V_{\phi}
+r_{\psi}
+\tau_{\mathrm{route}}^{\star}
+1:
+Initialize context
+x_{0}=(G,o_{0})
+2:
+for
+t=0,1,\dots,H-1
+do
+3:
+Sample
+K
+a_{t}^{(1)},\dots,a_{t}^{(K)}\sim\pi_{\theta}(\cdot\mid x_{t})
+4:
+Score candidates
+s_{t}^{(k)}=V_{\phi}(x_{t},a_{t}^{(k)})
+\hat{a}_{t}^{\mathrm{SLM}}=\arg\max_{k}s_{t}^{(k)}
+5:
+Compute risk features
+f_{t}=\Phi(x_{t},\pi_{\theta},V_{\phi})
+6:
+Compute escalation probability
+p_{t}=r_{\psi}(f_{t})
+7:
+Set hard deployment decision
+d_{t}=\mathbf{1}[p_{t}\geq\tau_{\mathrm{route}}^{\star}]
+8:
+if
+d_{t}=1
+>0
+then
+9:
+Sample
+a_{t}\sim\pi_{T}(\cdot\mid x_{t})
+10:
+Decrement LLM Budget
+11:
+else
+12:
+Set
+a_{t}=\hat{a}_{t}^{\mathrm{SLM}}
+13:
+end
+if
+14:
+Execute
+a_{t}
+o_{t+1}\sim\mathcal{O}_{z}(\cdot\mid x_{t},a_{t},z)
+15:
+Update context
+x_{t+1}=(x_{t},a_{t},o_{t+1})
+16:
+end
+for
+Appendix B
+Theoretical Guarantees for Risk-Calibrated Routing
+This appendix collects the formal assumptions and proofs omitted from the main text.
+We study the agent defined on the noisy-observation POMDP
+\mathcal{M}_{z}=(\mathcal{S},\mathcal{A},\mathcal{O},\mathcal{Z},\mathcal{T},\mathcal{O}_{z},R,\gamma),
+where
+z\in\mathcal{Z}
+x_{t}
+t
+\pi_{\theta}
+\pi_{T}
+V_{\phi}
+r_{\psi}
+At each step
+t
+K
+a_{t}^{(1)},\dots,a_{t}^{(K)}\sim\pi_{\theta}(\cdot\mid x_{t}),
+the verifier scores them by
+s_{t}^{(k)}=V_{\phi}(x_{t},a_{t}^{(k)}),
+and the best SLM candidate is
+\hat{a}_{t}^{\mathrm{SLM}}=\operatorname*{arg\,max}_{1\leq k\leq K}V_{\phi}(x_{t},a_{t}^{(k)}).
+The router receives a feature vector
+f_{t}
+p_{t}=r_{\psi}(f_{t})\in[0,1].
+A hard routing decision is then obtained by thresholding:
+d_{t}=\mathbf{1}[p_{t}\geq\tau_{\mathrm{route}}].
+Throughout,
+y_{t}\in\{0,1\}
+t
+\tau^{\mathrm{SLM}}(z)
+S_{\mathrm{SLM}}(z)\in\{0,1\}
+x_{t}\in\tau^{\mathrm{SLM}}(z)
+y_{t}=\mathbf{1}[S_{\mathrm{SLM}}(z)=0]
+B.1
+Assumptions
+Assumption 1
+(Boundedness and measurability)
+.
+For every step
+t
+V_{\phi}(x_{t},a_{t})\in[0,1],\qquad r_{\psi}(f_{t})\in[0,1],\qquad y_{t}\in\{0,1\},\qquad S_{z}\in\{0,1\}.
+Moreover, the feature vector satisfies
+\|f_{t}\|_{2}\leq B_{f}
+for some finite constant
+B_{f}>0
+Assumption 2
+(Well-defined calibration target)
+.
+Define the conditional escalation probability
+q^{\star}(f):=\mathbb{P}(y_{t}=1\mid f_{t}=f).
+We assume that
+q^{\star}(f)
+f
+Assumption 3
+(Cost-sensitive routing surrogate)
+.
+For hard routing analysis, we evaluate a routing decision
+d_{t}\in\{0,1\}
+\ell_{\mathrm{route}}(d_{t},y_{t})=c_{\mathrm{SLM}}(1-d_{t})+c_{\mathrm{LLM}}d_{t}+\kappa\,y_{t}(1-d_{t}),
+where
+c_{\mathrm{SLM}}<c_{\mathrm{LLM}}
+\kappa>0
+Assumption 4
+(Perturbation pairing and stepwise Lipschitzness)
+.
+Suppose two perturbation seeds
+z,z^{\prime}\in\mathcal{Z}
+x_{t}^{(z)}
+x_{t}^{(z^{\prime})}
+s_{t}
+P_{t}^{(z)}:=\pi_{\theta}(\cdot\mid x_{t}^{(z)}),\qquad P_{t}^{(z^{\prime})}:=\pi_{\theta}(\cdot\mid x_{t}^{(z^{\prime})}).
+Assume the one-step surrogate loss
+\ell_{t}(P;s_{t})\in[0,1]
+|\ell_{t}(P;s_{t})-\ell_{t}(Q;s_{t})|\leq L\,\operatorname{TV}(P,Q)
+for all action distributions
+P,Q
+L>0
+B.2
+Calibration and Bayes-optimal routing
+Theorem 5
+(Brier-optimal calibration of the router)
+.
+Under Assumptions
+1
+and
+2
+, the population minimizer of the Brier risk
+\mathcal{R}_{\mathrm{Brier}}(r_{\psi})=\mathbb{E}\bigl[(r_{\psi}(f_{t})-y_{t})^{2}\bigr]
+is the conditional escalation probability
+r^{\star}(f)=q^{\star}(f)=\mathbb{P}(y_{t}=1\mid f_{t}=f).
+Proof.
+Condition on
+f_{t}=f
+p=r_{\psi}(f)
+q=q^{\star}(f)=\mathbb{P}(y_{t}=1\mid f_{t}=f)
+y_{t}\in\{0,1\}
+\mathbb{E}\bigl[(p-y_{t})^{2}\mid f_{t}=f\bigr]=q(p-1)^{2}+(1-q)p^{2}=(p-q)^{2}+q(1-q).
+The second term is constant in
+p
+p=q
+f_{t}
+Corollary 6
+(Cost-optimal hard routing threshold)
+.
+Under Assumptions
+1
+,
+2
+, and
+3
+, the Bayes-optimal hard routing rule for the unconstrained one-step surrogate
+\ell_{\mathrm{route}}
+d_{t}^{\star}=\mathbf{1}\left[q^{\star}(f_{t})\geq\tau_{\mathrm{route}}^{\star}\right],
+where
+\tau_{\mathrm{route}}^{\star}=\min\left\{1,\max\left\{0,\frac{c_{\mathrm{LLM}}-c_{\mathrm{SLM}}}{\kappa}\right\}\right\}.
+If
+0\leq c_{\mathrm{LLM}}-c_{\mathrm{SLM}}\leq\kappa
+(c_{\mathrm{LLM}}-c_{\mathrm{SLM}})/\kappa
+Proof.
+Fix
+f_{t}=f
+q=q^{\star}(f)
+d_{t}=1
+\mathbb{E}\!\left[\ell_{\mathrm{route}}(1,y_{t})\mid f_{t}=f\right]=c_{\mathrm{LLM}}.
+If
+d_{t}=0
+\mathbb{E}\!\left[\ell_{\mathrm{route}}(0,y_{t})\mid f_{t}=f\right]=c_{\mathrm{SLM}}+\kappa q.
+Escalation is optimal iff
+c_{\mathrm{LLM}}\leq c_{\mathrm{SLM}}+\kappa q
+q\geq\frac{c_{\mathrm{LLM}}-c_{\mathrm{SLM}}}{\kappa}.
+Because
+q\in[0,1]
+[0,1]
+Theorem 7
+(Regret bound from router miscalibration)
+.
+Let
+\hat{d}_{t}=\mathbf{1}\left[r_{\psi}(f_{t})\geq\tau_{\mathrm{route}}^{\star}\right],\qquad\tau_{\mathrm{route}}^{\star}=\min\left\{1,\max\left\{0,\frac{c_{\mathrm{LLM}}-c_{\mathrm{SLM}}}{\kappa}\right\}\right\},
+be the plug-in hard router induced by a probabilistic router
+r_{\psi}
+d_{t}^{\star}
+6
+. Then
+\mathbb{E}\!\left[\ell_{\mathrm{route}}(\hat{d}_{t},y_{t})-\ell_{\mathrm{route}}(d_{t}^{\star},y_{t})\right]\leq\kappa\,\mathbb{E}\!\left[|r_{\psi}(f_{t})-q^{\star}(f_{t})|\right].
+Proof.
+Condition on
+f_{t}=f
+q=q^{\star}(f),\qquad\widehat{q}=r_{\psi}(f),\qquad\tau^{\star}=\tau_{\mathrm{route}}^{\star}
+From the proof of Corollary
+6
+,
+R_{f}(1)=c_{\mathrm{LLM}},\qquad R_{f}(0)=c_{\mathrm{SLM}}+\kappa q,
+so
+|R_{f}(0)-R_{f}(1)|=\kappa|q-\tau^{\star}|.
+If
+\hat{d}(f)\neq d^{\star}(f)
+q
+\widehat{q}
+\tau^{\star}
+|q-\tau^{\star}|\leq|\widehat{q}-q|.
+Therefore the conditional regret is bounded by
+\mathbb{E}\!\left[\ell_{\mathrm{route}}(\hat{d}_{t},y_{t})-\ell_{\mathrm{route}}(d_{t}^{\star},y_{t})\mid f_{t}=f\right]\leq\kappa|\widehat{q}-q|.
+Taking expectation over
+f_{t}
+B.3
+Consistency regularization and perturbation transfer
+Lemma 8
+(Total variation is controlled by Jensen–Shannon divergence)
+.
+For any two distributions
+P
+Q
+\operatorname{TV}(P,Q)\leq\sqrt{2\,\operatorname{JSD}(P\|Q)}.
+Proof.
+Let
+M=(P+Q)/2
+\operatorname{TV}(P,Q)\leq\operatorname{TV}(P,M)+\operatorname{TV}(Q,M).
+Applying Pinsker’s inequality to each term gives
+\operatorname{TV}(P,M)\leq\sqrt{\tfrac{1}{2}\operatorname{KL}(P\|M)},\qquad\operatorname{TV}(Q,M)\leq\sqrt{\tfrac{1}{2}\operatorname{KL}(Q\|M)}.
+Using
+\sqrt{a}+\sqrt{b}\leq\sqrt{2(a+b)}
+a,b\geq 0
+\operatorname{TV}(P,Q)\leq\sqrt{2\left(\tfrac{1}{2}\operatorname{KL}(P\|M)+\tfrac{1}{2}\operatorname{KL}(Q\|M)\right)}=\sqrt{2\,\operatorname{JSD}(P\|Q)}.
+∎
+Theorem 9
+(Perturbation-generalization bound from consistency regularization)
+.
+Assume Assumptions
+1
+and
+4
+. For a perturbation seed
+z
+R_{z}(\pi_{\theta}):=\mathbb{E}\!\left[\sum_{t=1}^{H}\ell_{t}\!\left(\pi_{\theta}(\cdot\mid x_{t}^{(z)});s_{t}\right)\right].
+Then for any two perturbation seeds
+z,z^{\prime}\in\mathcal{Z}
+|R_{z}(\pi_{\theta})-R_{z^{\prime}}(\pi_{\theta})|\leq HL\sqrt{2\,\mathcal{L}_{\mathrm{cons}}(\theta)},
+where
+\mathcal{L}_{\mathrm{cons}}(\theta)=\mathbb{E}_{t,z,z^{\prime}}\left[\operatorname{JSD}\!\left(\pi_{\theta}(\cdot\mid x_{t}^{(z)})\;\middle\|\;\pi_{\theta}(\cdot\mid x_{t}^{(z^{\prime})})\right)\right].
+Consequently, if a training seed
+z_{\mathrm{train}}
+z_{\mathrm{test}}
+R_{z_{\mathrm{test}}}(\pi_{\theta})\leq R_{z_{\mathrm{train}}}(\pi_{\theta})+HL\sqrt{2\,\mathcal{L}_{\mathrm{cons}}(\theta)}.
+Proof.
+Write
+R_{z}(\pi_{\theta})-R_{z^{\prime}}(\pi_{\theta})=\mathbb{E}\!\left[\sum_{t=1}^{H}\Bigl(\ell_{t}(P_{t}^{(z)};s_{t})-\ell_{t}(P_{t}^{(z^{\prime})};s_{t})\Bigr)\right].
+By Assumption
+4
+,
+\left|\ell_{t}(P_{t}^{(z)};s_{t})-\ell_{t}(P_{t}^{(z^{\prime})};s_{t})\right|\leq L\,\operatorname{TV}\!\left(P_{t}^{(z)},P_{t}^{(z^{\prime})}\right).
+Applying Lemma
+8
+,
+\operatorname{TV}\!\left(P_{t}^{(z)},P_{t}^{(z^{\prime})}\right)\leq\sqrt{2\,\operatorname{JSD}\!\left(P_{t}^{(z)}\middle\|P_{t}^{(z^{\prime})}\right)}.
+Using Jensen’s inequality over the expectation defining
+\mathcal{L}_{\mathrm{cons}}(\theta)
+\sqrt{2\,\mathcal{L}_{\mathrm{cons}}(\theta)}
+H
+|R_{z}(\pi_{\theta})-R_{z^{\prime}}(\pi_{\theta})|\leq HL\sqrt{2\,\mathcal{L}_{\mathrm{cons}}(\theta)}.
+Setting
+z=z_{\mathrm{test}}
+z^{\prime}=z_{\mathrm{train}}
+Remark 1
+.
+Theorem
+9
+is stated for an episodic surrogate risk that decomposes over steps. Whenever the binary episode failure
+1-S_{z}
+B.4
+Auxiliary results for verifier-guided distillation
+Definition 1
+(Good candidate set)
+.
+For a fixed context
+x_{t}
+\gamma\in[0,1]
+\mathcal{G}_{\gamma}(x_{t}):=\left\{a\in\mathcal{A}:V_{\phi}(x_{t},a)\geq\gamma\right\}.
+Also define the SLM coverage probability
+\mu_{\gamma}(x_{t}):=\mathbb{P}_{a\sim\pi_{\theta}(\cdot\mid x_{t})}\bigl(a\in\mathcal{G}_{\gamma}(x_{t})\bigr).
+Proposition 10
+(Best-of-
+K
+.
+Fix a context
+x_{t}
+K
+\pi_{\theta}(\cdot\mid x_{t})
+a^{+}\in\mathcal{G}_{\gamma}(x_{t})
+a^{-}\notin\mathcal{G}_{\gamma}(x_{t})
+\eta_{V}
+\mathbb{P}\!\left(V_{\phi}(x_{t},a^{-})\geq V_{\phi}(x_{t},a^{+})\right)\leq\eta_{V}.
+Then
+\mathbb{P}\!\left(\hat{a}_{t}^{\mathrm{SLM}}\in\mathcal{G}_{\gamma}(x_{t})\right)\geq 1-(1-\mu_{\gamma}(x_{t}))^{K}-\frac{K(K-1)}{2}\eta_{V}.
+Proof.
+Let
+E_{\mathrm{good}}=\{\hat{a}_{t}^{\mathrm{SLM}}\in\mathcal{G}_{\gamma}(x_{t})\}
+(1-\mu_{\gamma}(x_{t}))^{K}
+by independence. For the second event, there are at most
+K(K-1)/2
+K
+\eta_{V}
+\mathbb{P}(E_{\mathrm{bad}})\leq(1-\mu_{\gamma}(x_{t}))^{K}+\frac{K(K-1)}{2}\eta_{V}.
+Taking complements yields the claim.
+∎
+Proposition 11
+(Pairwise sign consistency of verifier-noisy DPO)
+.
+Consider a fixed context
+x_{t}
+a^{+},a^{-}
+y^{\star}\in\{+1,-1\},
+where
+y^{\star}=+1
+a^{+}
+a^{-}
+\widetilde{y}
+\mathbb{P}(\widetilde{y}=y^{\star}\mid x_{t},a^{+},a^{-})=1-\eta,\qquad\mathbb{P}(\widetilde{y}=-y^{\star}\mid x_{t},a^{+},a^{-})=\eta,
+with
+\eta<1/2
+Let the DPO score difference be
+u_{\theta}(x_{t},a^{+},a^{-})=\beta\left[\log\frac{\pi_{\theta}(a^{+}\mid x_{t})}{\pi_{\mathrm{ref}}(a^{+}\mid x_{t})}-\log\frac{\pi_{\theta}(a^{-}\mid x_{t})}{\pi_{\mathrm{ref}}(a^{-}\mid x_{t})}\right].
+Then the population minimizer of the noisy logistic loss
+\mathcal{L}_{\mathrm{DPO,noisy}}(\theta)=\mathbb{E}\Bigl[\log(1+\exp(-\widetilde{y}\,u_{\theta}))\Bigr]
+has the same sign as the true preference:
+\operatorname{sign}\bigl(u_{\theta}^{\star}(x_{t},a^{+},a^{-})\bigr)=y^{\star}.
+Proof.
+It suffices to consider the case
+y^{\star}=+1
+y^{\star}=-1
+(x_{t},a^{+},a^{-})
++1
+1-\eta
+-1
+\eta
+R(u)=(1-\eta)\log(1+e^{-u})+\eta\log(1+e^{u}).
+Differentiating gives
+R^{\prime}(u)=-\frac{1-\eta}{1+e^{u}}+\frac{\eta e^{u}}{1+e^{u}}=\frac{\eta e^{u}-(1-\eta)}{1+e^{u}}.
+The stationary point satisfies
+e^{u}=\frac{1-\eta}{\eta}.
+Since
+\eta<1/2
+(1-\eta)/\eta>1
+u^{\star}=\log((1-\eta)/\eta)
+\operatorname{sign}(u^{\star})=+1=y^{\star}
+y^{\star}=-1
+Appendix C
+Additional Experimental Details
+C.1
+Detailed Dataset Construction
+All benchmarks use a task-level
+70/15/15
+42
+5
+HumanEval+.
+We use the full EvalPlus benchmark
+(
+Liu et al., 2023
+)
+, comprising
+164
+write_code
+,
+test
+, and
+submit
+. Clean teacher trajectories are collected with Gemini 3 Flash Preview, yielding
+820
+5
+\mathcal{P}_{\mathrm{composite}}
+TextWorld.
+We use ALFWorld
+(
+Shridhar et al., 2021a
+)
+, a suite of interactive text-based household tasks. The benchmark comprises
+250
+800/200/250
+TerminalBench.
+We use TerminalBench
+(
+Merrill et al., 2026
+)
+, a benchmark of
+89
+yoonholee/terminalbench-trajectories
+HuggingFace dataset. Tasks span systems-programming scenarios such as compiling language toolchains, repairing git histories, building gRPC services, and optimizing numerical kernels. Each task is graded by automated test suites embedded in the benchmark. Teacher trajectories are collected from a diverse pool of frontier models, including Claude Opus 4.6, GPT-5.5, Gemini 3.1 Pro, and others. The split yields approximately
+62/13/14
+3{,}750
+2{,}625
+1{,}125
+C.2
+Verifier Details
+HumanEval verifier.
+The HumanEval+ verifier decomposes each score into execution and structural signals. The primary signal, with weight
+0.35
+0.20
+0.15
+0.10
+0.10
+0.10
+0.85\times
+60/40
+0.856
+0.172
+TextWorld verifier.
+The TextWorld verifier combines five local signals: previous observation quality (
+0.25
+0.25
+0.25
+0.15
+0.10
+you take
+,
+you put
+, and
+you go to
+, versus failure strings such as
+that action did not help
+. Action-type priors score task-progress verbs such as
+take
+,
+put
+,
+clean
+, and
+heat
+above navigational or idle actions. Goal alignment measures token overlap between action arguments and key nouns extracted from the task goal. When a scalar reward is visible, the weighted score is blended with the observed reward using a
+50/50
+{\approx}0.78
+TerminalBench verifier.
+The TerminalBench verifier operates without Docker or subprocess execution. It scores each action by parsing terminal output already present in the trajectory context. For
+run [cmd]
+actions, it extracts the most recent “New Terminal Output:” block, strips perturbation noise, and scans for explicit success or failure signals. Success patterns such as
+PASSED
+, “all tests passed”, “build success”, and “wrote
+N
+[0.70,1.00]
+Traceback
+, non-zero exit codes, and segmentation faults yield scores in
+[0.08,0.18]
+eval
+,
+build
+,
+run
+,
+install
+,
+write
+, or
+explore
+, with category-specific base scores. The final step score blends terminal evidence and command category, with evaluation commands receiving the privileged score
+\mathrm{clamp}(0.15+0.85s_{\mathrm{terminal}})
+For
+mark_task_complete
+, the verifier searches the last
+3{,}000
+\mathrm{clamp}(0.20+0.75s_{\mathrm{terminal}},0.20,0.95)
+0.68
+0.55
+image_read
+returns
+0.52
+0.40
+0.508
+0.276
+Step labels.
+The verifier
+V_{\phi}
+y_{t}
+1
+0
+y_{t}
+Table 4:
+Step-label distribution and verifier discrimination.
+“Successful step” means the current context belongs to an SLM-only rollout whose binary episode outcome is success; “failed step” means it belongs to an SLM-only rollout whose binary episode outcome is failure.
+Benchmark
+Succ. steps
+Fail. steps
+Score (succ.)
+Score (fail.)
+AUROC (ep.)
+HumanEval+
+91.89%
+8.11%
+0.620
+0.336
+0.856
+TextWorld
+64.60%
+35.40%
+{\approx}0.63
+{\approx}0.51
+{\approx}0.78
+TerminalBench
+55.55%
+44.45%
+0.406
+0.398
+0.508
+C.3
+Router Architecture and Training
+The router
+r_{\psi}:\mathbb{R}^{15}\to[0,1]
+128
+64
+p=0.2
+(
+Guo et al., 2017
+)
+is applied to the output logits. The router has approximately
+10{,}000
+At each step
+t
+K=5
+a_{t}^{(1)},\ldots,a_{t}^{(K)}
+(
+Kwon et al., 2023
+)
+. The verifier scores all candidates, and the resulting
+15
+f_{t}
+(
+Kuhn et al., 2023
+)
+; horizon fraction and absolute step index; normalized context length; and a goal-length proxy. Benchmark and perturbation-type one-hot features are reserved but disabled in the reported experiments.
+Router training minimizes the differentiable CVaR-constrained Lagrangian in Eq. (
+13
+), using
+p_{t}=r_{\psi}(f_{t})
+(
+Loshchilov and Hutter, 2019
+)
+with learning rate
+10^{-3}
+10^{-4}
+10^{-2}
+\log\lambda
+\alpha=0.20
+\epsilon=0.10
+1.0
+c_{\mathrm{LLM}}/c_{\mathrm{SLM}}=50
+20
+4{,}096
+Appendix D
+Additional Results
+D.1
+Per-Model Results
+Table
+5
+disaggregates R2V performance across the four SLM backbones. On HumanEval+, every backbone routes fewer than
+2\%
+98.0\%
+98.4\%
+38.3
+48.8\%
+35.4\%
+95.7\%
+16.3\%
+95.5\%
+67.2\%
+Table 5:
+R2V-Agent per-model results
+under noisy evaluation with 95% bootstrap confidence intervals. Oracle is shown as a non-deployable hindsight reference.
+Benchmark
+Model
+SR (%)
+95% CI
+LLM%
+HumanEval+
+Gemma-9B
+91.9
+[89.6, 93.8]
+0.50%
+LLaMA-3.1-8B
+95.8
+[94.3, 97.3]
+1.46%
+Qwen2.5-14B
+93.1
+[91.1, 94.9]
+0.25%
+Qwen2.5-7B
+92.4
+[90.1, 94.2]
+0.36%
+Oracle
+98.6
+–
+8.1%
+TextWorld
+Gemma-9B
+98.0
+[96.4, 98.8]
+38.3%
+LLaMA-3.1-8B
+98.4
+[97.0, 99.0]
+48.8%
+Qwen2.5-14B
+98.1
+[96.6, 98.9]
+38.4%
+Qwen2.5-7B
+98.3
+[96.9, 99.0]
+41.2%
+Oracle
+98.6
+–
+35.4%
+TerminalBench
+Gemma-9B
+92.8
+[90.6, 94.7]
+38.9%
+LLaMA-3.1-8B
+95.5
+[93.8, 97.0]
+67.2%
+Qwen2.5-14B
+89.2
+[86.1, 92.0]
+13.2%
+Qwen2.5-7B
+95.7
+[93.9, 97.1]
+16.3%
+Oracle
+97.8
+–
+18.4%
+D.2
+Full Ablations
+Consistency regularization.
+Table
+6
+sweeps
+\lambda_{\mathrm{cons}}\in\{0,0.05,0.2,0.5,1.0\}
+\lambda_{\mathrm{cons}}=0
+94.0\%
+0.2\%
+\lambda_{\mathrm{cons}}=1.0
+97.6\%
+98.3\%
+\lambda_{\mathrm{cons}}=0.20
+95.7\%
+35.7\%
+16.3\%
+\lambda_{\mathrm{cons}}
+Table 6:
+Effect of consistency regularization
+\lambda_{\mathrm{cons}}
+\lambda_{\mathrm{cons}}=0
+HumanEval+
+TextWorld
+TerminalBench
+\lambda_{\mathrm{cons}}
+SR (%)
+LLM%
+SR (%)
+LLM%
+SR (%)
+LLM%
+0
+94.0
+1.1%
+97.8
+35.4%
+93.8
+35.7%
+0.05
+93.4
+0.8%
+98.0
+38.2%
+94.9
+24.0%
+0.20
+92.4
+0.4%
+98.3
+41.2%
+95.7
+16.3%
+0.50
+92.6
+0.3%
+98.1
+43.0%
+95.3
+15.9%
+1.0
+92.1
+0.2%
+97.6
+45.0%
+94.7
+15.0%
+CVaR sensitivity.
+Table
+7
+samples from a
+5\times 6
+(\alpha,\varepsilon)
+(\alpha,\varepsilon)=(0.05,0.02)
+98.05\%
+56.63\%
+(0.20,0.15)
+21.11\%
+95.29\%
+(0.20,0.10)
+97.76\%
+27.47\%
+Table 7:
+CVaR hyperparameter sensitivity
+on combined HumanEval+/TextWorld/TerminalBench, averaged over all SLM backbones. Bold indicates the canonical operating point.
+\alpha
+\varepsilon
+SR (%)
+LLM%
+0.05
+0.02
+98.05
+56.63
+0.05
+0.10
+97.38
+27.75
+0.10
+0.02
+97.28
+48.59
+0.10
+0.10
+97.89
+26.23
+0.20
+0.10
+97.76
+27.47
+0.20
+0.15
+95.29
+21.11
+0.50
+0.10
+97.82
+29.61
+0.50
+0.15
+95.55
+21.49
+Feature groups.
+Table
+8
+evaluates progressively masked feature dimensions at inference time without retraining. The results explain why the learned router outperforms simple entropy routing. On TextWorld, entropy-only routing reaches only
+64.6\%
+97.9\%
+78.5\%
+98.3\%
+41.2\%
+20.4\%
+87.6\%
+90.6\%
+Table 8:
+Feature group ablation
+on Qwen2.5-7B under noisy evaluation. Feature masking is applied at inference time without retraining.
+HumanEval+
+TextWorld
+TerminalBench
+Feature set
+SR
+LLM%
+SR
+LLM%
+SR
+LLM%
+All features
+92.4
+0.4%
+98.3
+41.2%
+95.7
+16.3%
+Verifier + entropy
+96.8
+9.7%
+98.4
+82.0%
+95.1
+24.0%
+Verifier only
+94.4
+6.3%
+97.9
+78.5%
+94.8
+20.7%
+Entropy only
+96.0
+20.4%
+64.6
+2.4%
+87.6
+18.7%
+Log-prob only
+94.1
+1.5%
+96.5
+64.3%
+91.0
+5.4%
+Step/context only
+93.2
+2.8%
+70.4
+1.2%
+86.8
+1.8%
+w/o verifier
+92.4
+1.5%
+62.6
+19.8%
+90.6
+2.2%
+w/o entropy
+92.3
+0.3%
+62.6
+31.8%
+91.8
+12.0%
+D.3
+Closed-Source Model Adaptation
+We also evaluate a closed-source setting where token-level log-probabilities, and therefore entropy features, may be unavailable. Table
+9
+shows that replacing token entropy with pseudo-entropy from verifier-score distributions largely preserves R2V’s performance, while fully removing entropy-like signals degrades calibration and success, especially on TerminalBench.
+Table 9:
+Closed-source adaptation results
+averaged across four SLM backbones under noisy evaluation. “Full” is the canonical 15-dimensional feature set. ECE and Brier score are measured on the router validation split.
+Benchmark
+Feature variant
+SR (%)
+LLM%
+ECE
+Brier
+HumanEval+
+Full
+93.3
+0.65%
+0.067
+0.114
+No entropy
+92.8
+0.50%
+0.074
+0.122
+Pseudo-entropy
+93.2
+0.70%
+0.069
+0.116
+TextWorld
+Full
+98.2
+41.7%
+0.052
+0.102
+No entropy
+97.4
+37.0%
+0.065
+0.124
+Pseudo-entropy
+98.1
+42.0%
+0.054
+0.106
+TerminalBench
+Full
+93.3
+33.9%
+0.162
+0.185
+No entropy
+90.9
+25.6%
+0.238
+0.262
+Pseudo-entropy
+92.8
+33.1%
+0.181
+0.204
+Appendix E
+Additional Related Work
+LLM cascades and model routing.
+A large body of recent work studies how to reduce LLM inference cost by routing requests across models of different capability and price. Cascade-style methods query a cheaper model first and escalate only when a scoring rule predicts that the response is insufficient
+(
+Chen et al., 2024
+;
+Dekoninck et al., 2025
+)
+. Ex-ante routers instead predict the appropriate model before generation, often using query embeddings, preference labels, or correctness labels
+(
+Ong et al., 2025
+;
+Ding et al., 2024a
+;
+Zhuang et al., 2024
+;
+Hu et al., 2024
+)
+. These approaches are well matched to single-turn tasks where the input query is the primary determinant of difficulty. They are less suited to agentic POMDPs, where the risk of using the local model changes after each action and observation. R2V differs by learning a step-level router whose input features summarize the current context, SLM uncertainty, verifier scores, and recent execution signals. This makes routing a stateful decision over the trajectory rather than a static decision over the initial prompt.
+Agentic environments and sequential tool use.
+Modern LLM agents operate through iterative interaction with external tools, web pages, terminals, or simulated environments
+(
+Mialon et al., 2024
+;
+Yang et al., 2024b
+;
+Zhou et al., 2024b
+;
+Shridhar et al., 2021b
+)
+. In such settings, the agent must recover from partial observations, invalid actions, tool failures, and compounding mistakes. Prior work primarily improves the agent policy or the agent-computer interface; R2V instead studies when a cheap local policy should defer to a stronger teacher during the trajectory. This distinction is important because the frontier model need not be used uniformly: many steps are routine, while a small number of states determine whether the episode recovers or fails. R2V formalizes this as residual-risk estimation for a fixed deployed SLM.
+Process reward models and verifiers.
+Outcome reward models provide only trajectory-level feedback, whereas process reward models supervise intermediate reasoning or action steps
+(
+Lightman et al., 2023
+)
+. This has improved mathematical reasoning
+(
+Wang et al., 2024
+)
+, code generation and test-time search
+(
+Snell et al., 2025
+)
+, and agentic control
+(
+Xi et al., 2025a
+)
+. Execution-based verification is especially useful when available, since unit tests, terminal outputs, or environment transitions provide grounded evidence about action quality
+(
+Liu et al., 2023
+)
+. R2V builds on this process-supervision view but uses the verifier in three roles: to rank SLM candidates, to construct preference pairs for recovery distillation, and to supply risk features for routing. Thus the verifier is not merely an auxiliary evaluator; it is the bridge between policy improvement and compute allocation.
+Preference optimization, recovery training, and self-correction.
+Preference optimization methods such as DPO provide an offline alternative to reinforcement learning from scalar rewards by directly increasing the likelihood of preferred responses relative to rejected ones
+(
+Rafailov et al., 2023
+)
+. Self-correction and recovery-oriented training methods similarly aim to improve behavior after an initial mistake or weak response
+(
+Kumar et al., 2025
+)
+. R2V adopts the recovery perspective but changes the data-generating process: the BC policy is itself imitation-trained on a trajectory pool that already includes synthetically perturbed observations, and preference pairs are then constructed by this trained BC policy’s rollouts. So training focuses on the SLM’s own recoverable errors rather than generic preference data. The BC policy is frozen as the DPO reference, and the second stage optimizes only the verifier-guided DPO and consistency losses. This ordered pipeline avoids treating BC, preference learning, consistency, and routing as a single joint objective, which would entangle capability transfer with deployment-time compute allocation.
+Robustness to perturbations and consistency regularization.
+Robust LLM training often uses perturbations to encourage invariance to prompt changes, noisy contexts, or semantically equivalent inputs
+(
+Qiang et al., 2024a
+;
+Wang et al., 2025a
+)
+. In agent environments, perturbations can also represent tool flakiness, missing observations, corrupted feedback, latency-induced truncation, or distracting context. R2V uses perturbations at two levels. First, perturbed contexts are mixed into the BC training pool and then re-used during recovery distillation: this exposes failure modes that survive imitation under noise and provides states for verifier-guided DPO. Second, paired perturbation views support consistency regularization, encouraging the SLM to produce stable action distributions across different observations of the same latent state. This is complementary to the router: consistency reduces unnecessary escalation by making the SLM more stable, while the router handles the residual high-risk states that remain after distillation.
+Uncertainty, calibration, and risk-sensitive control.
+Many routing systems rely on uncertainty proxies such as entropy, margin, or confidence. However, token-level uncertainty can be poorly aligned with downstream agent failure, especially under partial observability or when the model is confidently wrong. Calibration methods such as temperature scaling and proper scoring rules address whether predicted probabilities match empirical frequencies
+(
+Guo et al., 2017
+)
+. R2V uses Brier calibration so that the router output estimates the conditional probability that teacher intervention would be useful at the current step. This calibrated probability supports a cost-sensitive threshold derived from the relative cost of SLM and LLM execution and the penalty for missed escalation.
+R2V further connects model routing to risk-sensitive RL. CVaR objectives optimize the tail of the return or loss distribution rather than only its mean, and have been used to produce policies that are robust to rare but severe failures
+(
+Chow and Ghavamzadeh, 2014
+;
+Tamar et al., 2015
+)
+. R2V applies this principle to hybrid SLM–LLM execution: the router is trained not only to reduce average cost, but also to avoid policies that are cheap on average while failing catastrophically under the worst perturbation seeds. This yields a routing interface that is both probabilistic and risk-aware, in contrast to ad hoc entropy thresholds or purely average-case cascade rules.
+Positioning.
+Table
+1
+summarizes the closest points of comparison. Existing LLM routers reduce cost but are largely query-level and stateless. Agent verifiers provide useful process feedback but do not decide when to allocate frontier-model compute. Recovery-training methods improve the base policy but do not produce calibrated escalation decisions. R2V combines these strands by training a local SLM for perturbation recovery and then learning a CVaR-calibrated step router over the fixed policy’s remaining failure modes.
+Appendix F
+Compute Resources and Asset Licenses
+F.1
+Compute Resources
+All GPU-bound stages were executed on a single server with
+four NVIDIA H100 80 GB SXM GPUs
+. The full pipeline was run independently for each of the three benchmarks (HumanEval+, TextWorld, TerminalBench) and each of the four SLM backbones (Gemma-9B, LLaMA-3.1-8B, Qwen2.5-7B, Qwen2.5-14B); ablation sweeps used subsets of this grid. Table
+10
+gives approximate wall-clock times for each pipeline stage. Stages that are purely API-driven or CPU-only are listed separately.
+Table 10:
+Approximate wall-clock times per pipeline stage
+for a single benchmark–backbone configuration on four H100 80 GB GPUs. “API” stages consume no local GPU; the router training and evaluation stages run on CPU.
+Stage
+Description
+Hardware
+Approx. time
+1
+Trajectory collection
+API (no GPU)
+3–6 h
+2
+Perturbation generation
+CPU
+\sim
+3a
+Static split creation
+CPU
+<
+3b
+Behavioral cloning (BC)
+1
+\times
+2–3 h
+4
+Candidate generation (vLLM) + Verifier Scoring
+1
+\times
+4–7 h
+5
+DPO preference training
+4
+\times
+12–16 h
+6
+Router feature extraction
+1
+\times
+4–7 h
+7
+Router training
+CPU
+\sim
+8
+Offline evaluation
+CPU
+<
+9
+Ablation sweeps
+CPU
+<
+Total compute budget.
+The end-to-end pipeline (stages 1–10) requires approximately
+25–40 GPU-hours per benchmark–backbone configuration
+. Summing over three benchmarks and four backbones yields roughly
+300–480 GPU-hours
+for the main experiments reported in the paper. Ablation sweeps (CVaR grid, consistency sweep, feature ablations) add approximately 20% overhead, bringing the total to approximately
+360–576 H100 GPU-hours
+. The router (stage 8) and all evaluation stages (stages 9–10) run exclusively on CPU and contribute negligibly to compute cost.
+API cost.
+Trajectory collection (stage 1) and teacher escalation calls use the Gemini, OpenAI, and Anthropic APIs. HumanEval+ and TextWorld teacher trajectories are collected with Gemini 3 Flash Preview; TerminalBench uses a heterogeneous pool of Claude Opus 4.6, GPT-5.5, and Gemini 3.1 Pro. Estimated API expenditure for the full set of trajectories is on the order of
+$200–$500
+in total, dominated by TerminalBench frontier-model calls.
+F.2
+Asset Licenses and Terms of Use
+Table
+11
+lists every third-party dataset, model backbone, and key software library used in R2V-Agent, along with the associated license or terms of use. All assets were used in accordance with their stated licenses and intended research purposes.
+Table 11:
+Licenses and terms of use for all third-party assets.
+API services are governed by the respective provider’s terms of service (ToS). “Research use” indicates that the license or ToS permits academic non-commercial research.
+Asset
+Type
+License / Terms
+Use
+Datasets and benchmarks
+EvalPlus / HumanEval+
+(
+Liu et al., 2023
+)
+Benchmark
+Apache 2.0
+Research
+ALFWorld
+(
+Shridhar et al., 2021a
+)
+Benchmark
+MIT License
+Research
+TerminalBench
+(
+Merrill et al., 2026
+)
+Benchmark
+Apache 2.0
+Research
+yoonholee/terminalbench-trajectories
+Dataset
+Apache 2.0
+Research
+Open-weight SLM backbones
+Gemma-9B
+(
+Team, 2024
+)
+Model
+Gemma Terms of Use
+Research
+LLaMA-3.1-8B
+(
+Grattafiori et al., 2024
+)
+Model
+LLaMA 3.1 Community License
+Research
+Qwen2.5-7B
+(
+Qwen et al., 2025
+)
+Model
+Apache 2.0
+Research
+Qwen2.5-14B
+(
+Qwen et al., 2025
+)
+Model
+Apache 2.0
+Research
+API-accessed teacher models
+Gemini 3 Flash Preview
+API
+Google API ToS
+Research
+Gemini 3.1 Pro
+API
+Google API ToS
+Research
+GPT-5.5
+API
+OpenAI API ToS
+Research
+Claude Opus 4.6
+API
+Anthropic API ToS
+Research
+Key software libraries
+vLLM
+(
+Kwon et al., 2023
+)
+Library
+Apache 2.0
+Research
+HuggingFace Transformers
+Library
+Apache 2.0
+Research
+HuggingFace Accelerate
+Library
+Apache 2.0
+Research
+DeepSpeed
+Library
+Apache 2.0
+Research
+PyTorch
+Library
+BSD-style
+Research
