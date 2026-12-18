@@ -1,0 +1,682 @@
+marginparsep has been altered.
+topmargin has been altered.
+marginparpush has been altered.
+The page layout violates the ICML style.
+Please do not change the page layout, or include packages like geometry,
+savetrees, or fullpage, which change it for you.
+We’re not able to reliably undo arbitrary changes to the style. Please remove
+the offending package(s), or layout-changing commands and try again.
+00footnotetext: jesseliu@cs.unc.edu.
+Codebase: github.com/workato-devs/AgentOrch.
+1 Introduction
+Enterprise workflows often span multiple software tools and services, with later operations depending on the outputs of earlier ones (Li et al., 2026; Wang et al., 2026; Lu et al., 2025; Trivedi et al., 2024; Xie et al., 2024; Boisvert et al., 2024; Drouin et al., 2024). Completing these workflows requires an LLM agent to select tools (Qin et al., 2024; Song et al., 2023; Shen et al., 2023; Schick et al., 2023) and coordinate their execution order, data dependencies, and control flow (Liu et al., 2024; Nath et al., 2025; Li et al., 2026). We refer to this capability as workflow orchestration.
+Existing work commonly realizes workflow orchestration through step-by-step interaction (Step-by-Step): the model selects an action, observes its execution result, and then determines the next action (Shi et al., 2024; Yao et al., 2023; Zhou et al., 2024; Liu et al., 2024). This interaction allows subsequent decisions to incorporate execution feedback (Liu et al., 2024; Shinn et al., 2023), but requires repeated LLM inference throughout execution. Yet dependence on intermediate results does not inherently require the model itself to make a new decision after every action. Data dependencies, branching, loops, and other control flow can instead be specified before execution, allowing intermediate results to be consumed by a preconstructed workflow (Liang et al., 2023; Singh et al., 2022; Surís et al., 2023). We refer to this paradigm as global orchestration (Global): the LLM constructs a complete executable workflow before observing concrete runtime inputs, after which the workflow executes without further LLM calls. As shown in Figure 1, across the three models in the cost panels, Step-by-Step makes 23.2 times as many LLM calls and generates 3.64 times as many completion tokens as Global, on average. As LLMs become more capable at planning and tool execution (Kim et al., 2023; Wang et al., 2023; Zhou et al., 2023), it becomes increasingly important to understand how much orchestration can be completed before execution. Prior work has explored generating executable workflows or plans before execution (Fan et al., 2025; Qiao et al., 2025; Zhang et al., 2025), but typically evaluates them in isolation rather than against step-by-step interaction on the same workflows, tools, execution environment, and criteria. We therefore ask:
+Question: How close can Global Orchestration come to Step-by-Step Interaction?
+We first make an initial comparison between Global and Step-by-Step across model generations, shown in Figure 1. Step-by-Step achieves higher Orchestration Accuracy for every evaluated model, but the magnitude of this advantage changes substantially across generations. From the earlier baselines through the 2024 and 2025 models, both settings improve without a consistent reduction in the gap. The 2026 models show clearer convergence, with gaps of 15.12 percentage points (pp) for GPT-5.6 Sol Thinking and 8.53 pp for Claude Opus 5 Thinking, compared with 40.67 pp for GPT-3.5 Turbo, a reduction of about 79%. Thus, global orchestration has become substantially stronger and the gap narrows in the latest model generation, but Step-by-Step continues to retain an accuracy advantage across all evaluated models.
+Then to systematically study this gap, we introduce AgentOrch, a benchmark grounded in 650 enterprise standard operating procedures (SOPs) and 3,220 runtime variants. Each SOP is associated with an executable reference workflow and multiple runtime variants, across which the same generated workflow is evaluated. Importantly, AgentOrch evaluates Global and Step-by-Step on the same SOPs, tool interfaces, execution environment, and evaluation criteria, enabling a direct and controlled comparison between the two orchestration protocols.
+Using AgentOrch, we first examine what determines how close Global can come to Step-by-Step. Increasing model scale does not consistently narrow the gap, while newer model generations generally improve global orchestration and reasoning produces mixed effects. We then identify three routes to narrowing the gap, each drawing on progressively more signal. Incremental workflow construction improves Global Orchestration Accuracy by an average of 9.98 pp even without access to runtime execution feedback. We next revise the Global workflow using feedback from its own executions, without adding LLM calls at execution time. This improves Orchestration Accuracy for all eight evaluated models by an average of 6.18 pp, and by 6.13 pp on held-out runtime variants never used for feedback. Finally, we study whether stronger global orchestration can be internalized into model weights. We construct a separate SOP-grounded training set from 3,000 source recipes, with each sample pairing a task specification with a complete reference workflow. Targeted training improves Orchestration Accuracy by an average of 12.18 pp (6.84–19.88 pp) across all five trained models. Together, these results show that global orchestration can be substantially improved through incremental workflow construction, execution-feedback revision, and targeted training, while Step-by-Step continues to retain an accuracy advantage across the evaluated models.
+Our contributions are summarized as follows:
+•
+Orchestration Benchmark. We introduce AgentOrch, an execution-grounded benchmark comparing Global and Step-by-Step on 650 enterprise SOPs and 3,220 runtime variants under shared tools, environments, and evaluation criteria.
+•
+Test-time Orchestration Improvement. We evaluate incremental workflow construction and execution-feedback revision as routes to stronger Global orchestration. Construction improves several models without runtime execution feedback; revision improves all eight evaluated models, including on held-out variants.
+•
+Training for Global Orchestration. We train models on 3,000 separate source recipes to generate complete workflows. Taking the better of SFT and RL for each base model, Orchestration Accuracy improves by an average of 12.18 pp across all five trained models.
+2 Related Work
+Interactive software-use benchmarks.
+A broad line of work evaluates language agents through step-by-step interaction with software environments. WebShop (Yao et al., 2022), Mind2Web (Deng et al., 2023), WebArena (Zhou et al., 2024), and VisualWebArena (Koh et al., 2024) study realistic websites, while WorkArena (Drouin et al., 2024) and WorkArena++ (Boisvert et al., 2024) target enterprise knowledge work. OSWorld (Xie et al., 2024), AndroidWorld (Rawles et al., 2025), AgentBench (Liu et al., 2024), SWE-bench (Jimenez et al., 2024), and TheAgentCompany (Xu et al., 2025) extend evaluation to desktop, mobile, coding, and simulated workplace settings. These benchmarks generally allow agents to repeatedly act on and adapt to execution feedback. Our work instead asks how close global orchestration can come to step-by-step interaction by directly evaluating both paradigms on the same enterprise workflows.
+Tool-use and API-agent benchmarks.
+API-Bank (Li et al., 2023), ToolLLM (Qin et al., 2024), Gorilla (Patil et al., 2024), ToolAlpaca (Tang et al., 2023), RestGPT (Song et al., 2023), StableToolBench (Guo et al., 2024), TaskBench (Shen et al., 2024), UltraTool (Huang et al., 2024), (Yao et al., 2024), and WorkBench (Styles et al., 2024) evaluate tool retrieval, action selection, argument prediction, planning, multi-step execution, and user-agent interaction. While these capabilities are central to enterprise orchestration, they are typically evaluated under a fixed execution protocol. In contrast, AgentOrch evaluates Global and Step-by-Step under matched tasks, tools, execution environments, and evaluation criteria, enabling a direct comparison of the two orchestration paradigms.
+Summary.
+Table 1 summarizes these differences. Existing benchmarks typically evaluate either step-by-step interaction or complete workflow generation, whereas AgentOrch supports both under the same executable setting with reference workflows, state grading, and side-effect evaluation. This enables direct comparison between Global and Step-by-Step. Additional related work is discussed in Appendix C.
+3 AgentOrch: Benchmarking Enterprise Workflow Orchestration
+AgentOrch is designed to quantify the gap between global and step-by-step orchestration and to study the factors that determine whether this gap can be narrowed. As illustrated in Figure 2, we construct the benchmark from executable enterprise workflows and evaluate orchestration methods under matched task specifications, tool interfaces, runtime variants, execution environments, and evaluation criteria. Each workflow is evaluated under multiple runtime conditions, allowing us to compare how the same task is handled when orchestration is completed before execution versus through step-by-step interaction.
+Benchmark Overview.
+AgentOrch contains 650 executable standard operating procedures (SOPs) and 3,220 runtime variants. Each source recipe defines one SOP and serves as its reference workflow. For each SOP, we construct a natural-language task description (Appendix A.3) and multiple runtime variants. The task description and reference workflow remain fixed, while variants instantiate different inputs and execution conditions. This design allows the same workflow task to be evaluated under both Global and Step-by-Step orchestration.
+Task Specification.
+Each SOP has a fixed task specification containing the task description, public input/output schemas, execution context, workspace resources, communication templates when applicable, and 64 available tool interfaces. Requirements are presented in non-causal order, requiring the model to infer tool calls, dependencies, control flow, and argument bindings. The specification excludes the reference workflow, reference traces, hidden environment state, fault settings, and concrete runtime inputs.
+3.1 Execution Environment and Runtime Variants
+Environment Construction.
+We map recipe operations to a fixed catalog of 64 tool interfaces spanning services such as Slack, Jira, Salesforce, Google Sheets, Google Drive, Snowflake, and Workato. We implement real and simulated backends behind the same interfaces: real connectors are used to collect reference behavior, while model-generated workflows are evaluated in simulation. The simulated backend reproduces the benchmark-relevant connector behavior while enabling isolated and reproducible evaluation without external API rate limits, quotas, or mutable service state.
+Runtime Variants.
+Each SOP is associated with multiple runtime variants that instantiate concrete inputs and execution conditions. These variants exercise different control-flow paths, loop cardinalities, and error conditions while preserving the same task description and reference workflow. Executions are isolated across variants. Construction details are provided in Appendix A.4.
+Reference Workflow and Ground Truth.
+For each SOP, the source recipe serves as the reference workflow. We execute it on each runtime variant using the real connector backend and record the execution trace, intermediate tool results, and terminal output. These executions define the reference behavior used for evaluation.
+3.2 Orchestration Protocols
+We compare Global and Step-by-Step as the two primary orchestration protocols. We additionally study Local for incremental workflow construction and Replan for execution-feedback improvement.
+Global.
+The model generates one complete workflow before execution and before observing concrete runtime inputs. The workflow is then fixed and reused across all variants of the SOP without further LLM interaction.
+Step-by-Step.
+The protocol uses an action–observation loop related to ReAct (Yao et al., 2023). Each variant is an independent episode. The model receives the task specification and concrete runtime input, produces one tool call, observes its result, and selects the next action until termination or the execution limit.
+Global and Step-by-Step differ in the information available during execution: Step-by-Step receives the concrete runtime input and intermediate tool results, whereas Global constructs its workflow before observing either. We therefore use their performance difference as the gap between the two orchestration settings, rather than attributing it solely to execution feedback.
+Local.
+Local receives the same task specification as Global and observes neither concrete runtime inputs nor execution results, but constructs the workflow incrementally through an append-only editor. After each proposed edit, a validator either accepts the node and returns the updated workflow draft or rejects it with an error. Thus, Local tests whether incremental construction with validator feedback improves planning without runtime execution feedback.
+Replan.
+Replan studies feedback-driven self-improvement without model-weight updates, a principle also used by Reflexion (Shinn et al., 2023). Starting from the Global workflow, we execute it on runtime variants and provide the model with its workflow and execution feedback, including tool calls, arguments, results or errors, control-flow outcomes, and terminal returns. The model then generates a revised complete workflow. Reference workflows, reference executions, and evaluation scores are never provided.
+3.3 Evaluation Metrics
+Orchestration Accuracy.
+Our primary metric is the average of Execution Trace Accuracy and Side-Effect Accuracy for each runtime variant.
+Execution Trace Accuracy.
+Execution Trace Accuracy measures agreement with the reference execution trace and averages five binary components: tool selection, tool order, tool execution, required arguments, and control path.
+Side-Effect Accuracy.
+Side-Effect Accuracy measures whether execution produces the required state changes without missing, duplicated, or unintended effects.
+Final Accuracy.
+Final Accuracy measures whether both the required side effects and terminal output are correct. It is counted as correct only when both Side-Effect Accuracy and Terminal Output Accuracy are correct. Terminal Output Accuracy checks whether the terminal response matches the expected output when the SOP specifies one.
+Error Rate.
+Error Rate measures the fraction of runtime variants that do not produce a scoreable execution because of planning, model, infrastructure, or evaluation failures. These variants remain part of the evaluation and receive zero for the accuracy metrics rather than being excluded.
+3.4 Training for Global Orchestration
+We next study whether global orchestration can be improved through targeted training. To align training with the Global setting, each training example requires the model to generate one complete workflow for an SOP without using any concrete runtime variant. We construct these examples from a separate set of 3,000 source recipes. The 3,000 training recipes are disjoint from the AgentOrch benchmark by source recipe ID.
+Training Data Construction
+For each source recipe, we construct a task specification following the same procedure used for AgentOrch. The source recipe serves as the reference workflow. This produces one training pair per recipe: the task specification is the model input, and the complete workflow is the target output. The target preserves the full workflow structure of the source recipe, including conditional branches, loops, exception handling, tool calls, and dependencies between tool results and later operations. Runtime variants are not used to specialize the target. The resulting training set contains 3,000 training pairs. Across the training set, the reference workflows use 1,033 tool operations spanning 305 namespaces.
+3.5 Training Methods
+Supervised Fine-Tuning.
+We first apply supervised fine-tuning to train the model to generate the reference workflow from the task specification. The training objective is applied to the generated workflow, while the task specification is provided as input context. We use the same training formulation across all evaluated base models.
+Reinforcement Learning.
+We further apply reinforcement learning to optimize generated workflows against the reference workflow. For each sampled workflow, the reward measures whether the output is valid and how closely it matches the reference workflow in tool calls, tool arguments, and workflow structure. The reward does not execute the generated workflow or use the simulated connector backend. We optimize the model using Group Relative Policy Optimization (GRPO) (Shao et al., 2024).
+Training configurations for both methods are provided in Appendix A.7.
+4 Experiments
+We first characterize what does and does not explain the Global–Step-by-Step gap. We then study three routes for narrowing it, each drawing on a stronger signal than the last: incremental workflow construction without runtime execution feedback, workflow revision using execution feedback, and targeted training on reference workflows. Additional evaluation details are provided in Appendix A.5.
+RQ1: Do improvements in model capability translate into stronger global orchestration and a smaller gap to step-by-step interaction?
+Improvements in model capability may raise both Global and Step-by-Step performance without reducing the difference between them. We therefore distinguish two outcomes: absolute improvement in Global performance and reduction in the Global–Step-by-Step gap. We examine three model-side factors: scale, model generation, and reasoning. Full results are provided in Appendix B.1.
+Model Scale Does Not Consistently Improve Global Orchestration or Narrow the Gap.
+Figure 3 compares Global and Step-by-Step across model sizes within Qwen2.5 and Gemma-3. Neither Global Orchestration Accuracy nor the gap changes monotonically with scale. For Qwen2.5, Global Orchestration Accuracy drops from 16.18% at 32B to 9.91% at 72B, and the gap decreases from 36.33 pp at 0.5B to 27.87 pp at 7B before rising to 36.66 pp at 72B; for Gemma-3, the gap grows from 26.60 pp at 4B to 32.52 pp at 27B. Step-by-Step also retains higher Final Accuracy and lower Error Rate at every evaluated size.
+Newer Generations Improve Global Orchestration in Most Comparisons, but Do Not Consistently Narrow the Gap.
+Across the generation pairs (Table 3), newer generations improve Global Orchestration Accuracy in four pairs, by 5.80–17.98 pp, with only Llama decreasing slightly (Global Error Rate decreases in all five pairs. Thus, newer generations generally strengthen Global, but stronger absolute performance does not consistently translate into a smaller gap.
+Reasoning Does Not Consistently Improve Global Orchestration or Narrow the Gap.
+Enabling reasoning increases Global Orchestration Accuracy for four of eight models and decreases it for the other four (Table 4, Table 11), with changes ranging from +13.44 pp for Claude Opus 5 to Global nor a consistent reduction in the gap.
+Ablation: Access to Runtime Inputs Alone Does Not Explain the Gap
+We next test whether access to concrete runtime inputs accounts for the protocol gap. Input-Conditioned Global receives the runtime input but generates the complete workflow before execution, without intermediate execution results. Across six models, this changes Orchestration Accuracy by Step-by-Step changes from 30.92 pp to 31.09 pp (Table 2). Providing the runtime input alone therefore leaves the average gap largely unchanged. The comparison still jointly varies sequential decision making and intermediate execution information, so it does not isolate their contributions.
+RQ2: Can incremental workflow construction improve global orchestration without runtime execution feedback?
+Incremental Workflow Construction Improves Global Orchestration for Most Evaluated Models.
+Since stronger models alone do not reliably narrow the gap, we next change how the workflow is constructed while keeping the available information fixed. Local and Global receive the same task specification and observe neither concrete runtime inputs nor execution results; they differ only in whether the workflow is generated in one shot or constructed incrementally with validation after each edit (Section 3.2). Local improves Orchestration Accuracy by 9.98 pp on average (Table 5), with the largest gains for Llama-3.3-70B (+24.5 pp) and Qwen2.5-3B (+20.6 pp). Qwen3-4B is the only model that declines (
+RQ3: Can execution feedback improve global workflows, and where do the gains come from?
+Execution-Feedback Revision Improves Global Orchestration.
+RQ2 improves Global without observing any execution. We next allow the model to observe how its workflow executes. Replan executes the Global workflow, returns the execution feedback to the model, and asks it to revise the complete workflow. The revised workflow still executes without further LLM calls. Over three rounds, Replan improves Orchestration Accuracy for all eight evaluated models, by 6.18 pp on average, and reduces Error Rate for every model (Figure 4).
+The Gains Transfer to Unseen Runtime Variants.
+We next examine whether the improvement is limited to the runtime variants used to construct the feedback. We provide feedback from only two variants of each SOP and evaluate on the remaining held-out variants. The average held-out gain is 6.13 pp, nearly identical to the 6.18 pp obtained with feedback from all variants (Table 7), and far more individual held-out variants improve than regress (Appendix B.2). Replan therefore improves the workflow itself, not only its behavior on the feedback executions.
+Most Gains Come from Fixing How Tools Are Called.
+Across the three models in the decomposition, revisions that turn invalid Round-0 workflows into valid ones account for 92.6% of the aggregate Replan gain (Table 6). In the eight-model analysis, most repaired workflows initially parse successfully but fail schema, type, or reference checks governing tool arguments and references between steps (Appendix B.2). Global must specify these arguments and references before execution, while Step-by-Step can use observed results to construct subsequent calls. All initial failures in the repaired workflows are detectable before execution. Revising the same Round-0 workflows using only pre-execution validation errors recovers 75.5% of the aggregate Replan gain across the three models.
+Together, these results show that global orchestration requires not only selecting the right tools, but also specifying before execution how each tool is called and how data flows between calls. Getting these specifications right is a major bottleneck of global orchestration.
+RQ4: Can stronger global orchestration be learned through targeted training?
+Training on Complete Workflows Improves Global Orchestration for All Models.
+RQ2 and RQ3 improve Global at test time, and RQ3 shows that its main obstacle is producing a workflow with correct arguments and references. We next ask whether training can teach models to produce such workflows directly. We train five models on 3,000 source recipes disjoint from AgentOrch, each pairing a task specification with a complete reference workflow (Section 3.4). Supervised fine-tuning (SFT) improves Orchestration Accuracy and Final Accuracy for all five models, and taking the better of SFT and RL for each model yields an average Orchestration Accuracy gain of 12.18 pp (Table 8). Error Rate drops even more sharply, by 13.02–40.99 pp; Qwen3.8-27B falls from 43.88% to 17.08%, below the 19.16% of Claude Opus 5 under Global.
+Reinforcement Learning Adds Gains for Some Models.
+We next examine whether reinforcement learning (RL) further improves the SFT models. As shown in Table 8, RL further increases Orchestration Accuracy for three of five models: Qwen3-4B by 1.70 pp, Gemma-4-26B-A4B by 4.04 pp, and Gemma-4-12B by 3.74 pp. Error Rate also decreases for four models, including reductions of 8.38 pp for Gemma-4-26B-A4B and 11.18 pp for Gemma-4-12B. However, RL does not improve Orchestration Accuracy for Qwen3.8-27B or Gemma-4-31B, and Final Accuracy improves for only two models. Overall, RL can provide additional gains after SFT, but the benefit is not consistent across models or metrics.
+5 Conclusion
+We introduced AgentOrch to study how close global orchestration can come to step-by-step interaction on the same enterprise workflows. Step-by-Step remains more accurate for every evaluated model. The gap has shrunk by about 79% from early models to the strongest recent model, but this narrowing is concentrated in the latest generation: neither model scale, newer generations, nor reasoning alone consistently narrows it. We identified three routes that narrow the gap further, each drawing on a stronger signal than the last: incremental workflow construction without execution feedback, revision with execution feedback that transfers to unseen runtime variants, and targeted training on reference workflows that improves every trained model. Our analysis further shows that global orchestration requires not only selecting the right tools, but also specifying before execution how each tool is called and how data flows between calls; getting these specifications right is a key lever for future work. The gap has not closed, but it is closing: global orchestration offers a promising path toward enterprise agents that approach step-by-step accuracy with fewer LLM calls.
+References
+Boisvert et al. (2024)
+Boisvert, L., Thakkar, M., Gasse, M., Caccia, M., De Chezelles, T. L., Cappart,
+Q., Chapados, N., Lacoste, A., and Drouin, A.
+Workarena++: Towards compositional planning and reasoning-based
+common knowledge work tasks.
+Advances in Neural Information Processing Systems,
+37:5996–6051, 2024.
+Busch & Leopold (2024)
+Busch, K. and Leopold, H.
+Towards a benchmark for large language models for business process
+management tasks.
+arXiv preprint arXiv:2410.03255, 2024.
+Chaurasia & Mooney (2017)
+Chaurasia, S. and Mooney, R.
+Dialog for language to code.
+In Proceedings of the Eighth International Joint Conference on
+Natural Language Processing (Volume 2: Short Papers), pp.  175–180, 2017.
+Chen et al. (2024)
+Chen, Z., Du, W., Zhang, W., Liu, K., Liu, J., Zheng, M., Zhuo, J., Zhang, S.,
+Lin, D., Chen, K., and Zhao, F.
+T-eval: Evaluating the tool utilization capability of large language
+models step by step.
+In Ku, L., Martins, A., and Srikumar, V. (eds.), Proceedings of
+the 62nd Annual Meeting of the Association for Computational Linguistics
+(Volume 1: Long Papers), ACL 2024, Bangkok, Thailand, August 11-16, 2024,
+pp.  9510–9529. Association for Computational Linguistics, 2024.
+doi: 10.18653/V1/2024.ACL-LONG.515.
+URL https://doi.org/10.18653/v1/2024.acl-long.515.
+Deng et al. (2023)
+Deng, X., Gu, Y., Zheng, B., Chen, S., Stevens, S., Wang, B., Sun, H., and Su,
+Y.
+Mind2web: Towards a generalist agent for the web.
+Advances in Neural Information Processing Systems,
+36:28091–28114, 2023.
+Drouin et al. (2024)
+Drouin, A., Gasse, M., Caccia, M., Laradji, I. H., Del Verme, M., Marty, T.,
+Boisvert, L., Thakkar, M., Cappart, Q., Vazquez, D., et al.
+Workarena: How capable are web agents at solving common knowledge
+work tasks?
+arXiv preprint arXiv:2403.07718, 2024.
+Fan et al. (2025)
+Fan, S., Cong, X., Fu, Y., Zhang, Z., Zhang, S., Liu, Y., Wu, Y., Lin, Y., Liu,
+Z., and Sun, M.
+Workflowllm: Enhancing workflow orchestration capability of large
+language models.
+In International Conference on Learning Representations,
+volume 2025, pp.  24498–24525, 2025.
+Guo et al. (2024)
+Guo, Z., Cheng, S., Wang, H., Liang, S., Qin, Y., Li, P., Liu, Z., Sun, M., and
+Liu, Y.
+Stabletoolbench: Towards stable large-scale benchmarking on tool
+learning of large language models.
+In Findings of the Association for Computational Linguistics:
+ACL 2024, pp.  11143–11156, 2024.
+Huang et al. (2024)
+Huang, S., Zhong, W., Lu, J., Zhu, Q., Gao, J., Liu, W., Hou, Y., Zeng, X.,
+Wang, Y., Shang, L., et al.
+Planning, creation, usage: Benchmarking llms for comprehensive tool
+utilization in real-world complex scenarios.
+In Findings of the Association for Computational Linguistics:
+ACL 2024, pp.  4363–4400, 2024.
+Jimenez et al. (2024)
+Jimenez, C. E., Yang, J., Wettig, A., Yao, S., Pei, K., Press, O., and
+Narasimhan, K.
+Swe-bench: Can language models resolve real-world github issues?
+In International Conference on Learning Representations,
+volume 2024, pp.  54107–54157, 2024.
+Kim et al. (2023)
+Kim, S., Moon, S., Tabrizi, R., Lee, N., Mahoney, M. W., Keutzer, K., and
+Gholami, A.
+An llm compiler for parallel function calling.
+arXiv preprint arXiv:2312.04511, 2023.
+Koh et al. (2024)
+Koh, J. Y., Lo, R., Jang, L., Duvvur, V., Lim, M., Huang, P.-Y., Neubig, G.,
+Zhou, S., Salakhutdinov, R., and Fried, D.
+Visualwebarena: Evaluating multimodal agents on realistic visual web
+tasks.
+In Proceedings of the 62nd Annual Meeting of the Association
+for Computational Linguistics (Volume 1: Long Papers), pp.  881–905, 2024.
+Kourani et al. (2024)
+Kourani, H., Berti, A., Schuster, D., and van der Aalst, W. M.
+Process modeling with large language models.
+In International Conference on Business Process Modeling,
+Development and Support, pp.  229–244. Springer, 2024.
+Kourani et al. (2026)
+Kourani, H., Berti, A., Schuster, D., and van der Aalst, W. M. P.
+Evaluating large language models on business process modeling:
+framework, benchmark, and self-improvement analysis.
+Softw. Syst. Model., 25(4):1151–1186,
+2026.
+doi: 10.1007/S10270-025-01318-W.
+URL https://doi.org/10.1007/s10270-025-01318-w.
+Li et al. (2026)
+Li, J., Zhao, W., Zhao, J., Zeng, W., Wu, H., Wang, X., Ge, R., Cao, Y., Huang,
+Y., Liu, W., et al.
+The tool decathlon: Benchmarking language agents for diverse,
+realistic, and long-horizon task execution.
+In International Conference on Learning Representations,
+volume 2026, pp.  53359–53394, 2026.
+Li et al. (2023)
+Li, M., Zhao, Y., Yu, B., Song, F., Li, H., Yu, H., Li, Z., Huang, F., and Li,
+Y.
+Api-bank: A comprehensive benchmark for tool-augmented llms.
+In Proceedings of the 2023 conference on empirical methods in
+natural language processing, pp.  3102–3116, 2023.
+Li et al. (2025)
+Li, X., Ni, L., Wang, X., Yitong, T., Li, R., Liu, J., and Wang, Z.
+Llm-based business process models generation from textual
+descriptions.
+In Inui, K., Sakti, S., Wang, H., Wong, D. F., Bhattacharyya, P.,
+Banerjee, B., Ekbal, A., Chakraborty, T., and Singh, D. P. (eds.),
+Proceedings of the 14th International Joint Conference on Natural
+Language Processing and the 4th Conference of the Asia-Pacific Chapter of the
+Association for Computational Linguistics, IJCNLP-AACL 2025, Mumbai, India,
+December 20-24, 2025, pp.  523–533. The Asian Federation of Natural
+Language Processing and The Association for Computational Linguistics, 2025.
+doi: 10.18653/V1/2025.FINDINGS-IJCNLP.31.
+URL https://doi.org/10.18653/v1/2025.findings-ijcnlp.31.
+Li et al. (2024)
+Li, Z., Xu, S., Mei, K., Hua, W., Rama, B., Raheja, O., Wang, H., Zhu, H., and
+Zhang, Y.
+Autoflow: Automated workflow generation for large language model
+agents.
+arXiv preprint arXiv:2407.12821, 2024.
+Liang et al. (2023)
+Liang, J., Huang, W., Xia, F., Xu, P., Hausman, K., Ichter, B., Florence, P.,
+and Zeng, A.
+Code as policies: Language model programs for embodied control.
+In 2023 IEEE International conference on robotics and
+automation (ICRA), pp.  9493–9500. IEEE, 2023.
+Liu et al. (2024)
+Liu, X., Yu, H., Zhang, H., Xu, Y., Lei, X., Lai, H., Gu, Y., Ding, H., Men,
+K., Yang, K., et al.
+Agentbench: Evaluating llms as agents.
+In International Conference on Learning Representations,
+volume 2024, pp.  52989–53046, 2024.
+Lu et al. (2025)
+Lu, J., Holleis, T., Zhang, Y., Aumayer, B., Nan, F., Bai, H., Ma, S., Ma, S.,
+Li, M., Yin, G., et al.
+Toolsandbox: A stateful, conversational, interactive evaluation
+benchmark for llm tool use capabilities.
+In Findings of the Association for Computational Linguistics:
+NAACL 2025, pp.  1160–1183, 2025.
+Nath et al. (2025)
+Nath, V., Raja, P., Yoon, C., and Hendryx, S.
+Toolcomp: A multi-tool reasoning & process supervision benchmark.
+arXiv preprint arXiv:2501.01290, 2025.
+Patil et al. (2024)
+Patil, S. G., Zhang, T., Wang, X., and Gonzalez, J. E.
+Gorilla: Large language model connected with massive apis.
+Advances in Neural Information Processing Systems,
+37:126544–126565, 2024.
+Qiao et al. (2025)
+Qiao, S., Fang, R., Qiu, Z., Wang, X., Zhang, N., Jiang, Y., Xie, P., Huang,
+F., and Chen, H.
+Benchmarking agentic workflow generation.
+In International Conference on Learning Representations,
+volume 2025, pp.  69679–69703, 2025.
+Qin et al. (2024)
+Qin, Y., Liang, S., Ye, Y., Zhu, K., Yan, L., Lu, Y., Lin, Y., Cong, X., Tang,
+X., Qian, B., et al.
+Toolllm: Facilitating large language models to master 16000+
+real-world apis.
+In International Conference on Learning Representations,
+volume 2024, pp.  9695–9717, 2024.
+Quirk et al. (2015)
+Quirk, C., Mooney, R., and Galley, M.
+Language to code: Learning semantic parsers for if-this-then-that
+recipes.
+In Proceedings of the 53rd Annual Meeting of the Association
+for Computational Linguistics and the 7th International Joint Conference on
+Natural Language Processing (Volume 1: Long Papers), pp.  878–888, 2015.
+Rawles et al. (2025)
+Rawles, C., Clinckemaillie, S., Chang, Y., Waltz, J., Lau, G., Fair, M., Li,
+A., Bishop, W., Li, W., Campbell-Ajala, F., et al.
+Androidworld: A dynamic benchmarking environment for autonomous
+agents.
+In International Conference on Learning Representations,
+volume 2025, pp.  406–441, 2025.
+Schick et al. (2023)
+Schick, T., Dwivedi-Yu, J., Dessì, R., Raileanu, R., Lomeli, M., Hambro,
+E., Zettlemoyer, L., Cancedda, N., and Scialom, T.
+Toolformer: Language models can teach themselves to use tools.
+Advances in neural information processing systems,
+36:68539–68551, 2023.
+Shao et al. (2024)
+Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang, H., Zhang, M.,
+Li, Y., Wu, Y., et al.
+Deepseekmath: Pushing the limits of mathematical reasoning in open
+language models.
+arXiv preprint arXiv:2402.03300, 2024.
+Shen et al. (2023)
+Shen, Y., Song, K., Tan, X., Li, D., Lu, W., and Zhuang, Y.
+Hugginggpt: Solving ai tasks with chatgpt and its friends in hugging
+face.
+Advances in Neural Information Processing Systems,
+36:38154–38180, 2023.
+Shen et al. (2024)
+Shen, Y., Song, K., Tan, X., Zhang, W., Ren, K., Yuan, S., Lu, W., Li, D., and
+Zhuang, Y.
+Taskbench: Benchmarking large language models for task automation.
+Advances in Neural Information Processing Systems,
+37:4540–4574, 2024.
+Shepard & Salimans (2026)
+Shepard, D. and Salimans, R.
+Automationbench.
+arXiv preprint arXiv:2604.18934, 2026.
+Shi et al. (2024)
+Shi, Z., Gao, S., Chen, X., Feng, Y., Yan, L., Shi, H., Yin, D., Ren, P.,
+Verberne, S., and Ren, Z.
+Learning to use tools via cooperative and interactive agents.
+In Findings of the Association for Computational Linguistics:
+EMNLP 2024, pp.  10642–10657, 2024.
+Shinn et al. (2023)
+Shinn, N., Cassano, F., Gopinath, A., Narasimhan, K., and Yao, S.
+Reflexion: Language agents with verbal reinforcement learning.
+Advances in neural information processing systems,
+36:8634–8652, 2023.
+Singh et al. (2022)
+Singh, I., Blukis, V., Mousavian, A., Goyal, A., Xu, D., Tremblay, J., Fox, D.,
+Thomason, J., and Garg, A.
+Progprompt: Generating situated robot task plans using large language
+models.
+arXiv preprint arXiv:2209.11302, 2022.
+Song et al. (2023)
+Song, Y., Xiong, W., Zhu, D., Wu, W., Qian, H., Song, M., Huang, H., Li, C.,
+Wang, K., Yao, R., et al.
+Restgpt: Connecting large language models with real-world restful
+apis.
+arXiv preprint arXiv:2306.06624, 2023.
+Styles et al. (2024)
+Styles, O., Miller, S., Cerda-Mardini, P., Guha, T., Sanchez, V., and Vidgen,
+B.
+Workbench: a benchmark dataset for agents in a realistic workplace
+setting.
+arXiv preprint arXiv:2405.00823, 2024.
+Surís et al. (2023)
+Surís, D., Menon, S., and Vondrick, C.
+Vipergpt: Visual inference via python execution for reasoning.
+In 2023 IEEE/CVF International Conference on Computer Vision
+(ICCV), pp.  11854–11864. IEEE, 2023.
+Tang et al. (2023)
+Tang, Q., Deng, Z., Lin, H., Han, X., Liang, Q., Cao, B., and Sun, L.
+Toolalpaca: Generalized tool learning for language models with 3000
+simulated cases.
+arXiv preprint arXiv:2306.05301, 2023.
+Trivedi et al. (2024)
+Trivedi, H., Khot, T., Hartmann, M., Manku, R., Dong, V., Li, E., Gupta, S.,
+Sabharwal, A., and Balasubramanian, N.
+Appworld: A controllable world of apps and people for benchmarking
+interactive coding agents.
+In Proceedings of the 62nd Annual Meeting of the Association
+for Computational Linguistics (Volume 1: Long Papers), pp.  16022–16076,
+2024.
+Ur et al. (2016)
+Ur, B., Pak Yong Ho, M., Brawner, S., Lee, J., Mennicken, S., Picard, N.,
+Schulze, D., and Littman, M. L.
+Trigger-action programming in the wild: An analysis of 200,000 ifttt
+recipes.
+In Proceedings of the 2016 CHI Conference on Human Factors in
+Computing Systems, pp.  3227–3231, 2016.
+Wang et al. (2023)
+Wang, Z., Cai, S., Chen, G., Liu, A., Ma, X. S., and Liang, Y.
+Describe, explain, plan and select: interactive planning with llms
+enables open-world multi-task agents.
+Advances in Neural Information Processing Systems,
+36:34153–34189, 2023.
+Wang et al. (2026)
+Wang, Z., Chang, Q., Patel, H., Biju, S., Wu, C.-E., Liu, Q., Ding, A.,
+Rezazadeh, A., Shah, A. P., Bao, Y., et al.
+Mcp-bench: Benchmarking tool-using llm agents with complex real-world
+tasks via mcp servers.
+In International Conference on Learning Representations,
+volume 2026, pp.  97377–97425, 2026.
+Xie et al. (2024)
+Xie, T., Zhang, D., Chen, J., Li, X., Zhao, S., Cao, R., Hua, T. J., Cheng, Z.,
+Shin, D., Lei, F., et al.
+Osworld: Benchmarking multimodal agents for open-ended tasks in real
+computer environments.
+Advances in Neural Information Processing Systems,
+37:52040–52094, 2024.
+Xu et al. (2025)
+Xu, F. F., Song, Y., Li, B., Tang, Y., Jain, K., Bao, M., Wang, Z. Z., Zhou,
+X., Guo, Z., Cao, M., Yang, M., Lu, H. Y., Martin, A., Su, Z., Maben, L.,
+Mehta, R., Chi, W., Jang, L., Xie, Y., Zhou, S., and Neubig, G.
+Theagentcompany: Benchmarking LLM agents on consequential real
+world tasks.
+In Belgrave, D., Zhang, C., Montoya, L. N., Lin, H., Pascanu, R.,
+Koniusz, P., Ghassemi, M., Chen, N., Ruíz, I. V. M., and
+Loaiza-Bonilla, A. (eds.), Advances in Neural Information Processing
+Systems 38: Annual Conference on Neural Information Processing Systems 2025,
+NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico,
+November 30 - December 5, 2025, 2025.
+URL
+http://papers.nips.cc/paper_files/paper/2025/hash/0d744742f6fac4d1134c019b7cef3c8a-Abstract-Datasets_and_Benchmarks_Track.html.
+Yao et al. (2022)
+Yao, S., Chen, H., Yang, J., and Narasimhan, K.
+Webshop: Towards scalable real-world web interaction with grounded
+language agents.
+Advances in Neural Information Processing Systems,
+35:20744–20757, 2022.
+Yao et al. (2023)
+Yao, S., Zhao, J., Yu, D., Du, N., Shafran, I., Narasimhan, K. R., and Cao, Y.
+React: Synergizing reasoning and acting in language models.
+In The Eleventh International Conference on Learning
+Representations, ICLR 2023, Kigali, Rwanda, May 1-5, 2023. OpenReview.net,
+2023.
+URL https://openreview.net/forum?id=WE_vluYUL-X.
+Yao et al. (2024)
+Yao, S., Shinn, N., Razavi, P., and Narasimhan, K.
+arXiv preprint arXiv:2406.12045, 2024.
+Zeng et al. (2023)
+Zeng, Z., Watson, W., Cho, N., Rahimi, S., Reynolds, S., Balch, T., and Veloso,
+M.
+Flowmind: automatic workflow generation with llms.
+In Proceedings of the Fourth ACM International Conference on AI
+in Finance, pp.  73–81, 2023.
+Zhang et al. (2025)
+Zhang, J., Xiang, J., Yu, Z., Teng, F., Chen, X., Chen, J., Zhuge, M., Cheng,
+X., Hong, S., Wang, J., et al.
+Aflow: Automating agentic workflow generation.
+In International Conference on Learning Representations,
+volume 2025, pp.  34040–34077, 2025.
+Zhong et al. (2026)
+Zhong, Y., Xu, B., Wang, Y., Shan, Z., Qiao, S., Zheng, G., and Zhang, N.
+Chat2workflow: A benchmark for generating executable visual workflows
+with natural language.
+arXiv preprint arXiv:2604.19667, 2026.
+Zhou et al. (2023)
+Zhou, A., Yan, K., Shlapentokh-Rothman, M., Wang, H., and Wang, Y.-X.
+Language agent tree search unifies reasoning acting and planning in
+language models.
+arXiv preprint arXiv:2310.04406, 2023.
+Zhou et al. (2024)
+Zhou, S., Xu, F. F., Zhu, H., Zhou, X., Lo, R., Sridhar, A., Cheng, X., Ou, T.,
+Bisk, Y., Fried, D., et al.
+Webarena: A realistic web environment for building autonomous agents.
+In International Conference on Learning Representations,
+volume 2024, pp.  15585–15606, 2024.
+Appendix
+Appendix A Benchmark and Data Construction
+A.1 Source Recipes and Filtering
+We start from a sanitized collection of 803 executable Workato workspace recipes. We exclude 153 recipes with fewer than two reachable enabled actions, resulting in the 650 SOPs used in AgentOrch. Each retained source recipe defines one SOP and serves as its reference workflow.
+The benchmark split is defined at the source-recipe level. Each recipe appears at most once in the benchmark, while multiple runtime variants may be associated with the same recipe. The resulting benchmark contains 650 SOPs and 3,220 runtime variants.
+A.2 Execution Environment Construction
+We construct the execution environment from the software operations used by the source recipes. These operations are mapped to the fixed set of 64 tool interfaces exposed by AgentOrch. The same tool names and argument interfaces are used across the benchmark.
+Real connector backend.
+The real connector backend invokes the corresponding external software services where supported. During benchmark construction, we execute each reference workflow using the real connector backend under its runtime variants. We record the active execution trace, intermediate tool results, and terminal output produced by these executions. These records are used to construct the corresponding reference execution data.
+Simulated connector backend.
+For scalable model evaluation, we implement a local simulated backend for the connector operations exercised by AGENTORCH. The simulated backend exposes the same tool names, argument schemas, and return interfaces as the corresponding real connectors, and reproduces the benchmark-relevant execution semantics required by the reference workflows, including state transitions, observable side effects, and supported error behavior.
+The simulated backend is used as an evaluation substitute for the real connectors rather than as a different task environment. Evaluating every model-generated workflow directly against live services would be impractical at benchmark scale because external connectors impose API rate limits and quotas, incur service-dependent latency, and operate over mutable external state. The simulated backend instead provides deterministic, isolated, and reproducible executions while preserving the connector behavior exercised by the benchmark.
+Simulation is also necessary for safety: executing model-generated workflows against live enterprise services would send real messages, modify real records, and produce side effects that cannot be undone.
+Each runtime variant initializes a separate simulated connector state. State changes produced by one tool call are visible to subsequent calls within the same execution, and the environment is reset between executions so that different models, SOPs, and runtime variants do not interfere with one another.
+All model evaluations reported in this paper execute model-generated workflows using the simulated connector backend. The real connector backend is used during benchmark construction to collect reference execution results rather than to execute the evaluated model.
+A.3 Task Description Generation
+Following WorkflowLLM Fan et al. (2025), we use a bottom-up workflow-to-description procedure to construct the natural-language task description for each SOP. Let
+where
+1.
+Workflow representation.
+We deterministically transcribe reference workflow
+2.
+Action-level annotation.
+A language model produces an annotation for each workflow node using
+3.
+Task-plan construction.
+The action-level annotations are combined into a task plan
+4.
+Candidate task-description generation.
+Using
+The requirements are not presented in the execution order of the reference workflow, so their textual presentation does not reveal the solution sequence. However, ordering requirements prescribed by the source SOP, including dependencies and temporal constraints between operations, are retained in the task description. Thus, the model must infer the prescribed execution order from the stated workflow requirements rather than from their presentation order.
+5.
+Consistency checking and selection.
+We extract a semantic ledger
+6.
+Variant invariance and hidden-information filtering.
+Each SOP uses one task description
+The selected task description 3. The remaining components of the task specification, including schemas, workspace resources, communication templates, and tool interfaces, are supplied separately. Runtime information is provided according to the orchestration protocol described in Section 3.2; in particular, Global does not receive the concrete runtime input when generating its workflow.
+A.4 Runtime Variant Generation
+Each SOP is associated with multiple runtime variants that instantiate different runtime inputs and execution conditions while keeping the task specification and reference workflow fixed. A runtime variant contains a public runtime input together with the environment configuration required to execute that input. The environment configuration may include hidden connector state and controlled tool failures.
+Most benchmark variants were generated through the model-based variant-construction pipeline. Nine additional variants were constructed through coverage synthesis. The accepted variants are stored as part of the released benchmark.
+Control-flow coverage.
+Variant construction tracks coverage obligations derived from the reference workflow. For each conditional, the construction targets both branch outcomes. For each try/catch block, it targets execution both without an exception and through the catch path. For loops, it targets zero, one, and multiple iterations when these behaviors are represented by the workflow and variant construction.
+Fault injection.
+Variants may include a controlled failure for an operation inside an error-handling region. A fault is matched to an executed operation using the tool name together with a literal argument selector when available. If this does not uniquely identify the target call, matching falls back to the ordinal occurrence of that tool. The same fault registry and matching procedure are used when executing different orchestration protocols.
+Execution isolation.
+Before each execution, the corresponding connector state is initialized from the runtime variant. Each execution uses an independent state, and the environment is reset before the next execution.
+A.5 Evaluation Details
+All orchestration protocols are scored from their realized executions using the same evaluator. For each runtime variant, the evaluator receives the executed tool trajectory, execution failures, resulting simulated connector state, externally recorded effects where applicable, and terminal output.
+Reference workflows represent the prescribed enterprise SOPs rather than arbitrary implementations of underspecified tasks. Accordingly, evaluation measures fidelity to the prescribed workflow behavior, including its required operation order, as well as the resulting state and outputs.
+Why evaluate fidelity to the prescribed SOP. Enterprise SOPs prescribe the procedure as well as the outcome. For example, an approval may need to precede a payment, or a duplicate check may need to precede record creation. An execution that reaches the correct final state through a different procedure can still violate compliance or audit requirements, so we treat the prescribed procedure as part of the task. The required order is not hidden from the model: task descriptions retain the ordering constraints of the source SOP (Appendix A.3). Execution Trace Accuracy contributes only half of Orchestration Accuracy; the other half, Side-Effect Accuracy, evaluates the resulting state. Final Accuracy evaluates only side effects and terminal output, independent of the execution trajectory. The evaluator further normalizes runtime-generated identifiers and compares supported queries by result semantics rather than exact form.
+Execution Trace Accuracy.
+Execution Trace Accuracy is the mean of five binary components: tool selection, tool order, tool execution, required arguments, and control path.
+Tool selection requires the executed tool identities and call counts to match the reference SOP. Tool order measures whether the realized execution follows the prescribed operation order of the reference SOP and requires equality between the executed tool-name sequence and the reference tool-name sequence. Tool execution requires tool selection and tool order to pass and additionally requires that no unexpected execution failure occur. Required arguments evaluates the required arguments associated with the reference tool calls. Control path checks whether the realized execution follows the prescribed branch, error-handling, and termination behavior.
+These components are evaluated jointly from the realized execution. For example, an additional tool call may affect tool selection, tool order, tool execution, and control-path agreement.
+Required arguments.
+Argument scoring is performed on the arguments of executed tool calls after runtime values have been resolved. Runtime-generated identifiers covered by the benchmark normalization procedure are normalized before comparison. For standard tool arguments, the evaluator checks the required argument fields against the corresponding reference values.
+The evaluator includes operation-specific handling for supported Salesforce and Snowflake query arguments, where query behavior can be compared using result or state semantics.
+Side-Effect Accuracy.
+Side-Effect Accuracy is binary and is evaluated over the state produced in the simulated connector backend together with externally recorded effects used by the corresponding verifier. The verifier checks that required changes are present and that prohibited or unintended changes covered by the verifier are absent.
+Side-Effect Accuracy evaluates the resulting state rather than the complete sequence of intermediate connector states. This complements Execution Trace Accuracy, which evaluates the realized tool trajectory.
+Termination and partial executions.
+Executions that terminate because of a tool failure, formatting limit, or execution budget are scored using the trajectory and simulated connector state accumulated before termination.
+Aggregation.
+Each of the five Execution Trace Accuracy components is binary, and their mean forms the per-variant Execution Trace Accuracy. Side-Effect Accuracy is binary. Orchestration Accuracy is the average of Execution Trace Accuracy and Side-Effect Accuracy for the same runtime variant. We then average the per-variant score across the benchmark. Terminal-output accuracy is reported separately.
+A.6 Training Data Construction
+We construct the training data from a separate set of 3,000 source recipes. Recipes are separated from the AgentOrch benchmark by source recipe ID.
+For each source recipe, we construct a task specification following the same task-description procedure used for the benchmark. The source recipe serves as the reference workflow. We deterministically convert the complete reference workflow into the serialized workflow target used for training. Each recipe produces one training example; concrete runtime variants are not included in the training input and do not specialize the target.
+Complete workflow targets.
+The training target retains the full workflow structure represented by the source recipe. This includes both outcomes of conditional branches, loop nodes and their loop bodies, try and catch regions, tool calls, dependencies on runtime inputs and preceding tool results, and terminal control behavior. Loops are represented as workflow structure rather than being expanded into the number of iterations observed in one runtime execution.
+Target validation.
+Each target is parsed and normalized before inclusion. The validation checks the workflow syntax and structure, references between workflow nodes, availability of the tools used by the target, and the argument schemas of those tools. Compilation, schema, planner-protocol, and tool-surface checks are fail-closed.
+These checks do not execute the serialized training target on runtime variants. Replay of the original source recipe is not an inclusion criterion for the active 3,000-example training set. We therefore use structural and interface validation, rather than execution validation, to describe the validation of the training targets.
+Tool exposure.
+Across the training corpus, the tool-card pool contains 1,036 distinct tool cards spanning 306 namespaces. Of these, 1,033 tool cards spanning 305 namespaces occur in the reference workflow targets. Each individual training example exposes 64 tool cards. The 64-card set contains the tools required by that recipe together with sampled distractor tools and therefore varies across training examples.
+Train–benchmark separation.
+Training and benchmark sets are disjoint at the source-recipe level: no source recipe used in the AGENTORCH benchmark is used for training. Both sets are drawn from the same enterprise automation environment and therefore intentionally share the same tool ecosystem and may contain recurring workflow motifs. The split is designed to evaluate generalization to unseen source recipes and task instances, rather than transfer to unseen tools or a different automation domain. Thus, all reported training results are evaluated on source recipes that are not observed during training.
+A.7 Training Details
+Supervised Fine-Tuning.
+We apply supervised fine-tuning to five base models using the training pairs described in Appendix A.6. The model receives the task specification and is trained to generate the complete reference workflow. The loss is applied only to the workflow response; tokens in the input prompt are masked from the training loss. We do not supervise chain-of-thought explanations or intermediate reasoning. All reported SFT runs use LoRA adaptation.
+Reinforcement Learning.
+We further train models using Group Relative Policy Optimization (GRPO). The reward is computed by comparing a sampled workflow directly with the serialized reference workflow. Reward computation does not execute the sampled workflow and does not invoke either connector backend.
+A sampled output must first be parsed as a workflow. If parsing fails, the total reward is zero. For valid outputs, the reward combines five components:
+•
+Validity (0.15): whether the sampled response can be parsed as a valid workflow.
+•
+Tool calls (0.25): we recursively flatten tool-call nodes from the generated and reference workflows and compute the longest-common-subsequence similarity between their tool-name sequences.
+•
+Arguments (0.35): tool calls are aligned using the tool-name sequence alignment, after which their arguments are compared after canonical JSON serialization. The component is normalized by the number of reference tool calls.
+•
+Workflow structure (0.15): we flatten the workflow-node types, including call, conditional, loop, try/catch, transformation, and termination nodes, and compute longest-common-subsequence similarity between the generated and reference node-type sequences.
+•
+Exact match (0.10): the complete generated workflow receives this component when its canonical JSON serialization exactly matches the reference target.
+The reward contains no execution-based component. In particular, it does not use connector observations, simulated state, Side-Effect Accuracy, or the benchmark evaluator. It also contains no separate response-length reward. Outputs that cannot be parsed, including outputs truncated before a valid workflow is completed, receive zero reward through the validity check.
+For GRPO, we sample eight responses per prompt and normalize advantages within each group. The RL dataset uses 1,000 training prompts selected by prompt length to fit the configured generation limits. Model-specific LoRA ranks, learning rates, KL coefficients, generation limits, and optimization settings are provided in Table 9.
+Appendix B More Experimental Analysis
+B.1 Full Results for RQ1
+We provide full results of our RQ1 below:
+B.2 Additional Analyses for RQ3
+We examine how feedback scope affects Replan gains, how these gains extend to held-out runtime variants, and which failures are resolved by workflow revision. Mean Accuracy averages Orchestration, Final, Side-Effect, Execution Trace, and Terminal Output Accuracy.
+Two-Variant Feedback Produces Similar Average Gains to All-Variant Feedback.
+We compare feedback from two variants of each SOP with feedback from all variants, evaluating both settings on all variants. Two-variant feedback improves Mean Accuracy by 5.49 pp on average, 0.05 pp more than all-variant feedback. It reduces Error Rate by 12.07 pp, 0.17 pp less than all-variant feedback (Table 12).
+Held-Out Variants Improve as Much as Feedback Variants.
+Under two-variant feedback, we compare the improvement on the variants that provided feedback with that on held-out variants. The average held-out minus seen difference is 13). The revised workflow thus improves as much on variants it never observed as on those used for feedback.
+Gains Also Hold on Two Held-Out Variants per SOP.
+Evaluating on a subset of two held-out variants per SOP, Mean Accuracy improves for all eight models by 5.34 pp on average, and Error Rate decreases by 12.31 pp (Table 14). The transfer result therefore does not depend on aggregating over all held-out variants.
+Improvements Are Widespread Across Held-Out Variants.
+To check whether the average gain is driven by a few variants, we count held-out variants whose score changes from Round 0 to Round 3. For every model, improvements outnumber regressions on both Orchestration and Final Accuracy. In total across models, Orchestration Accuracy improves on 2,214 held-out variants and decreases on 165, while Final Accuracy improves on 555 and decreases on 75 (Table 15).
+Most Repaired Workflows Initially Fail Schema, Type, or Reference Checks.
+Across the eight models, 641 workflows are invalid at Round 0 and become valid by Round 3. Of these, 538 (83.9%) initially parse successfully but fail schema, type, or reference validation. These checks cover constraints on tool arguments and references between workflow steps. The remaining 103 workflows (16.1%) fail response-parsing or plan-structure checks (Table 16). The share of parsing or plan-structure failures is highest for Gemma-4-26B-A4B, at 39.8%. Together, these checks detect the initial failures in all 641 repaired workflows before execution.
+Summary.
+Replan gains require feedback from only two variants per SOP, extend equally to variants never used for feedback, and are spread across most held-out variants rather than concentrated in a few. The invalid workflows it repairs mostly parse correctly but specify tool arguments or references between steps incorrectly, and all of these defects are detectable before execution. Consistent with the main text, these results identify workflow validity, particularly correct arguments and references, as a major bottleneck in global orchestration.
+Appendix C Additional Related Work
+Workflow generation and process automation.
+The closest work studies workflow generation and automation. WorfBench (Qiao et al., 2025), WorkflowLLM (Fan et al., 2025), AutoFlow (Li et al., 2024), AFlow (Zhang et al., 2025), FlowMind (Zeng et al., 2023), Chat2Workflow (Zhong et al., 2026), and AutomationBench (Shepard & Salimans, 2026) consider agentic pipelines, visual workflows, RPA-style procedures, or cross-application automation. Earlier work studies IFTTT-style trigger-action programming (Quirk et al., 2015; Chaurasia & Mooney, 2017; Ur et al., 2016), while recent business-process research explores language-based process modeling and generation (Kourani et al., 2024; Busch & Leopold, 2024; Kourani et al., 2026; Li et al., 2025). Our work differs by treating complete workflow generation as the Global orchestration paradigm and directly comparing it with Step-by-Step interaction on the same executable enterprise workflows, including connector contracts, parameter bindings, dependencies, transformations, branching, looping, and observable side effects. We further study how global orchestration can be improved through execution feedback and SOP-grounded supervision.
+Appendix D Simulator Fidelity via Reference-Action Replay
+Model-generated workflows in AgentOrch are evaluated using the
+simulated connector backend, while reference executions are collected from
+the corresponding real connectors where supported. We therefore validate
+whether the simulator preserves the benchmark-relevant behavior observed in
+the real-backend reference executions.
+Specifically, we replay the recorded reference tool calls from each
+real-backend execution one action at a time in the simulated backend, without
+any model planning. The resulting executions are scored using the same
+evaluation pipeline as model-generated runs, including the same normalization
+of dynamic identifiers, timestamps, argument values, and query semantics.
+Table 17 reports the agreement between these
+simulated replays and the stored real-backend reference executions. The
+simulator achieves 97.20% agreement on tool selection, tool order, tool
+execution, and control path, 99.97% on required arguments, 97.75%
+Execution Trace Accuracy, and 99.32% Side-Effect Accuracy. The resulting
+Orchestration Accuracy is 98.54%.
+These results show that the simulated backend reproduces the
+benchmark-relevant execution behavior of the recorded real-backend references
+with high fidelity. This makes broad simulator–reference mismatch an
+unlikely explanation for the observed performance gap between
+Global and Step-by-Step orchestration.
+Appendix E Performance Across Workflow Characteristics
+We next examine whether the gap between Global and
+Step-by-Step is concentrated in particular types of workflows.
+We characterize each SOP using its reference workflow. Workflow size is
+measured by the number of tool-call nodes, with short, medium, and long
+workflows defined as 1–2, 3–5, and at least 6 calls, respectively, based
+on the quartiles of the benchmark distribution. We additionally record
+whether the workflow contains conditional branches, loops, or try/catch
+regions, and measure its maximum nesting depth. To characterize
+cross-application workflows, we count the number of distinct application
+families used by tool-call nodes in the reference workflow, excluding
+runtime-helper tools. Fault injection is defined at the runtime-variant
+level.
+We report results over the 31 models for which both Global and
+Step-by-Step evaluations are complete. Fine-tuned checkpoints are
+excluded from this analysis. Failed executions remain in the evaluation and
+receive zero accuracy, following the main benchmark evaluation. The gap is
+defined as Step-by-Step Orchestration Accuracy minus
+Global Orchestration Accuracy. Confidence intervals are computed
+using a bootstrap clustered by SOP.
+The gap persists across workflow characteristics.
+As shown in Table 18,
+Step-by-Step achieves higher Orchestration Accuracy than
+Global in every reported subgroup. This pattern also holds at the
+model level: all 45 evaluated models have a positive
+Step-by-Step–Global gap in each reported subgroup.
+Thus, the aggregate gap is not attributable to a single workflow-size,
+application-count, or control-flow subgroup.
+The gap increases with workflow size.
+The Orchestration Accuracy gap increases from 26.3 percentage points (pp)
+for short workflows to 33.1 pp for medium workflows and 38.3 pp for long
+workflows. This increase is driven primarily by lower Global
+performance as workflow size increases: Global decreases from
+18.8% on short workflows to 8.3% on long workflows, while
+Step-by-Step remains between 45.2% and 47.3% across the three
+size groups. The Global Error Rate also increases from 60.9% to
+82.0% across these groups, whereas the Step-by-Step Error Rate
+remains below 1%.
+Control-flow structure shows a similar pattern.
+Workflows containing conditional branches have a 36.4 pp gap, compared
+with 26.5 pp for workflows without conditionals. The corresponding gaps are
+35.7 pp versus 31.5 pp for workflows with and without loops, and 37.2 pp
+versus 29.5 pp for workflows with and without try/catch regions.
+When workflows are grouped by control-flow composition, linear workflows
+have a 25.3 pp gap, while workflows containing multiple control-flow types
+have a 37.7 pp gap. The same pattern appears with nesting depth: the gap is
+25.3 pp at depth 1, 32.8 pp at depth 2, and 36.5 pp at depth 3 or greater.
+Together, these stratifications show that the
+Step-by-Step–Global gap is larger in workflows with
+greater structural complexity, as measured by workflow size, control-flow
+composition, and nesting depth.
+Application count does not explain the gap.
+The gap is 32.4 pp for workflows using one application family, 32.5 pp for
+two application families, and 33.4 pp for three or more application
+families. Both protocols obtain lower Orchestration Accuracy as the number
+of application families increases, but their difference remains similar
+across these groups. Thus, the larger gaps observed for longer and more
+structurally nested workflows are not reproduced by application count
+alone.
+The gap also persists under fault injection.
+For runtime variants without injected faults, the gap is 32.2 pp, compared
+with 36.5 pp for fault-injected variants. Both settings therefore preserve
+the main comparison between Global and Step-by-Step.
+We do not interpret the higher absolute accuracy on fault-injected variants
+as an effect of fault injection because the two variant groups differ in
+the workflows and execution paths they contain.
+Overall, these results show that the advantage of
+Step-by-Step over Global is not concentrated in a
+particular workflow subgroup. The gap is present across workflow sizes,
+application counts, control-flow structures, nesting depths, and
+fault-injection settings, and is larger under several measures of workflow
+structural complexity.
+Appendix F Inference Cost
+Global constructs a complete workflow before execution, whereas Step-by-Step repeatedly invokes the model as execution progresses. Table 19 compares the resulting inference usage across open-weight and closed-source models.
+LLM calls.
+The reduction in repeated inference is consistent across model families. Across the models in Table 19, Step-by-Step uses Global. For example, Qwen3-30B-A3B increases from 650 calls under Global to 22,997 under Step-by-Step, while Claude Opus 5 Thinking increases from 650 to 11,964 calls. On a per-variant basis, Global uses approximately 0.2 calls, compared with 3.1–7.1 calls for Step-by-Step among the models shown.
+Completion tokens.
+The larger number of calls also increases total generation. Across the models in Table 19, Step-by-Step generates Global. For Qwen3.8-27B, completion-token usage increases from 1.07M under Global to 5.67M under Step-by-Step. Claude Opus 5 Thinking increases from 0.91M to 1.30M, while GPT-5.6 Sol Thinking increases from 0.59M to 1.40M.
+Individual Global calls are substantially longer because each call generates a complete workflow. Qwen3.8-27B, for example, generates 1,652 completion tokens per call under Global, compared with 323 under Step-by-Step. This pattern holds broadly across the models in the table: Global uses fewer, longer calls, whereas Step-by-Step uses many more, shorter calls. The substantially larger number of Step-by-Step calls nevertheless results in higher total completion-token usage.
+Summary.
+Global substantially reduces inference usage: across the evaluated models, Step-by-Step requires
+Appendix G Human Evaluation.
+Source Recipes.
+AgentOrch is constructed from sanitized executable workflows instantiated in a Workato automation environment prior to benchmark construction. Customer-identifying information is removed before benchmark artifacts are derived from these workflows.
+Human Review of Task Descriptions.
+Four authors participated in an iterative manual validation process covering all benchmark task descriptions. In each round, task descriptions were reviewed against their corresponding source workflows for omitted workflow requirements, unsupported requirements, and disclosure of information excluded from the model’s task specification. Reviews were cross-checked across authors, and descriptions with identified issues were regenerated and subsequently re-evaluated. In the first review round, approximately 57% of the task descriptions required regeneration. We repeated this review–regeneration–validation procedure for five rounds, until all task descriptions passed the review criteria.
+Execution-Based and Human Validation of Runtime Variants.
+For every generated runtime variant, we executed the corresponding reference workflow in the simulated environment and manually inspected the resulting execution behavior.
+The execution-based check verified that the runtime input and environment configuration supported the intended workflow execution, while human review examined the resulting tool outputs, state changes, control-flow behavior, and terminal outputs for consistency with the source workflow and intended runtime condition.
+In the first validation round, approximately 38.5% of generated runtime variants passed these checks.
+Variants that failed either the execution-based or human validation criteria were regenerated and subsequently re-executed and re-reviewed.
+This generate–execute–review cycle was repeated until all retained runtime variants passed the predefined validation criteria.
+Because the benchmark infrastructure provides a local simulated execution environment with the same tool interfaces and benchmark-relevant connector semantics as the corresponding real connectors, we were able to inspect the execution outcome of every runtime variant rather than relying only on static input checks.
+Appendix H Limitations
+Scope. AgentOrch targets structured enterprise workflows, where procedures are prescribed in advance and the same workflow is executed repeatedly on different inputs. This is the setting in which global orchestration is most practical. In GUI-based or open-ended environments, a complete executable workflow often cannot be specified before execution, and we leave the comparison in such settings to future work. Our workflows are derived from sanitized, executable Workato recipes spanning 64 tool interfaces across services such as Slack, Jira, Salesforce, and Snowflake; real enterprise workflows of this kind are rarely publicly available. Training and benchmark sets are disjoint by source recipe but drawn from the same enterprise automation environment. This mirrors deployment, where an organization trains on its existing workflows and applies the model to new workflows over the same tool ecosystem. The training set is also broader than the benchmark, covering 1,033 tool operations across 305 namespaces with only partial overlap with the benchmark tools. Transfer to unrelated automation domains remains to be studied.
+Protocol comparison. We compare Global and Step-by-Step as deployed paradigms, so they differ in both when decisions are made and what information is available. Our additional protocols vary these factors separately: providing concrete runtime inputs alone leaves the gap largely unchanged, incremental construction adds step-wise decisions without execution information, and execution-feedback revision adds execution information without runtime decisions. A complete separation of the two factors is not possible, because using intermediate results at runtime without new decisions is precisely what a global workflow does through references between steps.
+Evaluation. Our primary metric measures fidelity to the prescribed SOP, including its operation order, because enterprise procedures constrain how a task is carried out, not only its outcome. Final Accuracy, which evaluates only side effects and terminal output, complements this metric, and the gap and the gains from revision and training also hold under it. Model-generated workflows are executed in a simulated backend, since executing them against live enterprise services would produce irreversible side effects; reference-action replay shows high agreement between the simulator and the real connectors (Appendix D).
+Appendix I Full Results for Figure 1
+Table 20 reports the Orchestration Accuracy of all 31 models shown in Figure 1 under Global orchestration and Step-by-Step interaction, from which the per-model gaps in the figure are computed.

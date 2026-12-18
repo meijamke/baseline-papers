@@ -1,0 +1,742 @@
+TalentRL: Strategy-Guided Reinforcement Learning
+for Hierarchical Skill Routing
+Huancheng Chen
+Xiaodi Sun
+Zhaoqiong Huang
+Michelle Chang
+Jingwen Lu
+Affiliation: Microsoft AI
+Email: huancchen@microsoft.com
+Abstract
+Natural-language skills enable large language model (LLM) agents to reuse
+procedures across tasks, yet most systems retrieve individual skills from a
+flat SkillBank without explicitly modeling the high-level strategy that
+governs their selection and use. We introduce TalentRL, a strategy-guided
+reinforcement learning framework for hierarchical routing over procedural
+memory. Coarse-grained talents represent recurring strategies for skill
+use, while fine-grained skills provide executable procedures. For
+each task, the policy model selects a talent that guides execution and softly
+prioritizes its associated skills during similarity-based retrieval. However,
+since task outcomes depend jointly on talent selection, retrieved skill
+context, and downstream execution, terminal rewards alone cannot isolate the
+contribution of the routing decision. TalentRL therefore trains talent routing
+with reward contrasts between rollouts of the same task under matched
+interventions on the talent-conditioned context, and optimizes downstream
+execution with group-relative advantages. Across seven open-domain
+and multi-hop question-answering benchmarks, talent-aware supervised
+fine-tuning improves average success rate by 7.53%, 6.71%, and 9.21%
+over the corresponding zero-shot baselines for Qwen2.5-7B, Qwen3-8B,
+and Llama-3.1-8B, respectively. Reinforcement learning further improves these
+SFT checkpoints by 7.58% to 9.32%, and TalentRL achieves the
+highest average success rate among all compared methods on all three
+backbones. On the agentic
+benchmarks ALFWorld and WebShop, TalentRL achieves the highest ALFWorld
+success rate (99.3%) and the highest WebShop score (90.7) among all compared
+methods.
+1 Introduction
+Large language model (LLM) agents solve interactive tasks by interleaving
+reasoning, retrieval, and environment actions [42]. To improve
+behavior across episodes, verbal-memory methods retain linguistic reflections
+from prior interactions [25], while outcome-based
+reinforcement learning (RL) optimizes the policy using task rewards
+[12]. Procedural-memory systems further store reusable
+skills distilled from past experience, yet most retrieve individual skills from a flat SkillBank without having the policy model
+explicitly select a high-level strategy to guide their selection and use.
+This motivates a central question: how can an agent learn, from task-level
+outcomes, to select a high-level strategy that organizes its procedural memory?
+Prior work has progressed from extracting reusable insights across trajectories
+to building evolving libraries of procedural skills from successful and
+failed interactions
+[49, 19, 46, 34]. Recent
+methods couple skill generation or curation with hierarchical, joint, or
+cross-task RL [15, 24, 43].
+However, two challenges remain. First, existing retrieval and selection
+methods typically operate directly on individual skills, leaving the
+high-level strategy that governs their selection and use neither explicit nor
+learned.
+Second, terminal rewards reflect
+the joint effects of strategy selection, skill retrieval, and execution, and
+therefore cannot isolate the contribution of strategy selection.
+To this end, we propose TalentRL, which separates strategy selection,
+skill retrieval, and downstream execution through a predefined
+hierarchical structure for procedural memory.
+Coarse-grained talents represent recurring strategies for skill use,
+while fine-grained
+skills encode executable procedures. For each task, the policy
+model selects a talent, which guides execution and softly prioritizes its
+associated skills during retrieval. Specifically, the retriever combines task–skill similarity with
+this talent prior and supplies the top-ranked skills to the policy model
+during execution. Before RL, we construct talent-aware supervised fine-tuning
+(SFT) demonstrations from paired rollouts to initialize both talent
+routing and downstream execution.
+TalentRL addresses the routing credit-assignment challenge by training
+talent routing with reward contrasts across matched intervention rollouts
+and optimizing downstream execution with group-relative advantages. Specifically, the interventions hold the task fixed while
+withholding retrieved skills, reducing the retrieval budget, or removing
+both talent guidance and its retrieval prior. These reward contrasts therefore
+measure the utility of the talent-conditioned context, rather than the effect
+of the talent label alone. TalentRL applies the
+intervention-derived routing signal to tokens in the talent-selection
+response, while tokens in subsequent execution responses receive
+group-relative advantages.
+Our contributions are threefold:
+•
+We propose an outcome-guided talent-aware SFT data generation pipeline
+that compares candidate talents through paired rollouts and converts
+positive-utility talent-conditioned trajectories into routing and execution
+supervision.
+•
+We introduce TalentRL, a strategy-guided RL framework that combines
+hierarchical skill routing with intervention-based credit for talent
+selection and group-relative optimization of downstream execution.
+•
+We demonstrate that talent-aware SFT improves
+performance across seven open-domain and multi-hop question-answering
+benchmarks, and subsequent RL achieves the highest average success rate
+among all compared methods on all three backbones. On ALFWorld and WebShop, TalentRL achieves the
+highest ALFWorld success rate and WebShop score among all compared methods.
+2 Related Work
+2.1 Skill Memory and Representation
+Procedural memory, which the CoALA taxonomy [27]
+distinguishes from episodic and semantic memory, enables LLM agents to
+transfer experience across tasks by storing reusable knowledge of how to act.
+Existing methods represent such knowledge in different
+forms and at different levels of abstraction. Natural-language representations
+include verbal feedback in Reflexion [25],
+cross-trajectory insights in ExpeL [49], context-conditioned
+guidelines in AutoGuide [6], and step-level instructions
+or higher-level scripts in MemP [4]. Buffer of Thoughts
+[38] retains reusable reasoning templates, while AWM
+[32] abstracts trajectories into workflows.
+Executable procedural memory represents reusable behavior as programs or
+callable tools, as in Voyager [30], LATM
+[1], and CRAFT [44]. Together with
+natural-language memory, these approaches maintain procedural knowledge
+outside model parameters, where it can be inspected, retrieved, invoked,
+or composed at inference time. In contrast, SKILL0 [17]
+internalizes procedural knowledge into model parameters, while SoftSkill
+[28] encodes it as continuous representations. Our work
+focuses on external natural-language skills, which remain inspectable and can
+be retrieved and composed at inference time.
+2.2 Self-Evolving Skill Learning
+Self-evolving skill memory methods use accumulated agent experience to update
+skill libraries. One line of work updates external skills without changing
+the policy model’s parameters, through procedure revision in Skill-Pro
+[19], validation-guided editing in SkillOpt
+[39], consensus-gated evolution followed by structure
+specialization in SkillSpec [2], or trajectory-based
+consolidation in Trace2Skill [21].
+Another line of work co-adapts procedural memory and the policy model. SkillRL
+[34], CoSkill [5], and SAGE
+[31] couple skill-library evolution with RL. Skill1
+[24] unifies skill selection, utilization, and distillation;
+SkillRise [43] credits skill edits according to their
+cross-task utility; ReSkill [9] embeds skill creation into
+GRPO-based policy optimization; SkillForge [7] manages
+the skill library through fitness-driven skill lifecycles; and SearchSkill [11] evolves skills
+for search. Following SkillRL [34], TalentRL also evolves
+the SkillBank during RL.
+2.3 Skill Routing and Credit Assignment
+Agents must determine which skills to retrieve and how to use or combine them
+for a given task. One line of work develops
+structured mechanisms for skill retrieval and composition. SkillRouter
+[51] studies full-text retrieval and reranking at
+registry scale, while SkillLens [20] organizes strategies,
+procedures, and primitives in a multi-granularity graph. SkillComposer
+[50] jointly predicts a skill subset, its cardinality,
+and the execution order of the selected skills; HyperSkill
+[35] connects subtasks and reusable skills through a
+hypergraph.
+Another line of work studies learning signals for skill selection and the
+evaluation of skill use. ARISE
+[15] introduces a hierarchical manager–worker policy with
+skill-level rewards, while RSIPO [45] uses a
+skill-conditioned teacher to provide token-level supervision during agentic
+RL. SkillCoach
+[52] assesses skill selection, following, composition, and
+reflection, providing a more detailed view of skill use than final task
+success alone. When the policy model selects a high-level strategy to guide
+skill retrieval, terminal rewards reflect both that selection and downstream
+execution, making the routing decision difficult to evaluate on its own.
+TalentRL addresses this credit-assignment challenge by training talent routing
+with reward contrasts across matched intervention rollouts and optimizing
+downstream execution with group-relative advantages.
+3 TalentRL: Strategy-Guided Skill Routing
+Existing skill-augmented LLM frameworks such as SkillRL [34]
+retrieve task-relevant skills by similarity before execution, without
+requiring the policy model to explicitly select a high-level strategy.
+In contrast, TalentRL introduces a
+policy-selected talent that guides both skill retrieval and downstream
+execution. We first formalize skill-augmented task execution, then describe
+talent organization, routing, retrieval, and execution, followed by
+talent-aware SFT data construction.
+3.1 Preliminaries
+LLM agents with skill memory.
+Let
+(1)
+where
+(2)
+The environment returns
+(3)
+where
+3.2 Talent organization, routing, and execution
+Let [34], we use an LLM to analyze successful and failed
+trajectories, distill reusable procedures into skills, and identify
+recurring strategies to represent as talents.
+During RL, the SkillBank, talents, and talent–skill associations are updated
+following SkillRL [34].
+Table 5 in Appendix B lists the
+eight initial talents for search tasks and their preset skill associations.
+Talent routing.
+TalentRL uses a shared policy
+(4)
+Its first response contains a routing rationale in <think> and the
+selected talent identifier in <talent>; together, these fields
+constitute the routing action. The following simplified example shows the policy model’s
+talent-selection response and the guidance supplied for execution.
+Talent-conditioned skill retrieval.
+For task
+(5)
+where
+(6)
+Talent–skill associations thus provide a soft prior rather than a
+hard filter, allowing highly relevant skills outside
+Talent-conditioned execution.
+The same policy model generates execution actions conditioned on the history, talent guidance,
+and retrieved skills:
+(7)
+denotes the resulting trajectory. The objective
+in Equation 3 averages over both talent selection and
+task execution.
+3.3 Talent-aware SFT data construction
+Before RL, we use talent-aware SFT to initialize the policy model for both
+talent routing and downstream execution. For each task
+(8)
+To account for variability across rollouts, we evaluate each task–talent
+pair using its mean utility,
+Each retained rollout provides supervision for both talent routing and
+downstream execution. The routing target contains a short rationale in
+<think> and the identifier of <talent>, and the execution targets are the actions of the
+retained rollout. Individual skill selection requires no
+separate supervision since the same talent-conditioned retriever handles it
+during data collection, training, and inference.
+Starting from the initial policy model
+(9)
+where 4.
+4 Talent-Aware RL
+Since an episodic return reflects both talent routing and subsequent task
+execution, using it as a shared training signal does not distinguish
+their respective contributions. To address this issue, TalentRL compares
+matched rollouts of the same task under different routing contexts and
+assigns separate credit to routing and execution tokens.
+4.1 Matched rollouts and execution credit
+For each task, we generate an anchor rollout no-skill control reduced-context control no-prior control [23], the execution advantage for each
+(10)
+Here,
+4.2 Matched-intervention routing credit
+Let
+(11)
+Let
+(12)
+Here,
+(13)
+where
+4.3 Token-level policy objective
+We optimize the shared policy model by assigning routing and execution
+advantages to their corresponding response tokens. Let
+(14)
+Let
+(15)
+Here, 1 summarizes the complete training procedure,
+from talent-aware SFT to matched-intervention RL.
+5 Experiments
+5.1 General setup
+We use Qwen2.5-7B-Instruct [36], Qwen3-8B
+[37], and Llama-3.1-8B-Instruct
+[8] as backbone models.
+We evaluate on seven open-domain and multi-hop question-answering benchmarks:
+Natural Questions [14], TriviaQA
+[13], PopQA [18], HotpotQA
+[40], 2WikiMultiHopQA [10], MuSiQue
+[29], and Bamboogle
+[22]. We refer to this suite as Search7 and
+report the average success rate (%) across the seven benchmarks, with equal
+weight assigned to each benchmark.
+We also evaluate on two interactive benchmarks,
+ALFWorld [26] for household tasks and WebShop
+[41] for online shopping.
+We use GRPO for RL training with a batch size of 64 and 8 rollouts per task.
+RL runs for 200 steps on the NQ and HotpotQA training sets for Search7 and
+150 steps on ALFWorld and WebShop, with five skills retrieved by
+Qwen3-Embedding-0.6B [48] and A.
+5.2 Baselines
+We consider the following baselines that use RL to improve the policy model
+with an external skill library. (a) CoSkill [5]
+jointly trains reasoning and meta-skill agents to evolve a hierarchical SkillBank.
+(b) SkillRL [34] retrieves procedural skills and
+recursively evolves its skill library during RL.
+(c) SAGE [31] couples RL with a self-improving external skill library.
+(d) Skill1 [24] unifies skill
+selection, utilization, and distillation in one policy.
+(e) ReSkill [9] embeds skill creation into
+GRPO-based policy optimization.
+On ALFWorld and WebShop, we additionally compare with the memory-based agents
+MemRL [47], EvolveR [33], Mem0
+[3], and SimpleMem [16], using the results reported by
+SkillRL [34].
+5.3 Main results
+Talent-aware SFT strengthens policy initialization.
+To examine whether talent-aware supervision improves policy initialization,
+we start from the search SFT data released by SkillRL [34],
+label its tasks with talents following Section 3.3, and add the
+resulting talent-conditioned trajectories to the original SFT trajectories.
+Starting from each zero-shot backbone, we separately perform full-parameter
+fine-tuning on this augmented data (TalentRL-SFT) and on the original
+trajectories alone (SkillRL-SFT), and compare the two in Table 1.
+TalentRL-SFT reaches average Search7 success rates of 34.72%, 36.31%, and
+34.45% on Qwen2.5-7B, Qwen3-8B, and Llama-3.1-8B, respectively, improving
+over SkillRL-SFT by +3.13%, +1.33%, and +3.65%.
+TalentRL-SFT improves over SkillRL-SFT on both the single-hop and multi-hop
+averages for every backbone, by +1.72%, +1.71%, and +2.79% on single-hop
+benchmarks and by +4.19%, +1.04%, and +4.30% on multi-hop benchmarks for
+Qwen2.5-7B, Qwen3-8B, and Llama-3.1-8B, respectively.
+The multi-hop gains are driven mainly by Bamboogle on Qwen2.5-7B
+(+8.80%) and Llama-3.1-8B (+12.80%) and by 2Wiki on Qwen3-8B (+5.36%),
+whereas Qwen3-8B trails slightly on MuSiQue (
+TalentRL on Search7 Benchmarks.
+We then examine whether talent-aware RL further improves the policy model.
+Starting from each TalentRL-SFT checkpoint, we train the policy model with
+the objective in Section 4, whereas all other baselines in
+Table 2 start from the corresponding SkillRL-SFT
+checkpoint. We compare TalentRL with these baselines in
+Table 2 and with the published interactive-task results
+in Table 3.
+As shown in Table 2, TalentRL reaches average Search7
+success rates of 43.13%, 43.89%, and 43.77% on Qwen2.5-7B, Qwen3-8B, and
+Llama-3.1-8B, respectively, achieving the highest average among all compared
+methods on each backbone. Relative to the strongest baseline on each
+backbone, TalentRL improves the average success rate by +1.23% over SkillRL
+on Qwen2.5-7B, +1.09% over SkillRL on Qwen3-8B, and +0.67% over SAGE on
+Llama-3.1-8B.
+On multi-hop benchmarks, TalentRL achieves the highest average on all three
+backbones, exceeding the strongest baseline by +2.37% over SAGE on
+Qwen2.5-7B, +1.22% over Skill1 on Qwen3-8B, and +0.50% over Skill1 on
+Llama-3.1-8B.
+The advantage is most pronounced on Bamboogle, where TalentRL ranks first on
+all three backbones and exceeds the second-best method by 4.80%, 1.60%, and
+4.80%, respectively.
+On single-hop benchmarks, it achieves the highest average on Qwen3-8B and
+Llama-3.1-8B and the second highest on Qwen2.5-7B, where it trails SkillRL by
+0.68%.
+Interactive-task results.
+Table 3 presents ALFWorld and WebShop results.
+We use GPT-5.5 to generate SFT trajectories with retrieved skills. Plain SFT
+fine-tunes Qwen2.5-7B-Instruct on the successful trajectories, and
+TalentRL-SFT further fine-tunes this checkpoint on talent-labeled
+trajectories constructed as in Section 3.3
+(Appendix A). Without interactive RL,
+TalentRL-SFT raises ALFWorld overall success
+from 90.7% to 93.6% (131/140), with the largest gains on Clean
+(+7.4%), Pick2 (+4.2%), and Cool (+4.0%). On WebShop, it raises the
+average score from 73.0 to 75.8 and the success rate from 58.4% to 63.0%
+(315/500).
+Interactive RL from the TalentRL-SFT checkpoints further improves both
+benchmarks. On ALFWorld, TalentRL reaches 99.3% overall success
+(139/140), +5.7% over TalentRL-SFT and the best among all methods,
+with 100% on every task type except Cool (96.0%).
+On WebShop, TalentRL improves over TalentRL-SFT by +14.9 in average score and
++16.6% in success rate, reaching the best average score among all methods
+(90.7) and a success rate of 79.6% (398/500), second only to Skill1
+(82.9%).
+Learned talent routing.
+Figure 2 shows that the trained policies select
+different talents for different types of tasks, and the selected talent
+matches the structure of each task. On Search7,
+most TriviaQA and PopQA questions ask for a single attribute of a single entity and
+are routed mainly to constraint application, which narrows candidate answers
+by the conditions stated in the question. NQ is also mostly single-hop, but
+many of its questions ask when or how many, and 33% of them
+are routed to temporal and numeric reasoning, compared with at most 8% on
+the other benchmarks. MuSiQue and Bamboogle require resolving an intermediate
+entity first and are routed mainly to bridge-entity resolution (89% and
+61%). HotpotQA and 2Wiki also contain comparison questions such as
+Who was born first, A or B?, and 24% and 46% of their questions are
+routed to evidence comparison. On ALFWorld, the selected talent reflects the main bottleneck
+of each task type. Pick and Pick2 tasks, which are limited by locating
+objects, are routed mainly to systematic receptacle search, Clean tasks mainly
+to exact object selection, and Heat tasks, which require operating the
+microwave, select fixture interaction more often than any other task type (23%). On WebShop, the
+talents correspond to product domains, and the selected talent follows the
+category of the requested product. All 322 goals
+routed to apparel request clothing. The 31 goals routed to generic matching fall outside the four specific domains and are mainly electronics and food.
+Appendix B.3 gives further details.
+6 Conclusion
+We propose TalentRL, a reinforcement learning framework in which a single policy model learns both to select a talent for each task and to execute skills under that talent. The selected talent guides how the policy model solves the task and adds a soft prior to skill retrieval.
+Talent-aware SFT teaches the policy model this select-then-execute format, and RL then trains talent selection with matched-intervention contrasts and skill execution with group-relative advantages.
+On Search7, TalentRL improves over prior skill-based methods after both
+SFT and RL on all three backbones, with the largest gains on multi-hop
+questions, and it remains competitive on ALFWorld and WebShop. Future work will extend TalentRL to more domains and larger models, and explore discovering new talents directly from RL experience.
+References
+[1]
+Tianle Cai, Xuezhi Wang, Tengyu Ma, Xinyun Chen, and Denny Zhou.
+Large language models as tool makers.
+In International Conference on Learning Representations, 2024.
+[2]
+Huancheng Chen, Xiaodi Sun, Zhaoqiong Huang, Shenyang Huang, Shreya Singhal, and Jingwen Lu.
+Skillspec: Consensus-gated agent skill evolution via representation specialization.
+arXiv preprint arXiv:2610.00704, 2026.
+[3]
+Prateek Chhikara, Dev Khant, Saket Aryan, Taranjeet Singh, and Deshraj Yadav.
+Mem0: Building production-ready AI agents with scalable long-term memory.
+arXiv preprint arXiv:2504.19413, 2025.
+[4]
+Runnan Fang, Yuan Liang, Xiaobin Wang, Jialong Wu, Shuofei Qiao, Pengjun Xie, Fei Huang, Huajun Chen, and Ningyu Zhang.
+MemP: Exploring agent procedural memory.
+arXiv preprint arXiv:2508.06433, 2025.
+[5]
+Jinyuan Feng, Dongmin Li, Yiqun Chen, Yang Gao, Xing Chen, Huimu Wang, and Zhiqiang Pu.
+Coskill: Joint reinforcement learning of reasoning and meta-skill agents for hierarchical skill evolution.
+arXiv preprint arXiv:2609.04865, 2026.
+[6]
+Yao Fu, Dong-Ki Kim, Jaekyeom Kim, Sungryull Sohn, Lajanugen Logeswaran, Kyunghoon Bae, and Honglak Lee.
+Autoguide: Automated generation and selection of context-aware guidelines for large language model agents.
+arXiv preprint arXiv:2403.08978, 2024.
+[7]
+Yuyao Ge, Yiwei Wang, Yuchen He, Baolong Bi, Lingrui Mei, Jiayu Yao, Lizhe Chen, and Shenghua Liu.
+SkillForge: Co-evolving skills and agents via dynamic skill lifecycles.
+In Advances in Neural Information Processing Systems, 2026.
+[8]
+Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Letman, Akhil Mathur, Alan Schelten, Alex Vaughan, et al.
+The llama 3 herd of models.
+arXiv preprint arXiv:2407.21783, 2024.
+[9]
+Zelin He, Haotian Lin, Boran Han, Wei Zhu, Haoyang Fang, Bernie Wang, Xuan Zhu, Runze Li, and Matthew Reimherr.
+ReSkill: Reconciling skill creation with policy optimization in agentic RL.
+arXiv preprint arXiv:2606.01619, 2026.
+[10]
+Xanh Ho, Anh-Khoa Duong Nguyen, Saku Sugawara, and Akiko Aizawa.
+Constructing a multi-hop qa dataset for comprehensive evaluation of reasoning steps.
+In International Conference on Computational Linguistics, 2020.
+[11]
+Jinchao Hu, Meizhi Zhong, Kehai Chen, and Min Zhang.
+Searchskill: Teaching llms to use search tools with evolving skill banks.
+arXiv preprint arXiv:2605.09038, 2026.
+[12]
+Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan O. Arik, Dong Wang, Hamed Zamani, and Jiawei Han.
+Search-r1: Training llms to reason and leverage search engines with reinforcement learning.
+arXiv preprint arXiv:2503.09516, 2025.
+[13]
+Mandar Joshi, Eunsol Choi, Daniel Weld, and Luke Zettlemoyer.
+Triviaqa: A large scale distantly supervised challenge dataset for reading comprehension.
+In Annual Meeting of the Association for Computational Linguistics, 2017.
+[14]
+Tom Kwiatkowski, Jennimaria Palomaki, Olivia Redfield, Michael Collins, Ankur Parikh, Chris Alberti, Danielle Epstein, Illia Polosukhin, Jacob Devlin, Kenton Lee, et al.
+Natural questions: A benchmark for question answering research.
+Transactions of the Association for Computational Linguistics, 7:453–466, 2019.
+[15]
+Yu Li, Rui Miao, Zhengling Qi, and Tian Lan.
+ARISE: Agent reasoning with intrinsic skill evolution in hierarchical reinforcement learning.
+arXiv preprint arXiv:2603.16060, 2026.
+[16]
+Jiaqi Liu, Yaofeng Su, Peng Xia, Siwei Han, Zeyu Zheng, Cihang Xie, Mingyu Ding, and Huaxiu Yao.
+SimpleMem: Efficient lifelong memory for LLM agents.
+arXiv preprint arXiv:2601.02553, 2026.
+[17]
+Zhengxi Lu, Zhiyuan Yao, Jinyang Wu, Chengcheng Han, Qi Gu, Xunliang Cai, Weiming Lu, Jun Xiao, Yueting Zhuang, and Yongliang Shen.
+SKILL0: In-context agentic reinforcement learning for skill internalization.
+arXiv preprint arXiv:2604.02268, 2026.
+[18]
+Alex Mallen, Akari Asai, Victor Zhong, Rajarshi Das, Daniel Khashabi, and Hannaneh Hajishirzi.
+When not to trust language models: Investigating effectiveness of parametric and non-parametric memories.
+In Annual Meeting of the Association for Computational Linguistics, 2023.
+[19]
+Qirui Mi, Zhijian Ma, Mengyue Yang, Haoxuan Li, Yisen Wang, Haifeng Zhang, and Jun Wang.
+Skill-pro: Learning reusable skills from experience via non-parametric ppo for llm agents.
+arXiv preprint arXiv:2602.01869, 2026.
+[20]
+Yongliang Miao, Ziyang Yu, Liang Zhao, Bowen Zhu, and Hasibul Haque.
+Skilllens: Adaptive multi-granularity skill reuse for cost-efficient llm agents.
+arXiv preprint arXiv:2605.08386, 2026.
+[21]
+Jingwei Ni, Yihao Liu, Xinpeng Liu, Yutao Sun, Mengyu Zhou, Pengyu Cheng, Dexin Wang, Erchao Zhao, Xiaoxi Jiang, and Guanjun Jiang.
+Trace2skill: Distill trajectory-local lessons into transferable agent skills.
+arXiv preprint arXiv:2603.25158, 2026.
+[22]
+Ofir Press, Muru Zhang, Sewon Min, Ludwig Schmidt, Noah A. Smith, and Mike Lewis.
+Measuring and narrowing the compositionality gap in language models.
+In Findings of the Association for Computational Linguistics: EMNLP, 2023.
+[23]
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo.
+Deepseekmath: Pushing the limits of mathematical reasoning in open language models.
+arXiv preprint arXiv:2402.03300, 2024.
+[24]
+Yaorui Shi, Yuxin Chen, Zhengxi Lu, Yuchun Miao, Shugui Liu, Qi Gu, Xunliang Cai, Xiang Wang, and An Zhang.
+Skill1: Unified evolution of skill-augmented agents via reinforcement learning.
+arXiv preprint arXiv:2605.06130, 2026.
+[25]
+Noah Shinn, Federico Cassano, Edward Berman, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao.
+Reflexion: Language agents with verbal reinforcement learning.
+Advances in Neural Information Processing Systems, 36, 2023.
+[26]
+Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew Hausknecht.
+ALFWorld: Aligning text and embodied environments for interactive learning.
+In International Conference on Learning Representations, 2021.
+[27]
+Theodore R. Sumers, Shunyu Yao, Karthik Narasimhan, and Thomas L. Griffiths.
+Cognitive architectures for language agents.
+Transactions on Machine Learning Research, 2024.
+[28]
+Xijia Tao, Yihua Teng, Xinyu Fu, Ziru Liu, Kecheng Chen, Yuzhi Zhao, Suiyun Zhang, Rui Liu, and Lingpeng Kong.
+Softskill: Behavioral compression for contextual adaptation.
+arXiv preprint arXiv:2606.20333, 2026.
+[29]
+Harsh Trivedi, Niranjan Balasubramanian, Tushar Khot, and Ashish Sabharwal.
+Musique: Multihop questions via single-hop question composition.
+Transactions of the Association for Computational Linguistics, 2022.
+[30]
+Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar.
+Voyager: An open-ended embodied agent with large language models.
+arXiv preprint arXiv:2305.16291, 2023.
+[31]
+Jiongxiao Wang, Qiaojing Yan, Yawei Wang, Yijun Tian, Soumya Smruti Mishra, Zhichao Xu, Megha Gandhi, Panpan Xu, and Lin Lee Cheong.
+Reinforcement learning for self-improving agent with skill library.
+arXiv preprint arXiv:2512.17102, 2025a.
+[32]
+Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, and Graham Neubig.
+Agent workflow memory.
+In International Conference on Machine Learning, 2025b.
+[33]
+Rong Wu, Xiaoman Wang, Jianbiao Mei, Pinlong Cai, Daocheng Fu, Cheng Yang, Licheng Wen, Xuemeng Yang, Yufan Shen, Yuxin Wang, and Botian Shi.
+EvolveR: Self-evolving LLM agents through an experience-driven lifecycle.
+arXiv preprint arXiv:2510.16079, 2025.
+[34]
+Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yiyang Zhou, Xujiang Zhao, Haifeng Chen, Zeyu Zheng, Cihang Xie, and Huaxiu Yao.
+Skillrl: Evolving agents via recursive skill-augmented reinforcement learning.
+arXiv preprint arXiv:2602.08234, 2026.
+[35]
+Ruiyao Xu, Tiankai Yang, and Wei-Chieh Huang.
+Hyperskill: Self-evolving llm agents via hypergraph-structured skill memory.
+arXiv preprint arXiv:2608.16114, 2026.
+[36]
+An Yang, Baosong Yang, Beichen Hui, Bo Zheng, Bowen Yu, Chang Zhou, Chengpeng Li, Chengyuan Li, Dayiheng Liu, Fei Huang, et al.
+Qwen2.5 technical report.
+arXiv preprint arXiv:2412.15115, 2024a.
+[37]
+An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, et al.
+Qwen3 technical report.
+arXiv preprint arXiv:2505.09388, 2025.
+[38]
+Ling Yang, Zhaochen Yu, Tianjun Zhang, Shiyi Cao, Minkai Xu, Wentao Zhang, Joseph E. Gonzalez, and Bin Cui.
+Buffer of thoughts: Thought-augmented reasoning with large language models.
+In Advances in Neural Information Processing Systems, 2024b.
+[39]
+Yifan Yang, Ziyang Gong, Weiquan Huang, Qihao Yang, Ziwei Zhou, Zisu Huang, Yan Li, Xuemei Gao, Qi Dai, Bei Liu, Kai Qiu, Yuqing Yang, Dongdong Chen, Xue Yang, and Chong Luo.
+Skillopt: Executive strategy for self-evolving agent skills.
+arXiv preprint arXiv:2605.23904, 2026.
+[40]
+Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William W. Cohen, Ruslan Salakhutdinov, and Christopher D. Manning.
+Hotpotqa: A dataset for diverse, explainable multi-hop question answering.
+In Conference on Empirical Methods in Natural Language Processing, 2018.
+[41]
+Shunyu Yao, Howard Chen, John Yang, and Karthik Narasimhan.
+WebShop: Towards scalable real-world web interaction with grounded language agents.
+arXiv preprint arXiv:2207.01206, 2022.
+[42]
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao.
+React: Synergizing reasoning and acting in language models.
+In International Conference on Learning Representations, 2023.
+[43]
+Zhiyuan Yao, Yuxin Chen, Zhengxi Lu, Zishan Xu, Yueqing Sun, Yifu Guo, Yuquan Lu, Zhengzhou Cai, Kangning Zhang, Zhuowen Han, Zi-Han Wang, Ziang Ye, Qi Gu, Xunliang Cai, Weiwen Liu, and Yongliang Shen.
+Skillrise: Agentic reinforcement learning for cross-task skill evolution.
+arXiv preprint arXiv:2607.26784, 2026.
+[44]
+Lifan Yuan, Yangyi Chen, Xingyao Wang, Yi R. Fung, Hao Peng, and Heng Ji.
+CRAFT: Customizing LLMs by creating and retrieving from specialized toolsets.
+In International Conference on Learning Representations, 2024.
+[45]
+Fan Zhang, Hao Wu, Jinyang Wu, Hongyu Qu, Zheng Lian, Xiao Luo, Yefeng Zheng, Bo Zhang, Haoxuan Li, and Pheng-Ann Heng.
+RSIPO: Recursive self-improving policy optimization for agentic reinforcement learning via skill-policy co-evolution.
+arXiv preprint arXiv:2610.15772, 2026a.
+[46]
+Haozhen Zhang, Quanyu Long, Jianzhu Bao, Tao Feng, Weizhi Zhang, Haodong Yue, and Wenya Wang.
+Memskill: Learning and evolving memory skills for self-evolving agents.
+arXiv preprint arXiv:2602.02474, 2026b.
+[47]
+Shengtao Zhang, Jiaqian Wang, Ruiwen Zhou, Junwei Liao, Yuchen Feng, Zhuo Li, Yujie Zheng, Weinan Zhang, Ying Wen, Zhiyu Li, Feiyu Xiong, Yutao Qi, Bo Tang, and Muning Wen.
+MemRL: Self-evolving agents via runtime reinforcement learning on episodic memory.
+arXiv preprint arXiv:2601.03192, 2026c.
+[48]
+Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang, Pengjun Xie, An Yang, Dayiheng Liu, Junyang Lin, Fei Huang, and Jingren Zhou.
+Qwen3 embedding: Advancing text embedding and reranking through foundation models.
+arXiv preprint arXiv:2506.05176, 2025.
+[49]
+Andrew Zhao, Daniel Huang, Quentin Xu, Matthieu Lin, Yong-Jin Liu, and Gao Huang.
+Expel: Llm agents are experiential learners.
+In AAAI Conference on Artificial Intelligence, 2024.
+[50]
+Xinyu Zhao, Zhen Tan, Vaishnav Tadiparthi, Nakul Agarwal, Kwonjoon Lee, Ehsan Moradi Pari, Hossein Nourkhiz Mahjoub, and Tianlong Chen.
+Generative skill composition for llm agents.
+arXiv preprint arXiv:2606.32025, 2026.
+[51]
+Yanzhao Zheng, Zhentao Zhang, Chao Ma, Yuanqiang Yu, Jihuai Zhu, Yong Wu, Tianze Xu, Baohua Dong, Hangcheng Zhu, Ruohui Huang, and Gang Yu.
+Skillrouter: Skill routing for llm agents at scale.
+arXiv preprint arXiv:2603.22455, 2026.
+[52]
+Jiayin Zhu, Kelong Mao, Yudong Guo, Dengbo He, Sulong Xu, Simiu Gu, and Yutao Yue.
+Skillcoach: Self-evolving rubrics for evaluating and enhancing agentic skill-use.
+arXiv preprint arXiv:2607.01874, 2026.
+Appendix A Experimental details
+Training rollouts are sampled to produce within-task diversity for
+group-relative optimization; groups in which all rollouts receive the same
+return receive zero execution advantage. Final Search7 evaluation uses
+deterministic decoding. Skill and query embeddings are L2-normalized, so
+Search7 baseline configurations.
+Table 2 uses our Search7 adaptations of the baselines,
+aligned with the official implementations. As described in
+Section 5.3, TalentRL starts from TalentRL-SFT, whereas
+the baselines start from the corresponding SkillRL-SFT checkpoints.
+TalentRL is evaluated after 200 RL steps.
+Interactive-task baseline results.
+Baseline values in Table 3 are reported by
+SkillRL [34], except the Skill1 row, which
+comes from Shi et al. [24].
+Skill1 uses Qwen2.5-7B-Instruct and averages results over three runs.
+These published results are not protocol-matched reproductions.
+Highlighting includes all rows:
+the highest and second-highest distinct values for each metric are
+bold and underlined, respectively, with ties receiving the same formatting.
+Interactive-task evaluation protocols.
+Plain SFT and TalentRL-SFT use Qwen2.5-7B-Instruct without interactive RL.
+TalentRL continues each TalentRL-SFT checkpoint with interactive GRPO and
+the evolving SkillBank for 150 steps on each benchmark; we evaluate the
+step-150 checkpoints with the SkillBank state saved at that step and the
+same evaluation protocol as TalentRL-SFT.
+Plain SFT fine-tunes all parameters on successful GPT-5.5 trajectories
+with embedding-retrieved skills (batch 16, two epochs, learning rate
+valid_seen tasks with
+state-feedback prompts and a 50-step limit; on the 134
+valid_unseen tasks, Plain SFT succeeds on 131 and TalentRL-SFT on 133.
+On WebShop, evaluation covers the first 500 goals in the canonical seed-42
+ordering within the 1,000-product environment with a 15-step limit.
+All tasks remain in the denominator. TalentRL-SFT succeeds on 131/140
+ALFWorld and 315/500 WebShop tasks, with mean WebShop reward 0.7582
+(75.8 on the table’s 0–100 scale); all TalentRL-SFT routes are valid.
+After interactive RL, TalentRL succeeds on 139/140 ALFWorld games (99.3%)
+and 398/500 WebShop goals (79.6%), with a WebShop average score of 90.7,
+as reported in Table 3.
+These are single-checkpoint native-protocol evaluations, not
+protocol-matched reproductions of the published baselines.
+Appendix B Talent taxonomy
+The initial Search7 catalog uses eight talents:
+task decomposition, bridge-entity resolution,
+entity disambiguation, constraint application,
+evidence comparison, long-tail query expansion,
+temporal and numeric reasoning, and
+answer verification. Each talent contains a
+natural-language description, generation guidance, and references to a
+subset of reusable skills.
+B.1 Preset talent-to-skill assignments
+Table 5 reports the talent-specific generation
+guidance and initial talent–skill associations. The guidance conditions
+execution, while the associations supply a soft
+prior rather than a hard retrieval boundary. The retriever recalls the 20
+most similar skills above a similarity threshold of 0.2, adds the bonus
+B.2 Skill details
+Table 6 lists the principles and applicability
+conditions of the 26 distinct skills referenced in
+Table 5. Each skill is listed once, even when it
+is associated with multiple talents.
+B.3 Talent selection distribution
+Figure 2 reports the talents selected at
+evaluation by the Qwen3-8B TalentRL policy on Search7 and by the final
+TalentRL policies on ALFWorld and WebShop. All selections use greedy
+decoding. The Search7 distribution is discussed in
+Section 5.3; this subsection analyzes the interactive tasks.
+ALFWorld.
+Panel (b) groups ALFWorld tasks by type over the seen (140) and unseen (134)
+games. The selected talent follows the step most likely to fail in each
+task type. Pick and Pick2 tasks only require finding objects and placing
+them, so their main difficulty is searching drawers, cabinets, and
+countertops; they use systematic receptacle search in 83% and 100% of
+games, respectively, and Pick2 additionally requires locating a second
+instance of the same object type. Clean tasks are routed mainly to
+exact object selection (71%). Cleaning itself takes a single action at the sink
+basin, and many Clean targets are kitchen utensils with similar names, such
+as knife and butter knife or spoon and ladle, so selecting the correct
+object matters more than the cleaning step. Heat tasks require operating the
+microwave, the most involved appliance interaction among the six task types,
+and select fixture interaction more often than any other task
+type (23%). Cool tasks use the fridge, which needs simpler interaction, and
+are routed mainly to systematic receptacle search (61%). Look
+tasks require finding an object and then turning on a desk lamp, and are split
+between systematic receptacle search (45%) and
+exact object selection (48%). Goal decomposition
+and destination delivery are not selected: ALFWorld tasks follow short fixed templates that need no further
+decomposition, and the final placement step rarely fails. Because TalentRL
+already succeeds on 139 of the 140 seen games, these distributions show the
+learned routing preference rather than evidence that another talent would
+fail on the same task.
+WebShop.
+WebShop talents correspond to product domains, so the selection follows the
+category of the requested product, and the distribution mainly reflects the
+composition of the 500 test goals. All 322 goals routed to apparel request
+clothing items, such as shirts, hoodies, dresses, and activewear. Home decor
+receives furniture, window coverings, and bedding (76 goals), and footwear
+receives shoes, boots, and sandals (65 goals). The 31 goals routed to generic
+matching fall outside the four specific domains: about 17 request
+electronics, such as cables, phone accessories, and storage devices, about 9
+request food, and the rest are mostly beauty products. The personal care
+talent is defined narrowly around personal-care items and travel
+containers, and is selected for only 6 skincare, hair-removal, and
+hair-growth goals; similar beauty goals are sometimes routed to
+generic matching instead. Success rates range from 61.5% for footwear to 83.9%
+for apparel. Footwear goals are the hardest because they require selecting
+exact size and color variants, and a single wrong option prevents a full
+match.
+Appendix C Search7 SFT data construction
+This section details the Search7 construction in Section 3.3;
+the interactive-task SFT stages are described in
+Appendix A.
+We start from the SkillRL Search SFT split, group its step-level rows by
+question, and reconstruct task trajectories. For each task 3.3, we compute
+Each accepted paired trajectory yields a talent-selection row and one
+ReAct row for every search or answer action. The routing target contains a
+task-grounded rationale in <think> and the selected talent identifier
+in <talent>. Skills are
+selected by the same talent-conditioned similarity retriever used at
+inference and therefore require no policy target. The ReAct targets preserve
+the accepted talent-conditioned rollout rather than the original SkillRL
+actions. Tasks without a positive talent do not produce routing-aware rows.
+Original SkillRL rows for the source tasks are retained as replay, and
+the two sources are concatenated without enforcing a fixed ratio.
+Training and validation are separated by a deterministic task hash, ensuring
+that no task appears in both partitions. The final Search7 evaluation sets are
+not used to construct routing targets. We initialize from the base instruction
+model and run two epochs of full-parameter, response-only SFT with a low
+learning rate. Prompt tokens and injected skill context are excluded from the
+loss. Replay rows retain the original search protocol without adding a
+talent-selection target.
+Appendix D Matched-intervention RL details
+The RL source row contains the task prompt and benchmark metadata. For each
+task, the system creates an anchor rollout, matched no-skill,
+reduced-context, and no-prior controls, and ordinary policy rollouts.
+Retrieved observations, talent guidance, and injected skills are environment
+context and are masked out of the policy loss.
+D.1 Anchor and control rollouts
+The anchor uses the policy-selected talent, its guidance, and five
+talent-conditioned skills. The no-skill control retains the talent
+and guidance but withholds skills. The reduced-context control (14. Only the anchor’s routing response,
+including both its rationale and talent identifier, receives the routing
+advantage; ordinary rollouts’ routing tokens have zero surrogate advantage.
+Execution tokens in the anchor and ordinary rollouts receive the
+group-relative advantage computed from those rollouts only, excluding
+the matched controls.
+D.2 Reward and credit details
+The return is the task score alone, with no additional reward shaping.
+Talent routing credit averages three signed, dead-zoned return differences,
+namely the anchor return minus the no-skill, reduced-context, and no-prior
+control returns. Following Equation 13, we multiply
+this average by 15; the reference policy is
+initialized from the SFT checkpoint and frozen throughout RL.
+The intervention contrasts are auxiliary routing-utility signals rather
+than unbiased estimators of the original episodic-return advantage.

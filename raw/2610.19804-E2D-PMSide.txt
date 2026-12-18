@@ -1,0 +1,871 @@
+Efficient contextual partial monitoring with general function approximation
+Kapilan Balagopalan
+Hao Qin
+Affiliation: Department of Computer Science
+Affiliation: University of Arizona
+Affiliation: Tucson, AZ, USA
+Affiliation: {kapilanbgp, hqin}@arizona.edu
+Kwang-Sung Jun
+Affiliation: Graduate School of Artificial Intelligence
+Affiliation: POSTECH
+Affiliation: Pohang, South Korea
+Email: kwangsungjun@gmail.com
+Chicheng Zhang
+Affiliation: Department of Computer Science
+Affiliation: University of Arizona
+Affiliation: Tucson, AZ, USA
+Email: chichengz@arizona.edu
+Abstract
+We study finite stochastic partial monitoring (PM) games with side information, a paradigm of sequential learning with partial feedback.
+On each round Foster et al. (2021) to design E2D.PMSide, a computationally-efficient framework for contextual partial monitoring, which uses an online regression oracle to efficiently estimate the outcome distributions based on historical (context, action, feedback symbol) tuples. Since the exploration rule given by the original E2D algorithm is intractable to compute, we propose two computationally-efficient exploration rules that achieve optimal regret orders in (Foster & Rakhlin, 2020) which was previously only known to be effective in the bandit setting. We show that a variant of E2D.PMSide named OE2D.PMSide can be combined with offline regression oracles to give an efficient algorithm with optimal regret when the contexts are drawn independently from a fixed distribution. We evaluate our algorithm on a synthetic label-efficient prediction game and an LLM routing task, in which a learner decides from prompt, uncertainty and internal state features whether to escalate a query from a weak model to a strong one. We show that our method has superior performance than prior approaches.
+1 Introduction
+The contextual stochastic partial monitoring problem (Bartók & Szepesvári, 2012) is an online learning problem where the learner repeatedly takes actions so as to minimize its loss based on the environment’s partial feedback.
+At the beginning of the game,
+the learner and the environment are given
+a pair loss matrix feedback matrix
+Contextual stochastic partial monitoring has many applications, such as learning from one-sided feedback (Helmbold et al., 2000; Sculley, 2007),
+dynamic pricing (Kleinberg & Leighton, 2003), data procurement in crowdsourcing (Singla et al., 2014), and label-efficient prediction (Helmbold et al., 1997). Below we give two examples:
+Example 1: LLM routing.
+Modern Large language models (LLM)-based question-answering service optimizes its cost-efficiency by operating in a hybrid mode (Ong et al., 2025; Chen et al., 2023; An et al., 2026; Li et al., 2026)
+: it keeps two LLMs – one weak but cheap and one strong but expensive; and given a prompt, it judiciously decides which LLMs to route the prompt to, obtaining its response.
+At time step
+This game was also referred to as the Apple Tasting game Helmbold et al. (2000) in earlier works.
+Example 2: contextual label efficient prediction game (Lattimore & Szepesvári, 2020; Helmbold et al., 1997).
+Suppose we would like to learn a spam filter online, which predicts whether an email is spam (
+Depending on the feedback structure, finite stochastic partial-monitoring games are classified into four categories (classification theorem): trivial, easy, hard, and hopeless games (Bartók et al., 2011; Lattimore & Szepesvári, 2020).
+In hopeless games, the feedback is too uninformative to support meaningful learning, and the regret might grow linearly with the time horizon (
+Related work: partial monitoring with side information.
+We adopt the contextual partial monitoring setting of
+Bartók et al. (2012a); Heuillet et al. (2024), and use the terms contextual partial
+monitoring and partial monitoring with side information interchangeably for it. The classification of
+easy and hard games established for finite stochastic non-contextual partial monitoring
+(Bartók et al., 2011; Lattimore & Szepesvári, 2020) extends to this setting, at least in the minimax regret’s dependence on Bartók et al. (2011) transfer immediately, since a non-contextual game can be viewed as a contextual game with a dummy context.
+Second, for the upper bounds, Foster et al. (2022) shows the equivalence between the Decision-Estimation Coefficient Foster et al. (2021) and the exploration-by-optimization (ExO) objective of
+Lattimore & Szepesvári (2020), which implies that the contextual version of the Estimation-to-Decision algorithm (Foster et al., 2021, Section 8) achieve regrets that match optimal rates given by ExO. These optimal statistical guarantees come at a computational cost, however: the algorithm attaining them selects each action
+distribution by solving a minimax problem at every round, which is not known to be tractable (see Section 2.3 for further discussion). Furthermore, our work is closely related to Lattimore & Szepesvári (2019); Lattimore & Szepesvári (2020); Lattimore (2022); Lattimore & Gyorgy (2021) and Foster et al. (2022). A detailed discussion is deferred to Appendix A.
+Meanwhile, computationally efficient algorithms have been proposed for contextual stochastic partial monitoring, by imposing strong assumptions on the function class that models the true outcome distribution Bartók et al. (2012a) proposed CBPSide, a deterministic algorithm based on
+confidence intervals that extends UCB-style methods from the bandit setting; it applies only to easy games,
+where it achieves Heuillet et al. (2024) later introduced CBPSide∗ and its randomized
+counterpart RandCBPSide∗, which cover both classes, attaining Kirschner et al. (2023) studies the linear partial monitoring and its contextual extension, which generalizes contextual finite partial monitoring; however, they require that the mappings from (context, action) to the expected reward and the signal feedback to be (context-independent) linear functions.
+This motivates the question that drives our work: are there computationally efficient algorithms for contextual
+partial monitoring that support general function approximation and attain the optimal rates? In this paper, we answer this question
+affirmatively. Specifically, we make the following contributions:
+Contributions.
+(1) we propose an algorithmic framework E2D.PMSide that reduces stochastic contextual partial monitoring to online regression. It is based on the E2D (Estimation to Decision) framework (Foster et al., 2021), where the algorithm aims at finding an exploration distribution that certifies a low Decision-Estimation Coefficient (See Section 2.3 for its definition);
+our key observation is that this can be done by optimizing a surrogate objective that trades off between greediness and coverage, which paves the way for the design of efficient algorithms for contextual partial monitoring.
+(2) Based on the above relaxed objective, we instantiate E2D.PMSide in the globally observable and locally observable games to obtain -Greedy.PMSide and SquareCB.PMSide algorithms respectively, achieving regret of optimal order in computationally efficient contextual partial monitoring algorithms with general function approximation.
+(3) When the contexts are iid, we propose a variant of E2D.PMSide named OE2D.PMSide, which is an efficient stochastic contextual partial monitoring algorithm based on offline regressions, a computational primitive that can admit simpler implementations in practice.
+(4) We evaluate SquareCB.PMSide in two contextual partial monitoring tasks: label-efficient prediction and LLM routing, and show that it outperforms several baselines.
+2 Preliminaries
+Basic Notation.
+We write
+Signal matrix. (Komiyama et al. (2015))
+Given a feedback matrix signal matrix of
+action
+Assumption 2.1 (Realizability).
+The model class
+2.1 Structure of partial monitoring games
+We now review some basic structures of partial monitoring games revealed in prior works.
+Definition 2.1 (Cell decomposition, Bartók et al. (2012b)).
+The cell
+Neighborhood graph (Lattimore & Szepesvári, 2020).
+Cells that meet in a face of dimension Pareto optimal when its cell is
+full dimensional, degenerate when
+dominated when
+non-degenerate, and
+two actions are duplicates when their loss rows coincide, neighbors when their cells meet in a face of the largest dimension short
+of coincidence, neighborhood graph of
+2.2 Observability
+In partial-monitoring games, the learner observes feedback rather than the losses or rewards associated with its actions. Therefore, a central challenge is to infer (differences of) losses of actions from the observed feedback symbol. Whether this is possible depends on the interplay between the loss matrix and the feedback matrix.
+Definition 2.2 (Global observability, adapted from Bartók et al. (2012b) and Lattimore & Szepesvári (2020)).
+A partial monitoring game is globally observable if, for every pair of actions
+witness function
+Definition 2.3 (Local observability, Lattimore & Szepesvári (2020)).
+A globally observable, non-degenerate partial monitoring game is locally observable if for every edge
+2.2 may be
+chosen to be supported only on the endpoints, that is
+By definition, every locally observable game is a globally observable game. Under global observability, the loss difference
+Assumption 2.2 (Global observability and non-degeneracy; Lattimore & Szepesvári (2020)).
+We assume that the partial-monitoring game
+For simplicity, we maintain this
+assumption throughout the remainder of the analysis, following Lattimore & Szepesvári (2020). We discuss
+implications of non-degeneracy and possible relaxations in Appendix C.4.
+2.3 The E2D meta-algorithm for interactive decision making
+Foster et al. (2021) proposes E2D (Estimation-to-Decision), a meta-algorithm for interactive decision making,
+which reduces interactive decision making to online estimation. The E2D meta-algorithm yielded many practical algorithms for decision making, especially for contextual bandit problems (Foster & Rakhlin, 2020; Zhu et al., 2022; Zhu & Mineiro, 2022; Zhang et al., 2023, e.g.,). In a nutshell, at each round, it calls an online model estimation oracle to obtain an estimated model
+(1)
+where (Foster et al., 2021), denoted as
+Definition 2.4.
+An online outcome estimation oracle
+where a Hellinger regret bound of
+(2)
+is at most
+We note that instead of requiring 2.4 only requires their associated feedback distributions to be close on average. This is reasonable since we can only use the feedback B gives two concrete examples of the online outcome estimation oracle. For example, For finite (Vovk, 1995) attains
+which translates to (Foster et al., 2021).
+However, a key drawback of the naive E2D algorithm is that directly solving the minimax optimization problem (Equation 1) is computationally intractable: although the objective is linear in Foster et al. (2021) that as long as distribution certifies a small value of Equation 1), i.e., it achieves a small
+3 Efficient algorithm for contextual partial monitoring
+In this section we present E2D.PMSide (Estimation-to-Decision for Partial Monitoring with Side information, Algorithm 1), which can be viewed as a specialization of the E2D meta-algorithm. At every round E2D.PMSide obtains an outcome distribution estimate 4) from an online outcome estimation oracle with Hellinger regret guarantee. Then it uses 5). The choice of coverage term (which we will define shortly) that measures the amenability of using feedback from following
+Definition 3.1 (Coverage).
+We define the coverage of action distribution
+(with convention
+To make sense of this definition it may be helpful to think about the following hypothetical offline policy evaluation problem in non-contextual stochastic partial monitoring: suppose the outcome distribution
+Our coverage in the above definition bears some similarities with the coverage defined in the contextual bandit setting by
+Qin & Zhang (2026b), but is different in two important ways: (1) here, the numerator and the denominator are with respect to the loss matrix (evaluation error) and the signal matrix (information gain), respectively, where in the bandit setting they are defined both using the loss function; (2) it is well-known that for some globally observable partial monitoring problems the absolute value of a loss of an action is not identifiable (Lattimore & Szepesvári, 2020, Example 37.9), and only loss differences between action pairs is identifiable; thus, the numerator in the coverage measures the difference of losses of two policies. Our coverage also shares some similarities with global and local alignment constants of (Kirschner et al., 2023, Eqs. (15), (16)), whose numerator
+We now present the regret guarantee of E2D.PMSide:
+Theorem 3.1 (Regret of E2D.PMSide).
+Suppose
+Its proof is deferred to Appendix C.1. In a nutshell, our theorem follows from the meta-regret theorem of Foster et al. (2021): as long as all action distributions 3)
+; and ideally, we should choose exploration distribution
+Unfortunately, finding approximately minimize E2D.PMSide.
+3.1 Efficient algorithm for globally observable games
+We show that in the globally observable setting -Greedy.PMSide (Alg. 2), yields a policy E2D.PMSide. -Greedy.PMSide identifies the empirical best action 4) and assigns it probability 5).
+Lemma 3.1 (Guarantee for Alg. 2 for globally observable games).
+Let 2.2, and set
+Thus, for
+every 2 outputs
+Proof is deferred to Appendix C.2. Furthermore, by combining Theorem 3.1 and Lemma 3.1, our algorithm achieves the following minimax rate for globally observable games.
+Corollary 1 (Regret of E2D.PMSide for globally observable games).
+Suppose E2D.PMSide run with Alg 2 as the exploration rule
+satisfies,
+In the setting when (Hazan et al., 2007), which has E2D.PMSide has a regret of (Bartók et al., 2011) with a simple computationally efficient approach.
+3.2 Efficient algorithm for locally observable games
+In the locally observable setting, we aim to give an efficient exploration rule that finds E2D.PMSide.
+Under global observability, to estimate the loss difference between two actions 2.2),
+so recovering the difference between a single pair of actions can require playing all 2 mixes with the uniform distribution over
+neighboring Pareto
+optimal actions can be expressed using the feedback of those two actions alone (Definition 2.3), and the difference between an
+arbitrary pair of Pareto optimal actions is then recovered by chaining such local relations along a path
+joining them in the neighborhood graph, so that only the actions encountered along that path need be played. Perhaps surprisingly, we show that Inverse Gap Weighting, an exploration rule that was previously known to be effective for exploration in contextual bandits (SquareCB.PMSide, Alg. 3), yields a optimal-regret algorithm here without modification.
+Lemma 3.2 (Guarantee for Alg. 3 for locally observable games).
+Let 2.3. For
+every 3 run with
+Proof is deferred to Appendix C.3.
+Furthermore, by combining Theorem 3.1 and Lemma 3.2, we can achieve the following minimax rate for locally observable games.
+Corollary 2 (Regret of E2D.PMSide for locally observable games).
+Suppose 2.2 hold, and suppose in addition that the game is locally
+observable. Then, for any E2D.PMSide run with Alg. 3 as the exploration rule (with
+For finite (Hazan et al., 2007) gives
+3.2, which hinges on a sparse relaxation of the objective
+3.2.1 Sparse relaxation of
+We aim to find tractable relaxations of 1) such that, there is a unique directed
+Lemma 3.3.
+Let 2.3.
+Let
+(3)
+Proof is deferred to Appendix C.3. Above result is true for any in-tree with an arbitrary root. However, in general, we do not want the paths to be arbitrary: for a “bad” action C.1 for formal definition), so that estimated loss decreases along every path toward the root and,
+in particular, the empirical best action sits at the root.
+With this choice of SquareCB.PMSide is monotonically decreasing of in the loss, the coverage term is upper bounded by
+Offline oracle-efficient algorithms
+In Appendix D, we present a close variant of E2D.PMSide, namely OE2D.PMSide (Offline Estimation to Decisions for Partial Monitoring with Side Information), that efficiently reduces contextual partial monitoring to offline estimation. Our OE2D.PMSide generalizes FALCON (Simchi-Levi & Xu, 2022) and its linear version (Xu & Zeevi, 2020).
+Similar to E2D.PMSide, OE2D.PMSide has two versions, one that employs Alg. 2 for the globally observable setting, the other employs Alg. 3 for the locally observable setting, which enjoys E2D.PMSide that makes OE2D.PMSide only makes
+4 Empirical studies
+We evaluate SquareCB.PMSide in two settings we discussed in Section 1 (Examples 1 & 2): LLM routing and contextual label-efficient prediction game.
+LLM routing.
+We evaluate the routing problem on a cached version of the BoolQ benchmark containing Qwen2.5-0.5B-Instruct as the weak model and Llama-2-13B-Chat as the strong model. The routing outcome records whether their cached responses disagree. Each prompt is represented by a
+We compare linear-logistic CBPSide (Bartók et al., 2012a; An et al., 2026), SquareCB.PMSide (ours), ETC
+(Explore-Then-Commit, adapted for apple tasting) (Garivier et al., 2016) with both linear logistic regression
+and a nonlinear (Grant & Leslie, 2021), and a random baseline. We consider nine values of Figure 2(a) reports the
+mean realized total cost.
+For each value of SquareCB.PMSide variants, the initial exploration budget Appendix E.
+Across the evaluated loss settings, both the linear-logistic and nonlinear HGB instantiations of SquareCB.PMSide achieve lower mean realized total cost than CBPSide, while the nonlinear HGB variant also outperforms PG-TS. These results illustrate a practical advantage of the oracle-efficient SquareCB.PMSide formulation: it can incorporate flexible nonlinear prediction models without modifying the surrounding routing policy. Furthermore, generally ETC is expected to perform worse due to 2(a).
+Contextual label-efficient prediction.
+We conduct an analogous study for the contextual label-efficient prediction game. Local observability requires the expert-query cost to satisfy (Heuillet et al., 2024). We generate the data synthetically from a linear logistic model with 10-dimensional context vectors. Further, details are provided in Appendix E. Our method consistently outperforms ETC and CBPSide across the evaluated settings and remains competitive with RandCBPSide, outperforming it for some of the expert-query costs. Moreover, RandCBPSide requires comparatively expensive confidence-width calculations, whereas our method is computationally cheaper. See Figure 2(b).
+5 Conclusion and future work
+Our work gives the first efficient algorithms for stochastic contextual partial monitoring with optimal regret with general function approximation.
+Experiments on LLM routing and a modified label-efficient game support these guarantees. Our analysis is restricted to non-degenerate games. Lemma G.3, which underlies the SquareCB.PMSide might work for degenerate games as well with minor modification. However, their analysis need a careful approach which is left to future work. Another interesting question is, can our algorithm be generalized to the setting when the loss matrix and the feedback matrix is context-dependent? This seems practically relevant for e.g. LLM routing applications, since the cost of wrongly following the weak model may depend on the importance of the prompt. Furthermore, extending our work to contextual linear partial monitoring (Kirschner et al., 2023) and contextual partial monitoring with infinite outcomes (Lattimore, 2022) are also interesting future directions.
+AI use statement
+In this work, we used generative AI tools for coding for experiments, writing those experiment details and polishing the writing. We did reviewed those coding implementation for correctness.
+We have not used generative AI tools for writing proof or related works,
+and the rest of the required disclosure tasks are not applicable to this work. We have reviewed all AI-assisted work. We take responsibility for the final content of this work,
+including text, claims or artifacts produced with the aid of generative AI.
+Ethics statement
+This work develops learning algorithms for routing queries among large language models. Such methods may reduce inference costs and computational resource consumption while improving access to capable models. However, routing decisions may propagate or amplify biases present in the underlying models and data, potentially producing unequal performance across demographic groups, languages, or application domains. Furthermore, queries may contain sensitive information, particularly when routed to externally hosted models. Our methods optimize a specified performance objective and do not independently guarantee fairness, privacy, reliability, or safety. Practical deployments should therefore incorporate appropriate data protection, subgroup evaluation, human oversight, and fallback mechanisms.
+Reproducibility statement
+We provide complete definitions, assumptions, algorithm descriptions, and regret analyses in the main paper and appendices. The experimental section reports the datasets, preprocessing procedures, model configurations, baselines, evaluation metrics, and hyperparameters used in our study. We will release the implementation, experiment configurations, and evaluation scripts later to facilitate reproduction of our results, subject to the licenses and access conditions of the underlying datasets and language models. We also report results across multiple random seeds to account for experimental variability.
+Acknowledgments
+This work was partly supported by the National Research Foundation of Korea (NRF) grant funded by the Korean government (MSIT) in 2026 (Grant No. RS-2026-25612350, Project Title: Development of an End-to-End Design and Validation Framework for Mathematically Principled Next-Generation AI Architectures and Learning Algorithms, contribution 45%).
+This work was partly supported by Institute of Information & communications Technology Planning & Evaluation (IITP) grant funded by the Korea government(MSIT) (RS-2019-II191906, Artificial Intelligence Graduate School Program(POSTECH), contribution 5%; RS-2026-25616313, AI Star Fellowship(POSTECH, Interdisciplinary Program), contribution 50%).
+This work was supported in part by the National Science Foundation under grant CCF-2327013, IIS-2440266 (CAREER) and Meta Platforms, Inc.
+References
+Agarwal et al. (2020)
+Alekh Agarwal, Sham Kakade, Akshay Krishnamurthy, and Wen Sun.
+Flambe: Structural complexity and representation learning of low rank
+mdps.
+Advances in neural information processing systems,
+33:20095–20107, 2020.
+An et al. (2026)
+Byeongwoo An, Kapilan Balagopalan, Hyowon Wi, Sehwa Jeong, Jiun Jeong,
+Kyoungseok Jang, Noseong Park, Gi-Soo Kim, and Kwang-Sung Jun.
+Efficient algorithms for contextual apple tasting with log-loss.
+In ICML 2026 DEMO workshop, 2026.
+Auer et al. (2003)
+Peter Auer, Nicolò Cesa-Bianchi, Yoav Freund, and Robert E Schapire.
+The Nonstochastic Multiarmed Bandit Problem.
+SIAM J. Comput., 32(1):48–77, jan 2003.
+ISSN 0097-5397.
+doi: 10.1137/S0097539701398375.
+Bartók & Szepesvári (2012)
+Gábor Bartók and Csaba Szepesvári.
+Partial monitoring with side information.
+In International Conference on Algorithmic Learning Theory,
+pp.  305–319. Springer, 2012.
+Bartók et al. (2012a)
+Gábor Bartók et al.
+Partial monitoring with side information.
+In In Proc. ALT, 2012a.
+Bartók et al. (2012b)
+Gábor Bartók et al.
+An adaptive algorithm for finite stochastic partial monitoring.
+In Proc. ICML, 2012b.
+Bartók et al. (2011)
+Gábor Bartók, Dávid Pál, and Csaba Szepesvári.
+Minimax regret of finite partial-monitoring games in stochastic
+environments.
+In Sham M. Kakade and Ulrike von Luxburg (eds.), Proceedings of
+the 24th Annual Conference on Learning Theory, volume 19 of
+Proceedings of Machine Learning Research, pp.  133–154, Budapest,
+Hungary, 09–11 Jun 2011. PMLR.
+URL https://proceedings.mlr.press/v19/bartok11a.html.
+Chen et al. (2023)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+Frugalgpt: How to use large language models while reducing cost and
+improving performance.
+arXiv preprint arXiv:2305.05176, 2023.
+Foster & Rakhlin (2020)
+Dylan J Foster and Alexander Rakhlin.
+Beyond UCB: Optimal and efficient contextual bandits with regression
+oracles.
+Proceedings of the International Conference on Machine Learning
+(ICML), 2020.
+Foster et al. (2021)
+Dylan J Foster, Sham M Kakade, Jian Qian, and Alexander Rakhlin.
+The Statistical Complexity of Interactive Decision Making.
+CoRR, abs/2112.1, 2021.
+Foster et al. (2022)
+Dylan J Foster, Alexander Rakhlin, Ayush Sekhari, and Karthik Sridharan.
+On the complexity of adversarial decision making.
+Advances in Neural Information Processing Systems,
+35:35404–35417, 2022.
+Garivier et al. (2016)
+Aurélien Garivier, Tor Lattimore, and Emilie Kaufmann.
+On explore-then-commit strategies.
+In Advances in Neural Information Processing Systems,
+volume 29, pp.  784–792. Curran Associates, Inc., 2016.
+Grant & Leslie (2021)
+James A Grant and David S Leslie.
+Apple tasting revisited: Bayesian approaches to partially monitored
+online binary classification.
+arXiv preprint arXiv:2109.14412, 2021.
+Hazan et al. (2007)
+Elad Hazan, Amit Agarwal, and Satyen Kale.
+Logarithmic Regret Algorithms for Online Convex Optimization.
+Mach. Learn., 69(2-3):169–192, 2007.
+Helmbold et al. (1997)
+David Helmbold et al.
+Some label efficient learning results.
+In In Proc. CoLT, 1997.
+Helmbold et al. (2000)
+David P Helmbold, Nicholas Littlestone, and Philip M Long.
+Apple tasting.
+Information and Computation, 161(2):85–139, 2000.
+Heuillet et al. (2024)
+Maxime Heuillet, Ola Ahmad, and Audrey Durand.
+Randomized confidence bounds for stochastic partial monitoring, 2024.
+Kirschner et al. (2023)
+Johannes Kirschner, Tor Lattimore, and Andreas Krause.
+Linear partial monitoring for sequential decision-making: Algorithms,
+regret bounds and applications.
+JMLR, 2023.
+Kleinberg & Leighton (2003)
+Robert Kleinberg and Tom Leighton.
+The value of knowing a demand curve: Bounds on regret for online
+posted-price auctions.
+In 44th Annual IEEE Symposium on Foundations of Computer
+Science, 2003. Proceedings., pp.  594–605. IEEE, 2003.
+Komiyama et al. (2015)
+Junpei Komiyama, Junya Honda, Hisashi Kashima, and Hiroshi Nakagawa.
+Regret lower bound and optimal algorithm in dueling bandit problem.
+In Conference on learning theory, pp.  1141–1154. PMLR,
+2015.
+Lattimore (2022)
+Tor Lattimore.
+Minimax regret for partial monitoring: Infinite outcomes and
+rustichini’s regret.
+In Conference on Learning Theory, pp.  1547–1575. PMLR,
+2022.
+Lattimore & Gyorgy (2021)
+Tor Lattimore and Andras Gyorgy.
+Mirror descent and the information ratio.
+In Conference on Learning Theory, pp.  2965–2992. PMLR,
+2021.
+Lattimore & Szepesvári (2019)
+Tor Lattimore and Csaba Szepesvári.
+An information-theoretic approach to minimax regret in partial
+monitoring.
+In Conference on Learning Theory, pp.  2111–2139. PMLR,
+2019.
+Lattimore & Szepesvári (2020)
+Tor Lattimore and Csaba Szepesvári.
+Exploration by optimisation in partial monitoring.
+In Conference on Learning Theory, pp.  2488–2515. PMLR,
+2020.
+Lattimore & Szepesvári (2020)
+Tor Lattimore and Csaba Szepesvári.
+Bandit Algorithms.
+Cambridge University Press, 2020.
+Levin & Peres (2017)
+David A Levin and Yuval Peres.
+Markov Chains and Mixing Times.
+American Mathematical Society, Providence, RI, 2 edition, 2017.
+ISBN 978-1-4704-2962-1.
+Li et al. (2026)
+Yubo Li, Yidi Miao, Ramayya Krishnan, and Rema Padman.
+Jev-as-a-judge: Accept when confident, escalate when unsure.
+arXiv preprint arXiv:2609.26550, 2026.
+Ong et al. (2025)
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E
+Gonzalez, M Kadous, and Ion Stoica.
+Routellm: Learning to route llms from preference data.
+In Y. Yue, A. Garg, N. Peng, F. Sha, and R. Yu (eds.),
+International Conference on Learning Representations, volume 2025,
+pp.  34433–34448, 2025.
+URL
+https://proceedings.iclr.cc/paper_files/paper/2025/file/5503a7c69d48a2f86fc00b3dc09de686-Paper-Conference.pdf.
+Qin & Zhang (2026a)
+Hao Qin and Chicheng Zhang.
+Optimal and efficient contextual combinatorial semi-bandits with
+general function approximation, 2026a.
+URL https://arxiv.org/abs/2607.13686.
+Qin & Zhang (2026b)
+Hao Qin and Chicheng Zhang.
+Taming the monster every context: Complexity measure and unified
+framework for offline-oracle efficient contextual bandits,
+2026b.
+URL https://arxiv.org/abs/2602.09456.
+Sculley (2007)
+David Sculley.
+Practical learning from one-sided feedback.
+In Proceedings of the 13th ACM SIGKDD international conference
+on Knowledge discovery and data mining, pp.  609–618, 2007.
+Simchi-Levi & Xu (2022)
+David Simchi-Levi and Yunzong Xu.
+Bypassing the monster: A faster and simpler optimal algorithm for
+contextual bandits under realizability.
+Mathematics of Operations Research, 47(3):1904–1931, 2022.
+Singla et al. (2014)
+Adish Singla, Ian Lienert, Gábor Bartók, and Andreas Krause.
+Contextual procurement in online crowdsourcing markets.
+In Proceedings of the AAAI Conference on Human Computation and
+Crowdsourcing, volume 2, pp.  58–59, 2014.
+Tsybakov (2008)
+A. Tsybakov.
+Introduction to nonparametric estimation.
+In Springer Series in Statistics, 2008.
+URL https://api.semanticscholar.org/CorpusID:42933599.
+Vovk (1995)
+Vladimir G Vovk.
+A game of prediction with expert advice.
+In Proceedings of the eighth annual conference on Computational
+learning theory, pp.  51–60, 1995.
+Xu & Zeevi (2020)
+Yunbei Xu and Assaf Zeevi.
+Upper counterfactual confidence bounds: a new optimism principle for
+contextual bandits.
+arXiv preprint arXiv:2007.07876, 2020.
+Zhang et al. (2023)
+Mengxiao Zhang, Yuheng Zhang, Olga Vrousgou, Haipeng Luo, and Paul Mineiro.
+Practical contextual bandits with feedback graphs.
+Advances in Neural Information Processing Systems,
+36:30592–30617, 2023.
+Zhu & Mineiro (2022)
+Yinglun Zhu and Paul Mineiro.
+Contextual bandits with smooth regret: Efficient learning in
+continuous action spaces.
+In International Conference on Machine Learning, pp. 27574–27590. PMLR, 2022.
+Zhu et al. (2022)
+Yinglun Zhu, Dylan J Foster, John Langford, and Paul Mineiro.
+Contextual bandits with large action spaces: Made practical.
+In Proceedings of the International Conference on Machine
+Learning (ICML), pp.  27428–27453, 2022.
+Appendix
+Appendix A Appendix A Additional Discussions on Important Related Works . A
+A.1 A.1 Exploration-by-optimization (ExO) versus our approach. . A.1
+A.2 A.2 Relation to the decision-estimation coefficient . A.2
+Appendix B Appendix B Online and offline estimation oracles . B
+B.1 B.1 Online Oracles . B.1
+B.2 B.2 Offline estimation oracle . B.2
+Appendix C Appendix C Analysis of E2D.PMSide . C
+C.1 C.1 Proof of Theorem  . C.1
+C.2 C.2 Proofs for  (-Greedy.PMSide) . C.2
+C.3 C.3 Proofs for  (SquareCB.PMSide) . C.3
+Appendix D Appendix D Contextual partial monitoring: reduction to offline regression . D
+D.1 D.1 OE2D.PMSide . D.1
+D.2 D.2 Regret analysis . D.2
+Appendix E Appendix E Empirical studies . E
+Appendix F Appendix F Algorithm for  . F
+Appendix G Appendix G Auxiliary Lemmata . G
+Appendix A Additional Discussions on Important Related Works
+A.1 Exploration-by-optimization (ExO) versus our approach.
+Lattimore & Szepesvári [2020] propose the exploration-by-optimization (ExO) algorithm for adversarial
+non-contextual partial monitoring. They first form an exponentially weighted benchmark policy
+where Equation 10) obtained by solving Equation 4 at
+round [Auer et al., 2003] for adversarial bandits.
+They then improve this benchmark by solving
+(4)
+where
+We may write this equivalently, following the notation of Lattimore & Gyorgy [2021], as
+This step reallocates probability away from the benchmark policy and toward actions whose feedback is
+informative. Writing Equation 4, the analogue of our
+Lattimore & Szepesvári [2020] bound it for both locally and globally observable
+games without exhibiting an explicit or approximate solution to the optimization problem.
+They first restrict the class of estimators
+denote the unbiased estimators, for which
+and, since the bracketed expression is linear in
+(5)
+Equation 5 is concave in Equation 5, Sion’s minimax theorem permits
+exchanging the two operations. Writing
+To upper bound this expression, it now suffices to choose Lemma G.5 for a recap). The operator
+redistributes the benchmark policy
+In contrast, given an outcome distribution
+our exploration strategy approximately solves the following optimization problem:
+Given that for any C.1 implies that
+(6)
+Comparing Equation 5 with Equation 6, the two objectives share a shape: each
+consists of a greediness term of the form
+•
+First, in the minimax players: we minimize over exploration policies against a maximizing comparator policy
+Equation 5 minimizes against a maximizing adversarial outcome distribution
+•
+Second, in the form of the coverage term. The one in Equation 5 is exponential,
+Lattimore & Szepesvári [2020] relax it to
+•
+Third, in what the analysis delivers. ExO is tractable but gives no explicit exploration policy SquareCB.PMSide certifies a small value of
+We also refer the reader to Table 1 for a summary.
+A.2 Relation to the decision-estimation coefficient
+The decision-estimation coefficient (DEC) was introduced by Foster et al. [2021] as a complexity
+measure for stochastic sequential decision making. Foster et al. [2022] extend it to the adversarial
+setting, showing that the DEC applied to the convex hull of the model class characterizes the fundamental statistical complexity of that setting as well.
+On the algorithmic side they propose Lattimore & Szepesvári [2020]; Lattimore & Gyorgy [2021]. Whereas the
+original ExO gives in-expectation guarantees,
+Their analysis does not bound the Lattimore & Gyorgy [2021], and the
+Lattimore & Szepesvári [2019]; Lattimore & Gyorgy [2021]; Lattimore [2022] bound the regret for locally and
+globally observable games in terms of the generalized information ratio under the KL divergence, in agreement
+with the classification theorem [Bartók et al., 2011; Lattimore & Szepesvári, 2020], those bounds transfer to
+To summarize, Foster et al. [2022]’s result implicitly implies that the E2D algorithm Foster et al. [2021] has optimal order-in-2.3, the E2D algorithm may be computationally inefficient. Our paper addresses the computational challenge.
+For locally observable games we give
+a closed-form inverse-gap-weighting rule (SquareCB.PMSide), and for globally observable games a closed-form
+-Greedy.PMSide). Both extend to be compatible with offline estimation oracles, because the exploration term of
+our objective, the
+Appendix B Online and offline estimation oracles
+B.1 Online Oracles
+In this section, we provide examples for the online estimation oracles
+Lemma B.1 (Finite-class online Hellinger guarantee via Vovk’s algorithm).
+Suppose that the candidate conditional outcome-model class
+is finite and realizable, so that
+The contextual online estimation oracle can be instantiated by applying
+Vovk’s [Vovk, 1995] aggregating algorithm to the conditional outcome models in
+Proof.
+Define
+Hence,
+Specifically,
+Vovk’s algorithm calculate the
+Let,
+Then
+Estimate
+Let the corresponding
+Then Vovk’s algorithm guarantees,
+Then, by applying Lemma A.14 from Foster et al. [2021], the output estimator of Vovk’s aggregating algorithm
+(7)
+transforming this to our case, with probability at least
+Remark 1.
+Define filtration  as,
+Equation equation 7 also implies that, if  and  are  measurable, then with probability of at least ,
+∎
+Lemma B.2 (Infinite-class online Hellinger guarantee via contextual smoothed aggregation).
+Suppose that the candidate conditional outcome-model class is,
+is possibly infinite but has finite covering numbers under the uniform Hellinger metric and that the model is realizable
+Define
+Moreover, let us define an
+Furthermore, let
+Then there exists a contextual online estimation oracle
+The contextual online estimation oracle can be instantiated by applying
+an online aggregation algorithm Vovk [1995]; Foster et al. [2021] to a suitably discretized and smoothed
+approximation of the parameter space
+Proof.
+The regularity assumptions required in Assumption A.2 of Foster et al. [2021] are already satisfied by setting
+1.
+Number of possible outcome for a context is upper bounded by
+2.
+Smoothed Vovk’s algorithm calculate the
+then
+Estimate
+Hence,
+Then by applying Lemma A.16 from Foster et al. [2021], with probability of at least
+(8)
+Let
+Remark 2.
+Define filtration  as,
+Equation equation 7 also implies that, if  and  are  measurable, then with probability of at least ,
+∎
+B.2 Offline estimation oracle
+In this section, first we define offline estimation oracle and we provide examples for the offline estimation oracles
+Definition B.1 (Offline estimation oracle).
+An offline estimation oracle
+Assumption B.1 (Hellinger-closeness of the offline estimation oracle).
+For any
+where
+where
+Having established in Appendix B.1 the existence of online oracles with favorable
+guarantees for both finite and infinite model classes, we can always obtain offline oracles for both by
+online-to-batch conversion. Beyond this generic construction, we also show that the conditional
+maximum-likelihood estimator satisfies Assumption B.1 with a
+favorable bound
+Lemma B.3 (Existence of a contextual offline estimation oracle for a finite class).
+Suppose that the candidate conditional outcome-model class
+is finite and realizable, so that B.1
+is satisfied with
+The contextual offline estimation oracle can be instantiated using the
+conditional maximum-likelihood estimator
+Proof.
+Let
+(Where
+Hence,
+(for some distribution
+Define
+Furthermore, define
+Hence,
+Following the work of Agarwal et al. [2020] (section E)
+Therefore, let
+then,
+By Theorem 21 of Agarwal et al. [2020], this maximum likelihood solution, satisfies the following,
+Although Theorem 21 is stated in terms of squared total variation distance, Remark 23 observes that its proof directly establishes the corresponding squared-Hellinger bound.
+Therefore, in our case
+∎
+Appendix C Analysis of E2D.PMSide
+C.1 Proof of Theorem 3.1
+Theorem 3.1 (Regret of E2D.PMSide).
+Suppose
+Proof.
+Let
+(The best policy for context
+Therefore,
+(AM-GM)
+Therefore the regret can be bounded as,
+Hence, with probability of at least
+∎
+Moreover,
+Remark 3 (DEC bound).
+For all ,
+Proof.
+∎
+C.2 Proofs for Algorithm 2 (-Greedy.PMSide)
+Recall that in partial monitoring the loss difference between two actions can be expressed in terms of the
+feedback from other actions (Definitions 2.2 and 2.3), though the two
+observability conditions supply that expression differently. The following lemma abstracts both constructions
+into a single reference witness
+Lemma C.1.
+Suppose there exists a reference witness function
+(9)
+where,
+Proof.
+First, since G.2), we have,
+Taking a weighted summation of Equation 9 over
+And thus,
+And therefore, exchanging the summation by moving
+The first inequality of the lemma now follows from the definition of coverage and Cauchy-Schwarz inequality.
+The second inequality follows from that
+∎
+In Lemma C.1 the indices
+Lemma 3.1 (Guarantee for Alg. 2 for globally observable games).
+Let 2.2, and set
+Thus, for
+every 2 outputs
+Proof.
+For globally observable games, we can construct reference witness function by simply setting, for all
+(for some reference action
+Hence, by Lemma C.1,
+This finishes the proof of the first part of the lemma.
+Let
+Set,
+so that
+(
+(by choosing
+This finishes the proof of the second part of the lemma.
+∎
+C.3 Proofs for Algorithm 3 (SquareCB.PMSide)
+We can choose a spanning in-tree over the neighborhood graph 1). Now, define witness reference function
+(10)
+where 2.3). Here it is noteworthy that, let
+(11)
+Therefore, the local observability condition induces a sparse
+(12)
+Hence, witness reference function C.1. Hence,
+Now we relax
+Lemma 3.3.
+Let 2.3.
+Let witness reference function. For all
+Proof.
+By Lemma C.1,
+This finishes the proof of the first inequality of the lemma.
+Furthermore, we have
+Let 2.3,
+(one vertex will be a part of maximum 2 edges in an in-tree path)
+This finishes the proof of the second inequality of the lemma.
+∎
+Above result is true for any in-tree with an arbitrary root. However, in general, we do not want the paths to be arbitrary: for a “bad” action
+1.
+We need to choose an in-tree
+2.
+We need to find a mechanism to allocate probability along this in-tree
+The best solution for 1) is an
+Definition C.1 ([Lattimore & Szepesvári, 2020]).
+Let
+Basically, an Lattimore & Szepesvári [2020] (Lemma 19).
+For 2), we observe that, inverse-gap-weighting (IGW), by construction, assigns probability in an increasing fashion toward the root. Now we provide the proof for Lemma 3.2.
+Lemma 3.2 (Guarantee for Alg. 3 for locally observable games).
+Let 2.3. For
+every 2 run with
+Proof.
+Recall that we define in Alg. 3 that,
+We choose
+By Lemma 3.3 we have,
+Since for every
+Moreover,
+In the above inequality, we use the observation that
+(
+Furthermore,
+Hence,
+Furthermore, revisiting Definition 2.3,
+By Lemma G.3, one can always find, a witness function such that,
+This completes the proof.
+∎
+C.4 Non-degeneracy assumption
+Definition 2.3 is applicable only when the game is non-degenerate. When there is degenerate action in
+Definition C.2 (Local observability, general form; Bartók et al. [2012b]).
+A globally observable partial monitoring game is locally observable if for every edge
+2.2 may be chosen supported on
+that is,
+The set
+Two parts of our development break under this more general condition. First, the exploration rule must assign
+probability to the degenerate actions as well, which requires a modification of SquareCB.PMSide. Second,
+Lemma G.3 no longer applies and must be replaced by Proposition 21 of Lattimore & Szepesvári [2020] (see Lemma G.4 for restatement), which introduces a exponential factor in SquareCB.PMSide continues to guarantee
+Appendix D Contextual partial monitoring: reduction to offline regression
+For definitions and examples of offline outcome estimation oracles, Please see Section B.2.
+D.1 OE2D.PMSide
+The bounds on 3.1) and for locally observable games
+(Lemma 3.2), under the exploration strategies -Greedy.PMSide and SquareCB.PMSide respectively, remain
+valid in the offline setting, since both hold for every
+What does not carry over is the regret decomposition of Theorem 3.1. Inspecting the guarantee of
+Assumption B.1, an offline oracle’s Hellinger bound makes two demands
+of the sampling policy: it must be held fixed over the rounds to which the bound is applied, and it must be the
+policy that collected the data from which
+The first is obtained by freezing the policy within each epoch (Line 8). The second is
+where coverage does the work. Because any two members of
+D.1 makes this precise.
+The DEC of Foster et al. [2021] lacks this property: its exploration term
+7–14), the estimation error
+for a given
+Now we present our algorithm OE2D.PMSide.
+Furthermore, we can employ Algorithm 2 for globally observable games, such that for
+every 2 outputs
+(Lemma 3.1)
+and for locally observable games, we can employ Algorithm 3, such that For
+every 2 run with
+(Lemma 3.2)
+So in both cases, we have algorithms to find policies that establishes an upper bound for our objective function. Let us denote it by
+(for globally observable games)
+(for locally observable games)
+Furthermore, within a single epoch
+So, we can always think that within an epoch, every
+D.2 Regret analysis
+Next, for readability and reduce the notations clutter we define the following,
+Definition D.1.
+Define:
+•
+•
+•
+•
+•
+•
+•
+•
+In all the above definitions, we might drop
+Next we present two important properties of our policies and estimators.
+Certification:
+This property is a direct consequence of our algorithms finding the policies which bounds our objective function by
+Hence,
+Since, this is true for all
+(certification)
+Off-policy evaluation (OPE):
+Lemma D.1 (Off-policy evaluation lemma).
+With all the definitions in Definition D.1,
+(Off-policy evaluation)
+Proof.
+(AM-GM)
+∎
+The second term is the generalization error of the offline oracle: B.1 (Hellinger boundedness)
+applies to it directly. This coupling between the
+estimate and the policy that produced it is what makes the offline analysis more delicate than the online one,
+where the estimator is updated as the data arrive.
+The first term involves no estimate at all:
+Now we present an abstract regret theorem about epoch-based offline oracle-efficient interactive learning algorithm from Qin & Zhang [2026a].
+Theorem D.1 (Generalization of regret concentration theorem from Qin & Zhang [2026a]).
+Let
+(C1)
+(certificate) for every
+(C2)
+(off-policy evaluation) for every
+Define
+Then, for every
+Consequently
+Proof is deferred to Appendix G.
+We can apply this theorem directly and obtain a per-context regret bound. Now we state the main theorem that bounds the regret with high probability for any epoch schedule.
+Theorem D.2 (Regret of OE2D.PMSide).
+Suppose OE2D.PMSide run with
+1.
+exploration rule Algorithm 2 for globally observable game (with
+2.
+exploration rule Algorithm 3 for locally observable game (with
+3.
+exploration parameters such that,
+satisfies,
+where,
+•
+•
+•
+Proof.
+From Theorem D.1, the regret per-context is bounded by,
+(
+Let us denote,
+Here, note that, even though the randomness w.r.t to contexts are removed,
+If the contexts are i.i.d such that,
+We know that, with probability of at least 1-
+Set
+∎
+The final regret depends on epoch schedule. We choose a doubling epoch schedule.
+Corollary 3.
+Suppose OE2D.PMSide run with,
+1.
+exploration rule Algorithm 2 for globally observable game (with ).
+2.
+exploration rule Algorithm 3 for locally observable game (with  and )
+3.
+doubling schedule, such that
+4.
+exploration parameters such that,
+5.
+with assumption  does not depend on . Generally this is the case.
+6.
+with
+satisfies the following guarantees,
+1.
+For globally observable games, with  for some constant ,
+2.
+For locally observable games, with  for some constant ,
+where,
+Proof.
+First of all, for doubling epoch schedule,
+For globally observable games,
+(for some constant
+set
+(Here we assume
+And for locally observable games,
+(for some constant
+set
+∎
+Appendix E Empirical studies
+Additional LLM-routing details.
+The cached BoolQ dataset contains Qwen2.5-0.5B-Instruct, used as the weak model, and Llama-2-13B-Chat, used as the strong reference model. The binary routing outcome indicates whether their cached responses disagree; BoolQ gold labels are not used as routing outcomes. Each prompt is represented by a CBPSide [Bartók et al., 2012a; An et al., 2026] uses a linear logistic disagreement model and the confidence radius
+where SquareCB.PMSide variants use lbfgs solver, and a weighted standardization step. The nonlinear variant uses scikit-learn’s histogram gradient-boosting (HGB) classifier with binary log loss, PG-TS [Grant & Leslie, 2021] uses a Bayesian logistic disagreement model with
+and performs
+Both ETC baselines [Garivier et al., 2016] use an initial exploration budget of
+Table 2 shows how SquareCB.PMSide policy. Figure 2(a) reports mean realized total cost with pointwise 4 report cumulative excess cost relative to a fixed five-fold cross-fitted HGB reference policy. These extend the results discussed in Section 4. Each reference probability is produced by an HGB model that excludes the evaluated example and is used only for evaluation, never as online feedback. Because multiplier selection and evaluation use the same permutations, all selected-policy results are interpreted as exploratory tuned comparisons.
+Observations
+From Figure 2(a), it is evident that, both the linear-logistic and nonlinear HGB instantiations of SquareCB.PMSide achieve lower mean realized total cost than CBPSide, while the nonlinear HGB variant also outperforms PG-TS. These results illustrate a practical advantage of the oracle-efficient SquareCB.PMSide formulation: it can incorporate flexible nonlinear prediction models without modifying the surrounding routing policy. Furthermore, generally ETC is expected to perform worse due to 4). Moreover, Figure 3 shows the trade-off between routing accuracy and the rate at which the
+strong model is invoked; algorithms achieving higher accuracy at a lower invocation rate are preferable.
+SquareCB.PMSide with the HGB model attains the best trade-off among the algorithms compared.
+Additional contextual label-efficient prediction experimental details.
+Contexts are drawn i.i.d. as 2. Furthermore, The random baseline instead routes each query to the strong model with a fixed
+probability, independent of context, swept over
+Observations
+Figure 2(b) shows total cost as a function of Figure 5 the learning curves for
+all compared algorithms across the full sweep. These extend the results discussed in Section 4.
+Appendix F Algorithm for
+Given a locally observable game
+The proof of such an Lattimore & Szepesvári [2020, Lemma 19].
+Appendix G Auxiliary Lemmata
+Lemma G.1 (Pareto optimal comparators suffice).
+For every
+Proof.
+A linear function on a simplex attains its minimum at a vertex, which gives the outer two equalities, so it
+suffices to show 2.1, and
+Theorem D.1 (Regret concentration generalized from Qin & Zhang [2026a]).
+Let
+(C1)
+(certificate) for every
+(C2)
+(off-policy evaluation) for every
+Define
+Then, for every
+(13)
+Consequently
+(14)
+Proof.
+We prove Eq. equation 13 by induction on 13 to hold at
+First, we establish that, for every
+That is, from (C1) for epoch
+Above statement is true for all
+(Low Regret (LR))
+Also,
+Hence,
+(Good Coverage (GC))
+Moreover,
+(
+(C2)
+( equation Good Coverage (GC))
+( equation 13 true for
+(
+(
+Hence
+(Step **)
+Furthermore,
+(
+(C2)
+( equation Good Coverage (GC))
+( equation 13 true for
+( equation 13 true for
+(
+(
+Hence,
+Finally, we prove the consequences. Apply (C1) at
+(equation Low Regret (LR))
+(By equation 13)
+Summing over epochs, we have
+(
+(By the closed form of
+which is Eq. equation 14.
+∎
+Lemma G.2.
+Let Hellinger distance, Kullback divergence, total variation distance and level-1 norm between
+and,
+Proof.
+( Tsybakov [2008], Lemma 2.3)
+and,
+( Tsybakov [2008], Lemma 2.5)
+Furthermore,
+(Levin & Peres [2017], Proposition 4.2 )
+∎
+Lemma G.3 (Local observability, Lattimore & Szepesvári [2020]).
+If
+In Lemma G.3, the assumption of non-degeneracy is important here for G.4 bounds
+Lemma G.4 (Lattimore & Szepesvári [2020]).
+Suppose that
+Furthermore,
+Lemma G.5 (Water-transfer operator adapted from Lattimore & Szepesvári [2020]).
+Suppose that
+(a)
+The expected loss does not increase:
+(b)
+Action probabilities are not too small:
+(c)
+Probabilities increase towards the root of the in-tree

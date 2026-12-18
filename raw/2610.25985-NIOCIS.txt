@@ -1,0 +1,1332 @@
+NIOCIS: Typed-Decision Next-Hop Routing
+with Node-Conditioned Option Spaces
+for Tool-Use Agents
+Jin Han
+Mingfeng Xin
+Affiliation: Feng Liang
+Jingtao Yu
+Affiliation: Independent Researcher
+Abstract
+Tool-use agents pay per decision: at each hop a language model re-reads the state
+and thinks for seconds, though its actions are finite and its decisions recur. We
+present NIOCIS, a routing layer that folds execution logs into a loop-collapsed action graph—forward
+action transitions plus explicit recovery back-edges—and answers one typed
+question: which declared option at a state, plus stop, does the fleet take
+next? A small model reads a calibrated distribution over them in one pass, generating
+no text. On 1,615 production security-operations episodes we measure what the layer
+replaces, returns and is bounded by. It replaces the per-decision deliberation:
+the typed encoder matches the logged next hop on 32.2% of the 3,875 held-out
+decisions (34.9% within the declared options) in 10 ms of encoder time (19.5 ms for the
+typed-choice form), against 2.2 s per LLM hop; two feature readouts on the same decisions
+reach 32.8% and 32.3%, an ordering the paired test does not resolve, so the typed layer is
+chosen for cost rather than for a separated accuracy lead.
+Tuning moves a language model: jpt-4b reaches 9.9% zero-shot and 31.9% fine-tuned, a
+gap an exact paired test does not resolve (returns little: the realised hop falls outside the declared options for 7.9%
+of decisions and outside the model’s top twenty for 9.3%, while the most confident
+15% holds 91.9% accuracy, a band three different confidence rules trace alike. And
+it is bounded: the state text binds accuracy, not the candidate count, the
+deliberation budget or the parameter count; node discovery saturates at the rate a
+zero-parameter occupancy null predicts, and on five public process logs a
+variable-order Markov table collects most of each margin over the majority baseline; a
+cross-trace leave-one-out test puts the released state’s ceiling at 25.6–44.9% as
+the state key grows more specific, repeated states disagreeing more often than they
+agree; and the option-space ablation attributes the gain to per-node candidate
+restriction (+3.5 points over a flat catalog) rather than graph traversal (zero within
+its interval). The claim is narrow: containment and a small high-precision band at
+millisecond cost; a gated self-evolution loop lifts every arm above its anchor yet ends
+below full supervision; a confidence-gated cascade loses agreement when the
+escalation arm is the zero-shot stand-in rather than the tuned model; and
+agreement past a third of the fleet needs a state carrying the plan and the
+observation, which the released records do not.
+1 Introduction
+LLM agents that call tools decide by inference. At every step of every task
+the model re-derives what it already decided last week for the same tool in
+the same situation: whether to search before reading, whether to write
+directly or route through approval, whether to retry or roll back. The
+latency of such a judgment is counted in seconds and its cost in thinking
+tokens (Cheng et al., 2026; Li et al., 2026a), even though the decision’s
+support is small—a closed set of declared next actions,
+median 46 per state here—and the
+deployment’s accumulated logs already contain the answer, thousands of times
+over.
+Three observations motivate NIOCIS. Execution logs converge.
+An internal deployment’s tools and action semantics are finite; as episodes
+accumulate, the action vocabulary saturates while
+the logs keep growing. Process mining has exploited this regularity for business
+event logs for two decades (van der Aalst, 2016; Leemans et al., 2013),
+and recent results compress agent-trace corpora into finite-state
+machines of 7–43 states (Cho et al., 2026); the complexity-vs-log-size reading we cite tracks only the state-count curve (§2). Also,
+typed decisions can be cheap. A decision model that answers exactly one of
+its caller’s declared options—reading a calibrated distribution from a
+single forward pass, with no generated text—decides in 30–65 ms (Cheng et al., 2026; Ren et al., 2026)
+at accuracy within a few points of LLM judges (Ren et al., 2026),
+and works as a first-tier agent decision layer that escalates on low
+confidence (Wu & Lim, 2026; Li et al., 2026c). And logs can train their
+own router: routing decisions, executions and outcomes form a data
+flywheel (Liu et al., 2026; NeoHorse Team et al., 2026), provided the update
+loop is gated against collapse (Nguyen et al., 2026b; Shang et al., 2026).
+NIOCIS composes these into one loop (Figure 1): (i) we induce
+a loop-collapsed action graph from episode logs—a directed graph of forward action
+transitions
+(self-loops aside) with recovery back-edges carrying rollbacks, backtracks
+and task redirects;
+(ii) we route with the typed-decision router whose option set is exactly
+the current node’s outgoing edges (plus stop), whose output is a calibrated distribution
+the caller can threshold, and whose uncertain cases escalate to the LLM;
+(iii) we self-evolve: each real episode becomes training data, updates
+pass a rollback gate and survive only with evidence, and any update that
+regresses beyond the gate tolerance (3). Our contributions are:
+•
+P1 The loop-collapsed action graph.
+We formalize induction from episode logs with explicit folding rules for
+loops and back-edges, and quantify the growth of the induced action graph (E1):
+transition discovery shows diminishing returns and loop-event rates reach
+a stable regime, while node-vocabulary convergence is not offered as an
+independent finding—a zero-parameter occupancy null already predicts it
+(§6).
+•
+P2 Typed-decision path routing. We define next-hop
+selection as a typed decision over a node-conditioned declared option space
+(the current node’s outgoing edges, plus stop) and implement it
+with one-pass feature-MLP readouts that reach 32.8% agreement with the
+deployed fleet’s own choices (35.6% within the declared space; the
+hidden-state probe variant gives up two points of masked accuracy and
+decodes from its 10 ms encoder pass, the typed family’s full predict
+running 19.5 ms p50), together with an accept/escalate gate analyzed with
+risk–coverage curves (E2); a transition-table baseline over all nine
+decision streams (App. B) reaches 31.1% on SOC. We also measure what the
+restriction is worth (E9): the node-conditioned space beats a flat
+155-class catalog by 3.5 points and a size-matched global-frequency space by
+1.4 points, but is statistically indistinguishable from a node-conditioned
+space built without graph traversal, so we claim the per-node restriction, not
+graph traversal. We therefore claim the formalization and the
+measurement rather than the traversal: the contribution is to define the next-hop choice
+as a typed decision over a node-conditioned declared option space, and to bound what that
+construction can reach on production logs, which Section 7 does quantitatively.
+•
+P3 A gated self-evolution loop, with route replay as a
+measurement. We replay held-out episodes against a re-prompted MIMO Pro V2.6 stand-in (one
+reasoning call per hop for the fleet’s LLM component: no per-stage orchestration, no tool results;
+§5); the route view renders the per-decision quantities—strict
+survival, plus a wrong-hop cost rescaling of the mismatch count—so we report it
+as a measurement on that graph (§6), and add the one route
+quantity that is not such a rescaling—the first-divergence hop index and type
+(median hop 2, most first divergences on escalated hops)—reading the replay as placing the
+cheap readout in the agreement/cost corner and the accept/escalate
+hybrid between its parents (the readout and the opponent; E3); and
+we exercise a self-evolution loop
+whose rollback gate scores every candidate while the loop absorbs a
+12%-of-one-batch label-corruption stress, the gate refusing 13 of the 40 candidate updates, in 6 of the 10 seeded chains (E4).
+The core experiments (E1–E4) run on real execution logs from a production
+security-operations agent fleet (§5 states provenance);
+E5 replicates the constructions on public event logs and open tool-use
+trajectories, and any Langfuse-style observations export folds into the
+same episode schema.
+2 Related Work
+Workflow and skill induction from agent logs.
+Agent Workflow Memory (Wang et al., 2024) induces reusable
+routines from trajectories and feeds them back as context; task-model
+induction (Jiang et al., 2026) builds hierarchical goal/procedure models
+from computer-use traces; automata induction compresses trace corpora into
+compact finite-state machines for next-step prediction and failure
+detection (Cho et al., 2026); the literature-search agent
+PaperPilot induces editable search-operator directed acyclic
+graphs (DAGs) (Li et al., 2026b). Skill-graph systems organize experience for
+retrieval: HiSkill’s hierarchical skill
+graphs (Hao et al., 2026), SE-GoS’s self-evolving
+graph-of-skills (Fu et al., 2026), CaSKG’s counterfactual-causal skill
+graphs (Li et al., 2026d), GraphSkillAA’s validated skill-graph
+updates (Shang et al., 2026), GraphSkillEvo’s evolutionary graph
+skills (Sun et al., 2026a), and skill distillation from browsing
+traces (Yang et al., 2026). M2-PALE applies process mining to agent traces
+for explanation (Qian et al., 2026); AgentHER recycles trajectories
+into training data (Ding, 2026). Every workflow and skill system surveyed here uses the induced structure for retrieval, prompting, explanation or training (the
+automata-induction uses of the same structure are treated next). Automata-based next-step prediction and failure
+detection over induced
+machines (Cho et al., 2026) are the closest runtime uses: both
+score a fixed label vocabulary from trace prefixes (held-out scoring
+offline against the induced machine; its failure ranker also runs as an
+online monitor over partial traces) rather than binding the
+induced graph’s edges as declared options. Interleaved reason-and-act control
+loops keep an LLM in the loop at every step (Yao et al., 2023), self-reflective
+retry feeds verbal feedback back into the next attempt (Shinn et al., 2023),
+and open-ended agents grow executable skill libraries as text (Wang et al., 2023);
+we instead bind the induced graph as the decision space of a single-pass readout,
+with no per-step LLM call. None of the
+surveyed systems makes the induced graph the
+runtime decision space of a millisecond-scale model, and none reports
+route-level divergence accounting (episodic survival and wrong-hop cost)
+for routes over an induced graph on production agent logs (the
+accounting scores realized routes, not a model’s conformance
+fitness van der Aalst, 2016; alignment-based conformance
+checking instead replays each trace against a discovered model and scores the
+cheapest replay (Adriansyah et al., 2011; Carmona et al., 2018)). Read
+as a discovered model the induced graph is a permissive one—on held-out
+traces, token-level replay fitness Paul & Nandy (2026) study cost-optimal multi-step
+model/tool routing (a different decision axis).
+Process mining.
+Discovery of process models from event logs is a mature
+field (van der Aalst, 2016); constructive miners capture loop
+and concurrency structure (Leemans et al., 2013; Kourani et al., 2025),
+and monotonicity characterizations control candidate-place
+growth (Tacke genannt Unterberg et al., 2026). The complexity-vs-log-size reading we cite
+reports stable small automata (7–43 states on public corpora,
+Cho et al., 2026); it carries no
+loop-event or transition-pair axis. E1 adds those axes on a production
+security-operations-center (SOC) corpus, with subsample-median bands, and measures the loop structure
+directly. A parallel line, predictive process
+monitoring, answers the next-activity question by scoring a fixed activity
+vocabulary from prefixes (Tax et al., 2017); its standard n-gram
+realization is the backoff-Markov baseline of E5 (re-gated here onto the
+shared declared option sets).
+Typed-decision models and LLM routing.
+Typed-decision models answer exactly one of their caller’s declared options
+from a single forward pass, with calibrated probabilities and no generated
+text: this-that-model-1.0 reads answers from hidden state at
+30.9 ms (Cheng et al., 2026); the one-pass judge we label JevLite
+(small one-pass model of Ren et al. (2026)) reads
+temperature-scaled answer-label logits at 64.5 ms per decision on one consumer GPU. As judges they accept
+when confident and escalate when unsure (Li et al., 2026c); as agent
+control layers they cut strong-model calls 72.7% at 95% task success
+against a strong-only baseline of 88% on the same frozen
+benchmark (Wu & Lim, 2026); at the edge they cut decision latency and API
+fees (Li et al., 2026a), and with an LLM planner they close fast control
+loops (Ma et al., 2026). Unlike these flat typed-control layers’ static
+action-list option sets, NIOCIS’s option set is the outgoing
+edge set of an induced action graph; NIOCIS also performs
+route-level divergence accounting over that graph, quantifies its
+node-vocabulary convergence, and exercises a gated self-evolution loop,
+none of
+which flat typed-control layers do. Guided or
+grammar-constrained decoding also restricts an output space, but it filters
+a generator step by step (Geng et al., 2023); the typed readout instead
+emits one distribution over the declared options in a single pass.
+Constrained decision heads are sensitive
+to option labeling (Sun et al., 2026b), which motivates our edge
+identifiers. Model/tool routers choose which solver
+runs (Chen et al., 2023; Ong et al., 2024; Paul & Nandy, 2026; Liu et al., 2026; Bala & Shah, 2026)
+(or generate retrieval configurations Pan et al., 2026), not which
+graph edge advances a task; preference-trained small routers have cut
+cost by over (Ong et al., 2024); typed artifacts share
+tool-routing knowledge across agents (Chakraborty et al., 2026); and router infrastructure now spans development, evaluation and
+deployment, where lightweight routers prove more competitive under
+tight-cost constraints (Feng et al., 2026), though routing
+accuracy plateaus below the oracle (Lu et al., 2026). Amortized
+planning replaces search with direct action inference in world
+models (Nguyen et al., 2026a); we amortize workflow-path
+decisions into a declared-option readout over an induced action graph.
+Self-evolving agents.
+Routing decisions and executions can train their own
+successors (Liu et al., 2026; NeoHorse Team et al., 2026)
+as long as the loop is gated: unguarded self-evolution can collapse or
+suffer security drift (Nguyen et al., 2026b; Li & Zhu, 2026),
+while validated updates with rollback keep graphs
+healthy (Shang et al., 2026) and recursive-in-recursive designs keep
+harness and weights co-evolving (Xue et al., 2026). Our E4 adds a
+minimal complete instance—accumulate, gate on held-out performance, roll
+back on regression—and deploys it under label corruption that the
+gated loop absorbs on average (the refusal path refuses 13 of the 40 candidate updates, in 6 of the 10 seeded chains).
+3 Problem Formulation
+Episode logs.
+A log is a set of episodes. An episode is a sequence of steps
+db.write), a step kind (advance, retry or back: a back step revisits an earlier
+label, opening a return edge in
+Loop-collapsed action graph.
+Straight traces understate structure; agents loop. Folding an episode yields
+a skeleton—retry runs folded as temporally extended steps in the sense
+of Sutton et al. (1999)—to which the
+step’s label loop events
+(retry for (a), back for (b)); a retry—which includes
+every continuation of a same-label run—is the only kind left out of
+the skeleton. Folding the 22,192 logged tool calls thus drops exactly
+the 4,124 retries and keeps 15,704 forward advances plus 2,364
+recovery returns (18,068 decision states); E1’s event rates reflect
+this disposition. Observed kept-frame transition pairs
+(recovery back-edges 4), while same-label repeats surface only as retry
+events, as described above. The two roles a
+pair can play—forward transfer and recovery return—overlap on real
+traces: of the 2,536 distinct observed pairs, 2,315 appear as
+first-visit forward transfers and 702 as recovery returns (481 pairs
+play both roles—forward in one context, return in another—while 221
+pairs are exclusively returns; App. A gives the fold breakdown).
+The loop-collapsed action graph is loop mass is
+an occurrence-tagged quantity: the loop-event share of executed
+steps, Figure 2 draws the same graph one level up: the catalog
+actions grouped into capability families, with the family-to-family traffic that a station-level
+view hides.
+Next-hop decision problem and route-level criterion.
+Let strict survival—an episode’s
+fidelity to this one realized reference trace, where survival requires every one
+of its decisions to match (a trajectory-fidelity reading, separate from any
+fleet-level safety or availability property)—and the wrong-hop gap, the
+accumulated cost of diverging hops over the whole teacher-forced episode
+under per-hop conventions
+Typed decisions and gated escalation.
+The full typed design’s output is a distribution over Cheng et al., 2026; Ren et al., 2026), and malformed outputs are
+unrepresentable (the corpus readout emits over the global vocab then
+masks to (Li et al., 2026c; Wu & Lim, 2026). Since a
+valid output is not a guarantee of progress, the full design runs execution under a step budget 5 instead replays logged episodes teacher-forced and so exercises neither bound.
+4 The NIOCIS Approach
+4.1 Graph induction and loop folding
+Folding follows the two rules of §3; the induction pass
+book-keeps skeleton transitions and loop events incrementally per episode.
+Recovery back-edges discovered during execution—rollbacks, backtracks
+and task redirects—are recorded alongside the corpus; the
+§5 census over them ((Cheng et al., 2026). Because option surfaces are load-bearing
+for constrained heads (Sun et al., 2026b), edge options are rendered over
+stable internal identifiers rather than surface names, in the full design. (Option supply. In the corpus
+realization the declared option set at stop—graph induction and
+routing share one graph, so the option space carries the induction’s
+misses, 7.9% of test targets falling outside it—§5;
+Figure 3a reports the observed-transition volume this
+induction processes.)
+4.2 Typed-decision readout router
+We call the model the typed-decision router; its scoring head is the readout.
+The router answers one question per state: given the current node
+(stop as a non-edge option.) In the corpus realization 6 compares both); in the hidden-state arms the answer distribution is
+read from the hidden
+state at a designated position (as in Cheng et al., 2026; Ren et al., 2026)—equivalently, a softmax over the declared
+label logits (temperature-scaled only in our zero-shot
+arm)—while the feature arms parameterize the same
+softmax over observable features (the edge-ID readout space applies to both
+backbones); nothing is generated.
+Training minimizes proper-scoring losses over the full vocabulary
+softmax on (state, goal, context, next-hop) tuples copied from held-in
+logged transitions—behavioral cloning (Pomerleau, 1991) of the deployed fleet
+(out-of-space targets stay in the objective; option masking enters only
+at the masked-renormalized (masked-renorm) gate at decode); the full design
+replaces the logged next hop with planner-oracle labels—the hop of a
+context-weighted shortest-path walk to the goal—and uses the
+walk-membership and episode-success questions as the oracle’s post-hoc
+reward signal. Calibration is reported as expected
+calibration error (ECE-15, the 15-bin convention; temperature-fitted Guo et al., 2017 for the zero-shot arm,
+raw masked-renorm confidence for all trained arms, over the probe and
+feature backbones and their class-space and edge-ID variants).
+Plain
+cross-entropy (CE) and the CE-plus-Brier (CE(Ren et al., 2026) are compared head-to-head on both readout
+families: a multilayer perceptron over observable features (the feature
+MLP; node, goal,
+context, visit counters, per-node neighbor statistics) and a hidden-state
+probe on the Laya encoder (421M parameters; essentially the same
+construction as the designated-position hidden-state readout of
+Cheng et al. (2026)). Typed decodes of the probe-family heads of
+Cheng et al. (2026) and Ren et al. (2026) run 30–65 ms at
+batch-1. Deployment is a two-tier decision stack: the readout
+handles control decisions (which edge); an executor synthesizes arguments;
+free-form generation stays in the LLM (as in Wu & Lim, 2026).
+4.3 Gated self-evolution (RSI)
+We use the term recursive self-improvement (RSI) narrowly for the
+accumulate–gate–commit loop below, not for weight-space self-modification.
+Decision states of executed walks are labeled with the reference next
+hop—alternatively the full design’s planner-oracle labels—and appended to a
+replay buffer;
+each round trains a candidate router on the accumulated buffer. An update is
+committed only if held-out validation performance does not regress beyond
+Shang et al., 2026;
+held-out selection as in Nguyen et al., 2026b). E4
+exercises the loop under 12% label corruption in one round: on the plotted seed-0 chain the gate score never regresses and no rollback fires there—so the guardrail is deployed and measured; across ten seeded chains its refusal path fires 13 times in 40 attempts (App. A).
+5 Experimental Setup
+Data provenance (production SOC traces).
+All experiments run on real execution logs: a Langfuse observability export
+of 22,328 records (22,192 tool calls plus 136 generation records)
+over 1,656 traces from a
+production SOC agent fleet (September 2026). Keeping the trace-ID groups
+with at least one tool call yields 1,615 episodes over a
+154-name tool catalog
+with real per-call latencies and four domain slices (detection 1,174,
+response 245, protection 139, recognition 54; two minor agents pool the
+remaining 3 episodes). The slice names are the deployment’s own agent-stage
+labels and are left unmapped to external taxonomies: a slice enters the router
+as part of its goal input, so we report it under its native name and do not
+translate it into another vocabulary’s terms.
+Corpus statistics appear in Table 1. Two properties of the export
+shape what can be measured and are disclosed up front: tool result
+payloads and agent chat bodies (where report text lives) are stripped, so
+the router’s state is reconstructed from the observable call
+structure—labels and ordering; and task outcomes must be
+derived. Our derivation: an episode is completed when it
+closes with the agent’s own close-out act
+update_goal{status: complete} (present in 1,070 episodes,
+always within the final two steps of the fold), blocked on
+status: blocked (5), and abandoned when no close-out
+occurs (540). The convention is machine-checkable (an LLM judge re-prompted
+to the convention reproduces it on all 1,615 episodes; because the judge is handed the
+convention itself, this certifies internal consistency, not independent validity) and the derived
+labels are weak—convention-derived, not independently annotated—and received a manual re-reading on 30 sampled
+episodes (23/3/4 across detection/response/protection), adjudicated by
+an AI assistant from session logs rather than a separate human auditor
+(the structural rule agrees 30/30;
+an unconstrained judge prompt expecting report text inside
+update_goal agrees only 622/1,615, or 38.5%, over the full
+corpus—a shortfall that measures the export’s missing
+field rather than task failure: this caution is revisited in
+§9). Services: the re-prompted E3 opponent is
+MIMO Pro V2.6 and the labeling judge is DS V4.1 Flash, both production reasoning
+models behind our serving gateway (vLLM-served Kwon et al., 2023); the typed
+encoder’s backbone is
+Laya 0.3.21, an open non-autoregressive typed-decision engine built
+on the ModernBERT-large encoder (Warner et al., 2025) with a
+marker-position decision head. Its
+shipped per-bucket decision temperatures include an out-of-range entry, so
+the zero-shot arm refits one scalar temperature on validation negative log-likelihood (henceforth NLL;
+all trained arms report raw masked-renorm confidence). Service and judge latencies are
+measured in vivo under production load; the zero-shot arm’s 0.30 s p50
+is in-vivo CPU runtime (App. B); typed-model timings are batch-1 GPU
+wall clock (App. B); no latency or judge-error models are
+used. The one remaining synthetic element is deliberate and scoped: E4’s
+12% label corruption is a controlled stress injection (a stand-in for
+policy regressions), not a claim about the deployment’s noise rate.
+Replay protocol (held-out logs as the environment).
+The production logs are the environment: held-out episodes are
+replayed decision-by-decision and every policy faces the same reference
+behavior—the deployed fleet’s own choices at each realized state. Per
+decision the policy sees the declared option set (the current
+label’s outgoing edges in the train-induced graph, plus
+stop) and a prefix rendering that differs by arm. The feature
+arm summarizes the folded kept prefix, while the probe and zero-shot
+state texts render an eight-entry window of the raw label list, cut at
+the kept frame’s fold ordinal (its rank among kept frames), which serves as the raw-list index. Each
+entry is rendered by its name tail (the substring after the last __, or the
+whole entry when it contains none), so distinct catalog actions can
+collide (two search actions surface identically). The
+zero-shot arm’s option criteria render the same tails with underscores
+as spaces, barring the <stop> criterion whose text reads
+conclude; colliding options then present identical choice texts. The
+window runs behind the
+current label by exactly the retries preceding the frame (the retries
+stay in the list; on such rows the typed arms never see the current
+label), while the LLM prompt renders the same window with full labels
+(not name tails) and appends the current label explicitly. Scoring is teacher-forced against the logged next hop; episodes are
+scored two ways—strict survival (an episode terminates at its first
+divergence) and the wrong-hop gap accumulated over the whole episode
+(cost conventions 1 and 3 per wrong hop are both reported throughout). Because the reference is a realized
+trajectory rather than an oracle, task success inherits the derived outcome
+labels above, and the declared option space is itself scored: 7.9%
+of test targets lie outside the train-declared options
+(declared-space coverage 92.1%, or 91.3% when recovery edges are restricted to
+states the running prefix has already visited—29 rows, every one of them a
+return to an unvisited state, with the mean space falling from 40.2 to 39.2
+options and the verified arms’ masked accuracy moving by at most 0.1 points; of those 307 out-of-space targets, 274 are
+SOC-service names and 33 are tool names outside the catalog), an arithmetic upper bound no readout inside the
+declared space can exceed—we report accuracy both overall and within the
+declared space. The carve is deterministic and trace-disjoint: every trace
+hashes to train/validation/test at 70/10/20 (first 8 hex digits of its
+sha256, mod 100), so every train-versus-held-out claim below
+except the E4 gate comparisons refers to episodes whose traces no fit
+saw (the self-evolution stream’s finer split
+of the validation fold is decision-row-granular: rows, not traces, are
+split, a leakage risk disclosed here and now measured—re-cutting the
+stream and the gate at whole-trace granularity moves held-out accuracy by under
+0.1 points and leaves every E4 conclusion in place).
+Baselines and arms.
+E2 compares a per-node majority arm (raw per-node argmax) against
+multinomial logistic regression and typed readouts trained on one
+observable-state feature set (node, goal, prefix statistics, visit
+counters, per-node neighbor statistics); the typed readouts are trained with cross-entropy versus the
+CE-plus-Brier variant (5 training seeds each); in the
+edge-ID variant the readout space is the induced graph’s
+edge identifiers rather than target-action classes. Two class-space readouts use
+Laya: zero-shot typed choice over each state’s declared
+options, and a frozen-encoder hidden-state probe—a linear head on the
+encoder’s designated readout position—trained with the same CE
+and CE-plus-Brier objectives. E3 compares: a re-prompted MIMO Pro V2.6 stand-in over the reconstructed
+state (MIMO Pro V2.6, a production reasoning model at our serving gateway—one
+call per decision, without the fleet’s per-stage orchestration and
+without tool results—not the deployment’s status quo) deciding every
+hop from the same reconstructed state and options (under the richer
+full-label prompt rendering of the replay protocol); typed readouts acting
+greedily within the masked option set; and typed with accept/escalate at
+feature MLP scores
+engine-derived stream statistics, hidden-state probe is a probe fit on Laya’s
+frozen hidden states, and typed encoder is the Laya backbone itself scoring the
+declared options.
+Metrics and protocol.
+Per decision: top-1 agreement with the logged hop, masked-renormalized over
+the declared options for the trained arms, reported overall and within
+the declared space (for the baseline rows the displayed cells are raw
+top-1; their option-masked variant merely gates the raw argmax on
+landing in the option set—no renormalization);
+calibration (ECE-15, per the §4 convention; it is computed on the 3,568 in-space rows for the
+zero-shot arm—a typed-choice head gives no score to an out-of-space
+target—and on all 3,875 rows with out-of-space targets counted wrong for the
+other arms, whose full-vocabulary heads still define a masked-renorm
+confidence there). Risk–coverage curves (Geifman & El-Yaniv, 2017) and the area under the
+risk–coverage curve (AURC) for the accept/escalate
+gate complete the per-decision set. Per episode: strict survival (no divergence before the log ends),
+LLM calls per decision, and the wrong-hop gap accumulated over the whole
+teacher-forced episode under both per-hop cost conventions (1 and 3). Difficulty profile: domain (agent-stage) slices
+and local branch-factor buckets (
+6 Results
+E1: the induced action graph’s node vocabulary converges (its edge set runs a long tail; claim P1).
+Figure 3 provides quantified saturation curves on real
+production traces, adding the transition-pair long tail and the loop-event
+mass to the usual state-count view. Across 20 without-replacement subsamples per size (medians quoted
+here and in Figure 3), the
+semantic node vocabulary saturates fast: 77 action labels appear in
+50-episode subsamples, 124 at 400, 142 at 1,000, against 154 in the full
+corpus. Transition discovery is the honest counterpoint—observed
+transition pairs keep a long tail (336 at 50 episodes 3). Loop mass is heavy and stable: 29.2% of executed steps fold
+into loop events (4,124 retry—63.6% of loop events, in 2,164 bursts—and
+2,364 back returns—36.4%, 146 per 100 episodes; revisit distances
+concentrate at 1–3 steps behind the current frame, with 681 taking the
+immediate-repeat distance of one). Two consequences: the router’s label space closes
+early—the stability pattern of Cho et al. (2026) recurs in the
+node curve (qualitatively, a small saturating node set of 77 to 154
+labels rather than their 7–43 states; Figure 3a),
+now alongside the transition-pair and loop-mass axes—while per-node
+option sets keep thickening. The routing task on
+real traces is therefore bounded-vocabulary but long-tailed option
+selection: exactly the regime where a masked, calibrated typed readout
+constrains the damage of open-vocabulary guessing.
+E2: the router reaches top-1 agreement with the fleet (32.8%) and decides in milliseconds (claim P2).
+Table 3 replaces the ordering reading with paired tests on the same
+held-out states and 95% intervals from 2,000 trace-clustered bootstrap
+resamples over the 345 test episodes (resampling decisions independently would
+understate the interval: dependence inside an episode is strong). Two of the six
+comparisons separate—the readout against the per-node majority arm
+(on the
+feature arms all have intervals that include zero and are therefore reported as
+point estimates. Table 4 gives the branch-factor view: the headline
+accuracy is a weighted average dominated by the feat_lat_results.json, Reproducibility), so the ordering
+among feature arms should not be read as evidence that richer signals were the
+missing ingredient.
+Table 2 states the difficulty plainly: next-hop prediction
+on production traces tops out at 32.8% agreement on the state features (feature MLP, CE;
+35.6% within the declared space) with its CE-plus-Brier twin at 32.7%,
+the logistic-regression arm at 32.3% (raw top-1) and the majority arm at 26.8%. These absolute levels measure the task as much
+as the models: the reference behavior is a realized fleet policy rather
+than a planner oracle, states offer 40.2 declared options on average
+(median 46,
+stop included), and 7.9% of targets fall outside the
+train-declared option space (a 92.1% declared-space arithmetic upper bound, 91.3% under prefix-marked reachability, for masked
+readouts; that restriction shifts the feature-MLP and edge-ID arms by at most 9. Also, the CE-plus-Brier
+objective pays where the readout trails and is flat where it
+already leads (the probe trails here and gains; the feature leads and is flat): on the feature MLP it gives up 0.05 accuracy
+points and worsens ECE by 0.002 versus plain CE (32.7% versus 32.8%, ECE 0.048 versus
+0.045, deltas on unrounded 5-seed means), while
+on the hidden-state probe it adds 0.4 points (30.3% Cheng et al. (2026)
+is its system’s answer path and wins system-level comparisons; here, encoder
+held fixed, the structured feature arm beats the designated
+hidden-position probe (32.7% versus
+30.7%; in-space 35.5% versus 33.3%). For a proprietary 154-name catalog
+described by name only, the structured feature arm wins this
+comparison (although representation, readout family and training
+budget are confounded here: the features summarize the folded kept
+prefix while the probe’s state text renders raw logged labels through
+the name-tail surface of §5 and trails the current label
+wherever retries precede it, by up to dozens of raw steps; the probe
+reads through a linear head on encoder state where the feature arm is
+an MLP over the observable features; and the probe’s reported fit runs
+90 epochs against the feature arm’s 60). Zero-shot typed choice (8.6% overall, 9.3% within
+the declared space; fitted temperature Figure 4),
+then rises more slowly (48% at 50% coverage to 67% at full
+coverage on the feature MLP with CEreal/e8_slices.json) answer the 263 test
+states in the 9 cautions against reading
+directly, since stage accuracy conflates routing with pipeline role
+(closure rates in App. A).
+E3: end-to-end replay against the re-prompted MIMO Pro V2.6 stand-in (claim P3).
+Table 5 delivers the end-to-end outcome
+(Figure 5). With all 3,875 decisions of the 345 held-out
+episodes scored against the fleet’s own behavior, the re-prompted MIMO Pro V2.6 stand-in (one
+reasoning call per hop; its free-text replies are matched to option names
+post hoc, 66 replies—1.7%—unparsed and scored as divergences)
+agrees with the reference at 9.6%; the hidden-state probe holds 30.7% at
+zero LLM calls; and the accept/escalate hybrids land below the
+typed layer—20.9% / 19.1% / 16.5% at results our
+export strips (§9)—and within that hard task the
+cheap readout beats the zero-shot opponent outright, Table 13). The hybrid
+result is a negative one for confidence-gated cascade calibration on
+this stream. The gate
+routes roughly four of every five hops to the LLM (3.7–4.3 of every five hops at
+74.1/80.2/85.0% for the three
+Threshold scale, and where routes first diverge.
+The raw thresholds
+above are not scale-free: matched escalation rates, leaves the reading unchanged: at 74.1%
+escalation the hybrid reaches 0.2085 (raw) / 0.2263 (excess over uniform) /
+0.2098 (entropy-normalized) / 0.2101 (margin) / 0.2085 (rank only) against
+0.3061 for the pure hidden-state-probe row, so the cascade’s loss is not an artifact of an
+uncalibrated threshold and no tested scale closes more than 1.8 of the 9.8-point
+gap. Where a route dies is a quantity the per-decision mismatches do not carry:
+of the 343 episodes that diverge at all under the hidden-state probe, 60 diverge at
+the first hop and 185 at the second (median 2)—routes are lost on the way in;
+331 of those first divergences sit at states with
+E4: the gated loop absorbs the corruption stress on average, and the rollback gate is exercised—13 of 40 candidate updates refused over ten seeded chains (claim P3).
+Across four rounds (Figure 6) the gated loop accumulates the
+self-evolution stream in 300-decision batches—each candidate is a refit of
+the hidden-state probe on accumulated data (train split plus accepted
+batches). The stress arrives at round
+3 (12% of the batch’s labels flipped to uniformly drawn non-target
+options, App. A): against a 12,613-decision base the injected flips do
+not dent held-out accuracy—the five fits run 30.2% observation
+instead—the feature row shown to the model is taken from another stream row
+with a different logged target, the label left intact—and is absorbed the same
+way (6 rollbacks across the same five runs against 7; final held-out accuracy
+31.08% against 31.05%), so the loop’s behaviour here does not depend on which
+side of the imitation pair is corrupted, and the gate is not a mislabel-specific
+detector. Richer
+world- and harness-evolution loops are
+complementary (Xue et al., 2026; Zheng et al., 2026; NeoHorse Team et al., 2026).
+Ablations (A1–A3).
+(A1) Without loop folding the readout would face the raw stream of
+22,192 positions of which 29.2% are loop bookkeeping: folding removes
+only the 4,124 retries (18,068 decision states remain: 15,704
+forward plus 2,364 recovery returns—the same accounting E5’s
+237-kept-frame example spells out) and compresses the state-ID space to
+154 semantic labels
+(Figure 3a). (A2) CETable 3) and nudges
+the edge-ID readout up a notch (31.4% Table 6): a hedge for whichever readout
+trails rather than free accuracy. (A3) The accept/escalate sweep lives in the hybrid rows of
+Table 5 (escalation rate is monotone in Figure 4;
+the deployed gate thresholds the masked-renormalized distribution, and
+out-of-space emissions are masked back into range (§5).
+E5: external replication on public corpora (generalization probe).
+Does the loop-collapsed action-graph picture survive outside security operations?
+Following the process-mining methodology of van der Aalst (2016), we
+run the identical fold over six public
+process-mining and software-engineering event logs (saturation curves over the
+five that support subsampling)—loan applications
+(BPIC’12 and BPIC’17 from the BPI
+Challenge series van Dongen, 2012; van Dongen, 2017, each log’s fetch host and sha256 pinned in App. B),
+permit applications and service desks (receipt Buijs, 2014,
+helpdesk Polato, 2017),
+traffic-fine handling (roadtraffic de Leoni & Mannhardt, 2015) and one instrumented software-tool
+session (statechart Leemans, 2018): 60,613 cases
+and 1,549,559 events in total
+(Table 7; URLs, sha256 provenance and a builder-correction ledger
+in App. B). Two findings generalize (i–ii); the third (iii) probes the
+catalog-size boundary condition. (i) Loop mass is corpus-generic and often larger than the SOC
+corpus’s 29.2%: 59.2% on BPIC’12 (immediate repeats alone are 105,776
+of 262,200 events) and 59.3% on BPIC’17 (448,205 retries and
+264,654 back returns inside 1,202,267 events), against 8.9%
+(helpdesk), 2.9% (receipt) and 1.4% (roadtraffic). The instrumented
+software session is the extreme case: 17,675 of its 17,912 events
+are immediate repeats and another 131 are back returns (99.4% loop
+mass counting both event kinds)—the fold compresses the
+session’s 17,912-event stream into 237 kept frames (106 first-visit
+advances plus 131 returns).
+(ii) Graph growth saturates decisively in nodes (Figure 7):
+distinct-node discovery flattens near the catalog ceiling wherever
+the vocabulary is small, while forward-pair (Figure 7 caption) matches every
+observed median to a mean absolute deviation of 0.2–1.0 nodes on the
+five process logs (0.2–1.2 nodes with the SOC stream, Figure 3, as a sixth, undrawn point: 1.2 of its 154
+nodes, 0.78% of that catalog; normalized deviations run 0.78%–4.06%
+across the six streams): for node discovery,
+conditional on the observed label supports, saturation is combinatorics
+rather than a lucky property of one deployment.
+(iii) The same held-out decision construction (recipe unchanged;
+option and edge vocabularies rebuilt per corpus from its training fold)
+carries to open tool-use trajectories: 26,999 ToolBench multi-step
+chains (Qin et al., 2023) over a 7,318-name API catalog (9) is hypothesized to pay. API-Bank—a 50-name
+nested-call set at the other end of the catalog scale—adds 261 loaded
+dialogues from 263 scenario files (Li et al., 2023) (its 335-row
+training fold fell below the catalog-size sweep’s training floor). The
+sweep results for the ToolBench catalog are summarized in App. B.
+Beyond these corpus findings comes the readout-level decomposition. The
+majority arm
+claims 26.8% on the SOC stream but jumps to 66.3% on BPIC’17 and to
+87.2% on helpdesk, where that stream’s feature MLP (87.3% masked) sits inside
+half a point of its own majority baseline—once the majority arm itself runs this high, the readout has little left to add. Margins over the majority arm vary
+sharply by stream—+6.0 points on SOC (the feature-MLP CE arm: 32.8% masked against 26.8%),
++22.7 on BPIC’17 (the feature-MLP CE arm: 89.0% masked against 66.3%),
++26.4 on BPIC’12 (the feature-MLP CE
+E9: what the induced graph is worth (necessity ablation).
+The probe arm reads only the frozen encoder state, so on that arm the induced graph
+enters solely through the declared option space Table 8); a re-implementation of the
+published probe reproduces the frozen headline to four decimals (30.67% mean masked
+agreement against 30.67%; per-seed spread 0.0037 against 0.0039), so the arms are
+comparable. A node-conditioned space that uses the same node identity but no graph
+traversal reaches 30.79% (
+7 What the typed interface can replace, and what it cannot
+Earlier sections score one realised next hop. This section asks a narrower question with a deployment
+consequence. Which part of that decision can a small trained model take over, and which part needs an
+agent that can see more of the episode than the released state exposes? Every number below is read
+from the held-out fold or from an arm we ran for this section, and each table names the artefact its
+columns come from.
+E23a: scale does not move the zero-shot reading.
+jpt-4b, a 4B general-purpose checkpoint asked to choose among the declared options, reaches 9.0% agreement
+(9.9% within the declared space) on a seeded 200-decision sample. On the typed model’s
+twenty-candidate shortlist it reaches 9.5%, or 10.5% in space (Tables 9 and 13).
+The domain encoder reaches 8.6% zero-shot on the full fold. The diagnostic is less flattering. Its
+accuracy equals the sample’s majority-class rate, and it picks the candidate printed first
+22% of the time against a 5% uniform rate. Order was shuffled per decision, so the bias cannot
+pass for competence. On the same 200 decisions the fine-tuned encoder reaches 31.0%. Tuning is what separates the two families here, so Table 13 adds the tuned reading on the full fold.
+E23b: fine-tuning moves it, and fine-tuning is what moves it.
+Freezing the encoder and training the decision head alone gives 27.7% (30.1% in space). Unfreezing
+the encoder for three epochs gives 32.2% (34.9%). The 4.5-point difference is attributable. The two
+arms share the renderer, the option set, the optimiser and the epoch budget, and differ only in which
+parameters receive gradients. The gradient path is the whole effect. The fine-tuned arm sits 0.65
+points below the strongest feature readout in Table 2 (32.8% and 35.6%). The typed
+interface reaches parity with the hand-built feature arm.
+Three numbers of similar size appear in this paper from three protocols rather than one
+quantity. 32.8% is the strongest hand-built feature readout, 32.2% the fine-tuned typed
+encoder measured here, and 32.15% a full-supervision run under the loop protocol of
+Section 8. All three score the same frozen held-out fold.
+E23c: narrowing the option set does not substitute for state.
+The fine-tuned model ranks the realised next hop inside its top twenty for 90.7% of the fold.
+Narrowing the candidate set does not hand the decision to a general model. On a random 800-decision
+subset jpt-4b scores 9.9% over all declared options, 12.1% over twenty candidates and
+19.9% over five, while the typed encoder reaches 32.2% over all options on the full fold
+(Tables 9 and 13). A shortlist that contains the answer almost nine times in ten
+does not let a zero-shot general model find it. Tuning the same checkpoint on the same protocol and fold closes almost all of that gap. It reaches 31.9% against the typed encoder’s 32.2% on the full held-out fold, a difference of 0.25 points. An exact paired test over the same 3,875 decisions does not resolve it: 229 decisions the tuned model gets and the typed encoder misses, 239 the other way,
+E23d: task intent helps by about one point; more context does not help at all.
+Three arms share one training recipe, one seed and one batch size, and differ only in the state string
+(Table 10). Adding the decision’s own goal field, a six-valued enum, lifts agreement by
+1.08 points, from 32.00% to 33.08%. Replacing the eight-action window with the full action prefix,
+while keeping the goal, drops it by 1.39 points. Length is not the lever. The released records carry
+the goal field and the published renderer never exposes it, so this increment is available today at no
+extra cost. Both increments are single-run point estimates from one harness at one seed, and the
+1.08-point gain sits inside the 1.9-point cross-run spread reported in Section 8.
+The larger claim, that a plan or playbook in the state would lift the in-graph decision
+far higher, is the interface change this paper cannot yet measure.
+E23e: the released state carries a measurable ceiling.
+To bound what any state-conditioned predictor can reach here, we grouped held-out decisions by an
+increasingly specific key (Table 11). Each group kept only decisions from other traces,
+and we asked how often a decision agrees with the modal choice of its group. The construction is
+leave-one-out and cross-trace, so a trace never votes for itself. The reading rises with the key and
+then flattens: 25.6% for the station alone, 26.5% with one preceding action, 38.6% with three,
+42.8% with the full released prefix. Requiring at least two other-trace observations raises the last
+figure to 44.9%, but over a shrinking support: the group behind 25.6% holds all 3,857 decisions,
+while the group behind 44.9% holds only the 1,234 (31.8%) whose key recurs in another trace,
+and the levels are therefore not scored over a common denominator. With everything the release
+exposes, repeated states still disagree more often than
+they agree. Agreement with a single realised sample cannot approach one on this fixture. No confidence
+rule can lift the accepted subset to 90% at any coverage, and no model size changes that: the
+constraint is the state, not the capacity.
+E23f: two questions, two operating points.
+Containment and agreement must not be conflated. For containment the shortlist reaches 90.7% at
+twenty candidates. The residual 9.3% needs an agent holding the full episode. The share of held-out
+targets that fall outside the declared options altogether is 7.9%. Both figures sit under the 20%
+escalation budget a deployed cascade can afford. For agreement, we sorted decisions by top-1
+probability and kept the most confident subset (Table 12, Figure 8).
+Accepted accuracy holds above 90% up to 15% coverage, 91.9% at 15%, 82.2% at 20%, 37.7% at 80%.
+A confidence gate therefore buys a small high-precision band. The band is not an artefact of the score:
+at 15% coverage, margin gives 89.2% and negative entropy 91.9%. The trained encoder answers the
+containment question; the ceiling above bounds the agreement question.
+E23g: agreement tracks task outcome, modestly.
+Readouts in Table 2 are scored against the fleet’s realised choices. We also asked what
+those choices predict. Over the 345 held-out traces, a median split on agreement gives 68.8%
+completion in the upper half against 62.2% in the lower half. Completed traces are longer, at 15.5
+steps against 10.3, so we repeated the split inside step-count strata. The gap sits in mid-length
+traces: +46.0 points at 6–10 steps, separating 22.2% completion from 68.3% over 126 traces,
+against +2.0 at 2–5, +12.5 at 11–20 and +22.4 at 21 or more, where both halves clear 70%. This is
+an association. A mechanism would need a controlled rollout, and the labels are model-derived.
+8 What a gated loop adds over full supervision
+Section 7 bounded a single decision. The deployment question is whether a loop can raise that
+bound on its own, by turning the graph’s own unlabelled traffic into training rows. This section runs
+the loop and reports what it does, including where it fails.
+E25a: protocol.
+We split the training fold by trace into an anchor set of 3,071 decisions and an unlabelled pool of
+9,542, and froze the test fold. Each round draws 600 pool rows, admits some of them by the arm’s own
+rule, retrains the typed encoder for two epochs on the buffer and re-scores the frozen fold. The gate
+sees no label for the row it admits. It compares the current model’s argmax against a variable-order
+backoff table built only from buffer rows and admits the row when the two agree. A random arm admits
+a fixed number of rows per round, and a third arm runs the same accounting with no typed model at all,
+using that variable-order backoff table itself as the predictor, a Markov-style control
+(Table 14).
+E25b: the loop moves, and it stops below supervised training.
+Every typed arm ends above its own anchor-only starting point. The peaks come before the last round:
+at seed 0 the gate peaks at 30.48% in round 4 and ends at 28.80%, averaging 29.39% over three
+seeds. The induced graph grows from 1,015 to
+1,257 edges (Figure 9). Full supervised training on the same fold reaches 32.15%.
+No arm closes that gap. The high-precision band also stays at half its width: accepted accuracy holds
+above 90% up to 6.8% of coverage under the gate, against 15% for the fully trained head. The loop
+is a real but limited mechanism here. What it cannot do is manufacture the information the state
+lacks.
+E25c: controls.
+Two controls bound the reading. First, selection. Each arm draws its own anchor set, so round-0 scores
+spread over 1.9 points (26.45% to 28.31%) across the seven runs we have; seed 0 alone gave 0.8
+points. That spread is our noise floor. At matched admitted volume the gate averages 29.39% over
+three seeds (28.80, 29.37, 29.99). Random admission averages 28.77% (27.56, 29.45, 29.29). The
+per-seed gaps are
+E25d: what grows, and what that does not show.
+Edge counts rise in every arm, but they track how much of the pool an arm consumed: the model-free arm
+consumes the most and finds the most edges. Growth of the graph is therefore evidence that the loop
+explores, not that the gate selects well. Combining the two sections, the honest summary of the
+deployment claim is this. The typed interface replaces the per-decision deliberation with a
+millisecond forward pass and reaches parity with the strongest feature readout, containment is 90.7%
+at twenty candidates, and escalation needs to cover under 10% of decisions. Raising in-graph accuracy
+past a third of the fold is not a matter of more self-training, more parameters or more deliberation.
+It needs a state that carries the plan and the observation, which the released records do not.
+E25e: what a deployment should do with this.
+Three operating points follow from the two sections, and they are meant to be read
+together. Inside the graph, route with the typed encoder and accept its decision: one forward
+pass, no generated text, 19.5 ms per decision in the typed-choice form and 10 ms for the
+encoder pass the replay uses. At the top of the confidence ranking, accept a band rather
+than the whole fold: 15% coverage holds 91.9% agreement. Return the rest, because the
+realised hop lies outside the declared options for 7.9% of decisions and outside the model’s
+top twenty for 9.3%, so a budget under 20% covers both measures. Returning a decision is
+escalation, and its price is measured: on the replay stream the accept/escalate hybrids agree
+with the reference on 20.9% / 19.1% / 16.5% of decisions at escalation rates of
+74.1% / 80.2% / 85.0% (Table 5), below the pure readout’s 30.7% at zero calls,
+and the escalated remainder costs 2.2 s a decision, so an 85% budget moves mean decision time
+from 2.2 s to about 1.9 s. The band is a latency and load instrument rather than an agreement
+gain, and it assumes an escalation arm stronger than the zero-shot stand-in these hybrids were
+measured against. Above that budget none of
+the remedies tested here applies: more self-training, more parameters and more deliberation
+each leave the ceiling where the state puts it. The escalation rule itself must carry
+per-state competence rather than confidence alone, since the confidence-gated cascade lost
+agreement at every threshold we tested.
+9 Limitations and Discussion
+Replay evaluation. The held-out logs are a realized environment,
+not a live one: policies are scored against the deployed fleet’s own
+choices (teacher-forced scoring, strict survival and per-wrong-hop gap
+costs), so a
+policy that would improve on the reference cannot demonstrate that
+improvement here—agreement with the fleet at a fraction of its decision cost is the claim.
+Closed-loop rollouts with tool results reattached (this needs a fuller
+export than the stripped one described here) are the natural next step. The
+graph-free comparison that scores every catalog action as one flat option
+space is run here (E9, Reproducibility): the flat catalog loses 3.5 points and a
+size-matched global-frequency space loses 1.4 points, so restricting candidates per node
+is load-bearing, but a node-conditioned space built from per-node train statistics
+without graph traversal matches the graph-declared space within noise (Derived labels. Task outcomes
+come from the close-out convention (§5): the convention
+is machine-checkable and checked against an assistant’s manual
+session-log re-reading (30/30), but it certifies
+declared completion,
+not the semantic quality of the report text—which the export strips.
+The unconstrained-judge failure mode we quantify (38.5% agreement when
+the judge expects report text in a field that never carries it) is a
+caution for LLM-judge pipelines generally: calibrate against a manual
+session-log re-reading, not against another judge. Scope of the claims. We evaluate a decision
+layer over logs that already exist. Authorization, retention and
+re-identification boundaries of the underlying sessions, the human review roles
+around them, change management for catalog updates, and the explicability a
+planner needs when it cannot verify its own outputs are properties of the
+deployment that
+produced the logs; we do not measure them, and our audit statements are limited
+to what the export can show (which, as noted above, includes no separate human
+auditor in the loop). State reconstruction. Tool result bodies and
+chat bodies are absent from the export (the tool-result field is null in all
+22,192 tool records; call arguments survive, below), so the router’s context is
+structural (labels, ordering). Two result-adjacent families do survive in
+the export and go unused in the main pipeline—per-call
+latency (100% of tool calls) and the call arguments (98.9%)—so
+their contribution is already measurable without the payloads: an artifact-shape-verified reproduction of the §6 feature-MLP CEfeat_lat_results.json, Reproducibility)—a small but real measured gain that stops this limitation’s prediction being an untested assertion.
+Domains and slices. One security-operations deployment, four
+stage slices; the protection-stage zero close-out rate (App. A) means
+slice comparisons conflate routing behavior with pipeline role.
+Edge IDs. The per-edge identifiers do not
+beat the class-space readout at the SOC catalog size with our shallow state
+features—the small API-Bank set and the 351-name ToolBench-eval subset are
+the material small-catalog reversals
+(§6, Figure 10)—and the natural counter—that verdict being a
+small-catalog artifact—is now tested: a controlled catalog-size sweep
+on the 7,318-name ToolBench catalog (Figure 10,
+App. B) holds recipe and features
+fixed while shrinking the option vocabulary to the top-fixed row set (out-of-catalog goals masked to an always-offered
+unknown class) leaves the shape intact and
+the gap smaller: net +0.5 points at strictly paired
+candidate lists—identical options for both arms on rows whose target lies on
+that list; charging each arm for the options it cannot name instead flips the
+sign at the two narrow budgets (Figure 10): even at the
+widest tested budget ((Sun et al., 2026b)—that regime remains open.
+Scope. The readout has no mechanism for multi-step internal
+search (the single-pass design of Cheng et al. (2026) likewise cannot carry intermediate results through); long detours are delegated to the graph
+and to LLM escalation at genuine unknowns. All typed-model timing is batch-1
+GPU wall clock (NVIDIA H20, App. B) except the in-vivo zero-shot
+pipeline, measured on CPU; service and judge latencies are measured in
+vivo under production load and vary with it.
+Data availability and governance. The logs behind
+§6 are production security-operations records of a deployment
+that is not ours to release, and no human-subjects data were collected for this
+study. The derived, non-identifying artifacts that back every reported
+number—frozen per-decision predictions, the aggregation and audit scripts, and
+the per-experiment receipts—can be made available on request. The public bundle is sufficient
+to re-derive every corpus-level aggregate reported here—episode, session,
+split and per-slice counts, the held-out option-space mean and its
+10 Conclusion
+Logs already contain an organization’s workflow knowledge; NIOCIS turns
+them into a graph whose transition set runs a long tail and whose node
+vocabulary converges at rates a zero-parameter occupancy null already
+predicts (E1), and pairs it with a typed router that reads
+next-hop decisions off that graph in one forward pass, escalating only
+its own uncertainty to the slow, expensive path. The loop closes: every executed
+walk becomes gated training signal. On 1,615 production episodes the
+pieces separately hold—quantified node-vocabulary convergence of the induced action
+graph (E1); feature-MLP readouts reaching 32.8% agreement with the deployed
+fleet (35.6% within the declared space), with the hidden-state probe
+variant holding 30.7% at a 10 ms per-state encoder pass plus a linear
+head against
+2.2 s LLM hops, and out-agreeing the re-prompted MIMO Pro V2.6 stand-in
+(tool-result-stripped, zero-shot) on
+the same states (E2–E3)—a transfer-floor comparison, not a capability
+ceiling: the stand-in is never fine-tuned. Route-level replay keeps the typed layer in the
+agreement/cost corner while exposing the accept/escalate hybrid’s
+calibration failure as a negative result (E3). A self-evolution loop’s
+rollback gate scores every candidate while the loop absorbs the
+flipped labels of one update batch (12% of that batch’s labels corrupted—about
+0.3% of the 12,613-decision base) without firing rollback on the plotted seed-0 chain (E4). Across ten seeded chains the gate refuses 13 of the 40 candidate updates, in 6 of the 10 chains. An external replication runs the
+same fold over 60,613 public cases, where loop mass reaches 99.4% on an instrumented software session and
+1.4% on traffic fines; node
+discovery flattens wherever catalogs are small (E5); NIOCIS’s decision
+construction carries over to a 7,318-name tool catalog, where a
+transition table isolates what the feature MLP contributes beyond
+order-
+Reproducibility statement
+All model experiments run on the released pipeline in
+experiments/ inside an
+nvcr.io/nvidia/pytorch:26.03-py3 container on a remote host with
+experiments/real/ (episodes.jsonl,
+e2_*.jsonl,
+e1_saturation.json, e2_results.json,
+e2_layaprobe_results.json, e2_laya_results.json,
+gpu_latency.json, e3_replay.json,
+e4_rsi.json, e8_slices.json,
+outcome_labels_v2.jsonl, outcome_labels.jsonl, corpus_census.json,
+e2_laya_raw.json, pub_e1_results.json,
+pub_sweep_results.json, pub_coupon.json,
+pub_markov_results.json, e2_meta.json,
+e2_results_cpu_local.json, forensics_stats.json,
+gold_30.json, audit_sample.json,
+outcome_label_summary.json, outcome_label_v2_summary.json,
+tool_parse_report.json, tool_manifest.json,
+pub_fetch_manifest.json, e3_mimo_stream.json and
+every public stream’s *_e2_results.json/*_e2_meta.json pair; the typed-choice feature tensor
+feats_laya_cls.npz, assembled from the sharded extraction passes by assemble_feats.py, is a
+further frozen input). The eight stream names are
+apibank, bpi12, bpi17, helpdesk,
+receipt, roadtraffic, toolbench_train and
+toolbench_eval. The experiments/addendum/ artifacts
+(feat_lat_results.json, e4_rsi_multi.json,
+pub_sweep_fixed_results.json, e3_replay_multi.json,
+e9_graph_necessity.json, e9b_node_prior_curkey.json, e9b_node_prior_nodekey.json) are
+likewise frozen inputs (the E9/E9b option-space arms are produced by
+e9_graph_necessity.py and e9b_node_prior.py, which read only the
+frozen feature tensor, the derived decision streams and the frozen probe reference,
+and which reconcile to e2_layaprobe_results.json as a parity check), and tables/*.tex and figure PDFs are regenerated from these
+artifacts by make_tab_corpus.py,
+render_figs_tabs_real.py and render_pub.py.
+The raw corpus export is internal
+SOC telemetry and cannot be redistributed; the derived corpus joins
+the code release in pseudonymized form (release/)—the 154
+action labels map to stable opaque codes, identifiers are hashed under a
+private salt, and tool-argument payloads and free-text rationales are
+stripped, with independent leak gates keeping the result clean
+(verify_release.py); the label mapping and the salt are withheld
+together with the raw export. Two public-data chains extend the pipeline
+beyond the SOC corpus and re-run from a clean host with one command each:
+chain_pub.sh (fetch pub_tool_fetch.py pub_tool_parse.py pub_e2_build.py pub_e2_train.py, with the
+two analysis add-ons pub_markov.py and
+pub_coupon.py writing pub_markov_results.json and
+pub_coupon.json); every
+downloaded artifact is pinned by sha256 in its fetch manifest (App. B),
+and both pipelines fold through the identical rules
+(fold_rules.py, imported by parse_real_corpus.py,
+pub_e1.py and pub_e2_build.py;
+e2_build.py carries the same rules as its original
+fold_events), with a lineage self-test in
+pub_e2_build.py asserting its decision construction agrees
+with the fold kind-for-kind. The JSONL schema and fold tooling document
+the rest of what a replication needs: parse_real_corpus.py
+consumes any Langfuse-style observations export; the derived-outcome rule
+of §5 is a pure function of the parsed call structure
+(labels, arguments and ordering), reproduced by
+label_real_v2.py on the internal episodes.jsonl; the
+derived outcomes ship precomputed
+(outcome_labels_v2.jsonl) because the release strips the
+argument payloads the rule reads. Models: MIMO Pro V2.6 and DS V4.1 Flash are production
+services behind our gateway (§5); Laya 0.3.21 is public
+(pypi package laya, checkpoint convaiinnovations/laya
+via ModelScope), loaded from a local snapshot. Seeded fits fix
+random_state=0 and torch seeds 0–4; the hidden-state probe and
+the E4 refits train on the full 12,613-decision train split (plus, for
+the E4 refits, the batches accepted so far; an earlier
+6,000-row subsample of the train split was retired before the reported runs; see the
+released e2_laya_probe.py) and all arms
+evaluate on the full test split (3,875 decisions). Timing is
+wall-clock batch-1 on GPU or in-vivo service latency and will vary by
+host and load. The one synthetic element (E4’s 12% corruption injection)
+is regenerated from its stated seed by the E4 script.
+The code release and the pseudonymized derived corpus (release/) are available at
+https://github.com/geilihan/niocis, with a per-file MANIFEST.sha256; the
+derived corpus is released under CC BY 4.0.
+References
+Adriansyah et al. (2011)
+Arya Adriansyah, Boudewijn F. van Dongen, and Wil M. P. van der Aalst.
+Conformance checking using cost-based fitness analysis.
+In IEEE International Enterprise Distributed Object Computing Conference (EDOC), 2011.
+doi: 10.1109/EDOC.2011.12.
+Bala & Shah (2026)
+Ananto Nayan Bala and Faisal Muhammad Shah.
+Multi-agent routing as set-valued prediction: A WildChat benchmark and cost-aware evaluation.
+arXiv preprint arXiv:2606.28925, 2026.
+Berti et al. (2023)
+Alessandro Berti, Sebastiaan van Zelst, and Daniel Schuster.
+PM4Py: A process mining library for Python.
+Software Impacts, 17:100556, 2023.
+DOI: 10.1016/j.simpa.2023.100556.
+Buijs (2014)
+Joos Buijs.
+Receipt phase of an environmental permit application process (’WABO’), CoSeLoG project.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2014.
+DOI: 10.4121/uuid:a07386a5-7be3-4367-9535-70bc9e77dbe6.
+Carmona et al. (2018)
+Josep Carmona, Boudewijn van Dongen, Andreas Solti, and Matthias Weidlich.
+Conformance Checking: Relating Processes and Models.
+Springer, 2018.
+doi: 10.1007/978-3-319-99414-7.
+Chakraborty et al. (2026)
+Abhijit Chakraborty, Ni Trieu, and Vivek Gupta.
+Typed federated artifacts for the Agentic Web: Sharing tool-routing knowledge across frozen, heterogeneous LLM agents.
+arXiv preprint arXiv:2609.06815, 2026.
+Chen et al. (2023)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+FrugalGPT: How to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176, 2023.
+Cheng et al. (2026)
+Zehua Cheng, Wei Dai, and Jiahao Sun.
+this-that-model-1.0: A typed decision model that decides in 30 ms, for a millionth of a cent.
+arXiv preprint arXiv:2609.23886, 2026.
+Cho et al. (2026)
+Seonglae Cho, Franklin Cardenoso Fernandez, Umar Mohammed, Zekun Wu, Kleyton Da Costa, Ilham Wicaksono, and Adriano Koshiyama.
+Automata from agent traces: Failure and next-step prediction.
+arXiv preprint arXiv:2608.23670, 2026.
+de Leoni & Mannhardt (2015)
+Massimiliano de Leoni and Felix Mannhardt.
+Road Traffic Fine Management Process.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2015.
+DOI: 10.4121/uuid:270fd440-1057-4fb9-89a9-b699b47990f5.
+Ding (2026)
+Liang Ding.
+AgentHER: Hindsight experience replay for LLM agent trajectory relabeling.
+arXiv preprint arXiv:2603.21357, 2026.
+Feng et al. (2026)
+Tao Feng, Fangxu Yu, Haozhen Zhang, Zhongjie Dai, Liangqi Yuan, Zijie Lei, Weizhi Zhang, Kunlun Zhu, Haodong Yue, Keyang Xuan, Ge Liu, and Jiaxuan You.
+LLMRouter: Unified infrastructure for developing, evaluating, and deploying LLM routers.
+arXiv preprint arXiv:2608.06867, 2026.
+Fu et al. (2026)
+Dawei Fu, Cheng Jiang, Sitian Qian, Huainan Wang, and Zhongkai Hao.
+SE-GoS: Self-evolving graph-of-skills for skill library at scale.
+arXiv preprint arXiv:2609.08228, 2026.
+Geifman & El-Yaniv (2017)
+Yonatan Geifman and Ran El-Yaniv.
+Selective classification for deep neural networks.
+In Advances in Neural Information Processing Systems (NeurIPS), 2017.
+arXiv:1705.08500.
+Geng et al. (2023)
+Saibo Geng, Martin Josifoski, Maxime Peyrard, and Robert West.
+Grammar-constrained decoding for structured NLP tasks without finetuning.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP), 2023.
+DOI: 10.18653/v1/2023.emnlp-main.674.
+Guo et al. (2017)
+Chuan Guo, Geoff Pleiss, Yu Sun, and Kilian Q. Weinberger.
+On calibration of modern neural networks.
+In International Conference on Machine Learning (ICML), 2017.
+arXiv:1706.04599.
+Hao et al. (2026)
+Yu Hao, Jinxuan Cai, Qi Zhang, Yawen Li, Zhiqiang Zhang, Chuan Shi, and Cheng Yang.
+HiSkill: Empowering LLM agents with hierarchical skill graphs.
+arXiv preprint arXiv:2607.25853, 2026.
+Jiang et al. (2026)
+Yucheng Jiang, Zora Zhiruo Wang, Ruishi Chen, and Diyi Yang.
+Inducing task models from computer-use traces.
+arXiv preprint arXiv:2608.20319, 2026.
+Kingma & Ba (2015)
+Diederik P. Kingma and Jimmy Ba.
+Adam: A method for stochastic optimization.
+In International Conference on Learning Representations (ICLR), 2015.
+arXiv:1412.6980.
+Kourani et al. (2025)
+Humam Kourani, Gyunam Park, and Wil M. P. van der Aalst.
+Revealing inherent concurrency in event data: A partial order approach to process discovery.
+arXiv preprint arXiv:2509.15346, 2025.
+Kwon et al. (2023)
+Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica.
+Efficient memory management for large language model serving with pagedattention.
+In ACM Symposium on Operating Systems Principles (SOSP), 2023.
+DOI: 10.1145/3600006.3613165.
+Leemans (2018)
+Maikel Leemans.
+Statechart Workbench and Alignments Software Event Log.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2018.
+DOI: 10.4121/uuid:7f787965-da13-4bb8-a3fd-242f08aef9c4.
+Leemans et al. (2013)
+Sander J. J. Leemans, Dirk Fahland, and Wil M. P. van der Aalst.
+Discovering block-structured process models from event logs – a constructive approach.
+In Application and Theory of Petri Nets and Concurrency (ICATPN), 2013.
+DOI: 10.1007/978-3-642-38697-8_17.
+Li et al. (2026a)
+Delong Li, Xu Wang, Haochen Gong, Rui Lang, and Guangsheng Yu.
+Replacing large language models with Jev decision models for low-latency edge service orchestration.
+arXiv preprint arXiv:2609.22753, 2026a.
+Li & Zhu (2026)
+Jialong Li and Jialing Zhu.
+Auditing self-evolution in financial agents: Capability gains, security drift, and execution-interface mismatch.
+arXiv preprint arXiv:2608.17684, 2026.
+Li et al. (2026b)
+Jisen Li, Bingxuan Li, Nanyi Jiang, Xuying Ning, Xiyao Wang, Yifan Shen, Heng Wang, Yuqing Jian, Xiaoxia Wu, Ben Athiwaratkun, Pan Lu, Jiaxuan You, and Bingxin Zhao.
+Multi-turn agentic scientific literature search via workflow induction.
+arXiv preprint arXiv:2607.00597, 2026b.
+Li et al. (2023)
+Minghao Li, Yingxiu Zhao, Bowen Yu, Feifan Song, Hangyu Li, Haiyang Yu, Zhoujun Li, Fei Huang, and Yongbin Li.
+API-Bank: A comprehensive benchmark for tool-augmented LLMs.
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP), 2023.
+arXiv:2304.08244.
+Li et al. (2026c)
+Yubo Li, Yidi Miao, Ramayya Krishnan, and Rema Padman.
+JEV-as-a-judge: Accept when confident, escalate when unsure.
+arXiv preprint arXiv:2609.26550, 2026c.
+Li et al. (2026d)
+Zhiyuan Li, Linyuan Gao, Xuechun Ding, Hongwei Chen, Yuan Wu, and Yi Chang.
+CaSKG: Counterfactual-causal skill graphs for scalable agent skill retrieval.
+arXiv preprint arXiv:2608.25500, 2026d.
+Liu et al. (2026)
+Xinchen Liu, Hang Zhou, Yingjie Zong, Yuchuan Tian, Liuyang Song, Shuo Zhang, Yulong Li, Wei He, Mengyu Zheng, Runke Liu, Siyang Cheng, Xiang Kuang, Hailin Hu, Kai Han, and Yunhe Wang.
+Agentic routing: The harness-native data flywheel.
+arXiv preprint arXiv:2607.11399, 2026.
+Liu et al. (2024)
+Zuxin Liu, Thai Hoang, Jianguo Zhang, Ming Zhu, Tian Lan, Shirley Kokane, Juntao Tan, Weiran Yao, Zhiwei Liu, Yihao Feng, Rithesh Murthy, Liangwei Yang, Silvio Savarese, Juan Carlos Niebles, Huan Wang, Shelby Heinecke, and Caiming Xiong.
+Apigen: Automated pipeline for generating verifiable and diverse function-calling datasets.
+arXiv preprint arXiv:2406.18518, 2024.
+Lu et al. (2026)
+Yifan Lu, Qiyue Zhang, Shenrun Zhang, Zhibo Yu, Zhuang Wang, Hanjie Chen, and Jiarong Xing.
+The routing plateau: Understanding and breaking the accuracy limits of LLM routers.
+arXiv preprint arXiv:2606.07587, 2026.
+Ma et al. (2026)
+Weiyu Ma, Liangbing Zhao, Yongcheng Zeng, and Jian Zhao.
+JEV-Star: Fast, low-cost StarCraft II control with language-model planning.
+arXiv preprint arXiv:2609.27331, 2026.
+Mannhardt (2016)
+Felix Mannhardt.
+Sepsis Cases - Event Log.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2016.
+DOI: 10.4121/uuid:915d2bfb-7e84-49ad-a286-dc35f063a460.
+NeoHorse Team et al. (2026)
+NeoHorse Team, Guoliang Cao, Guohao Dai, Tianyu Guo, Kai Han, Hailin Hu, et al.
+NeoHorse-1: Towards recursive self-improvement via agentic post-training with routing harness.
+arXiv preprint arXiv:2609.08183, 2026.
+Nguyen et al. (2026a)
+Hoang Nguyen, Xiaohao Xu, and Xiaonan Huang.
+Latent geometry beyond search: Amortizing planning in world models.
+arXiv preprint arXiv:2605.08732, 2026a.
+Nguyen et al. (2026b)
+Michael Nguyen, Quoc Nguyen, and Paul Vuong.
+Recursive self-evolving agents via held-out selection.
+arXiv preprint arXiv:2606.28374, 2026b.
+Ong et al. (2024)
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E. Gonzalez, M Waleed Kadous, and Ion Stoica.
+RouteLLM: Learning to route LLMs with preference data.
+arXiv preprint arXiv:2406.18665, 2024.
+Pan et al. (2026)
+Melissa Z. Pan, Negar Arabzadeh, Mathew Jacob, Fiodar Kazhamiaka, Esha Choukse, and Matei Zaharia.
+Natural language query to configuration for retrieval agents.
+arXiv preprint arXiv:2605.27361, 2026.
+Paul & Nandy (2026)
+Rudrendu Kumar Paul and Sourav Nandy.
+AgentRouter: Heterogeneous model routing for cost-optimal multi-step agentic workflows.
+arXiv preprint arXiv:2609.22951, 2026.
+Polato (2017)
+Mirko Polato.
+Dataset belonging to the help desk log of an Italian Company.
+University of Padova (4TU.ResearchData), dataset, 2017.
+DOI: 10.4121/uuid:0c60edf1-6f83-4e75-9367-4c63b3e9d5bb.
+Pomerleau (1991)
+Dean A. Pomerleau.
+Efficient training of artificial neural networks for autonomous navigation.
+Neural Computation, 3(1), 1991.
+DOI: 10.1162/neco.1991.3.1.88.
+Qian et al. (2026)
+Yiyu Qian, Liyuan Zhao, and Tim Miller.
+M2-PALE: A framework for explaining multi-agent MCTS–Minimax hybrids via process mining and LLMs.
+arXiv preprint arXiv:2604.14687, 2026.
+Qin et al. (2023)
+Yujia Qin, Shihao Liang, Yining Ye, Kunlun Zhu, Lan Yan, Yaxi Lu, Yankai Lin, Xin Cong, Xiangru Tang, Bill Qian, Sihan Zhao, Lauren Hong, Runchu Tian, Ruobing Xie, Jie Zhou, Mark Gerstein, Dahai Li, Zhiyuan Liu, and Maosong Sun.
+ToolLLM: Facilitating large language models to master 16000+ real-world apis.
+arXiv preprint arXiv:2307.16789, 2023.
+Ren et al. (2026)
+Simiao Ren, Kidus Zewde, Xingyu Shen, Yuchen Zhou, Dennis Ng, Ankit Raj, Tommy Duong, Yuxin Zhang, and Neo Tiangratanakul.
+Open-Jev judgments on CallScreenBench: Calibrated one-pass scam screening with a small language model.
+arXiv preprint arXiv:2609.23959, 2026.
+Shang et al. (2026)
+Ziqiao Shang, Ling-Yue Ge, and Lan-Zhe Guo.
+GraphSkillAA: Attribution-guided skill-graph updating with targeted validation and rollback.
+arXiv preprint arXiv:2609.20455, 2026.
+Shinn et al. (2023)
+Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao.
+Reflexion: Language agents with verbal reinforcement learning.
+In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+doi: 10.48550/arXiv.2303.11366.
+Sun et al. (2026a)
+Rui Sun, Zhi Zheng, Zhenkun Wang, and Zhichao Lu.
+GraphSkillEvo: Evolutionary optimization of graph-structured agent skills.
+arXiv preprint arXiv:2609.21749, 2026a.
+Sun et al. (2026b)
+Yu Sun, Junhao Xu, Jiajia Shi, and Zijin Yang.
+Type-safe is not error-free: A constrained decision head follows the option name, not the rubric bound to it.
+arXiv preprint arXiv:2609.26758, 2026b.
+Sutton et al. (1999)
+Richard S. Sutton, Doina Precup, and Satinder Singh.
+Between MDPs and semi-MDPs: A framework for temporal abstraction in reinforcement learning.
+Artificial Intelligence, 112, 1999.
+DOI: 10.1016/S0004-3702(99)00052-1.
+Tacke genannt Unterberg et al. (2026)
+Leah Tacke genannt Unterberg, Lisa L. Mannel, and Wil M. P. van der Aalst.
+Monotonicity-guided bottom-up Petri net discovery: The SPECpp framework.
+arXiv preprint arXiv:2608.09398, 2026.
+Tax et al. (2017)
+Niek Tax, Ilya Verenich, Marcello La Rosa, and Marlon Dumas.
+Predictive business process monitoring with LSTM neural networks.
+In Advanced Information Systems Engineering (CAiSE), 2017.
+DOI: 10.1007/978-3-319-59536-8_30.
+van der Aalst (2016)
+Wil M. P. van der Aalst.
+Process Mining: Data Science in Action.
+Springer, 2016.
+DOI: 10.1007/978-3-662-49851-4.
+van Dongen (2011)
+Boudewijn van Dongen.
+Real-life event logs - Hospital log.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2011.
+DOI: 10.4121/uuid:d9769f3d-0ab0-4fb8-803b-0d1120ffcf54.
+van Dongen (2012)
+Boudewijn van Dongen.
+BPI Challenge 2012.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2012.
+DOI: 10.4121/uuid:3926db30-f712-4394-aebc-75976070e91f.
+van Dongen (2017)
+Boudewijn van Dongen.
+BPI Challenge 2017.
+Eindhoven University of Technology (4TU.ResearchData), dataset, 2017.
+DOI: 10.4121/uuid:5f3067df-f10b-45da-b98b-86ae4c7a310b.
+Wang et al. (2023)
+Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar.
+Voyager: An open-ended embodied agent with large language models.
+arXiv preprint arXiv:2305.16291, 2023.
+Wang et al. (2024)
+Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, and Graham Neubig.
+Agent workflow memory.
+arXiv preprint arXiv:2409.07429, 2024.
+Warner et al. (2025)
+Benjamin Warner, Antoine Chaffin, Benjamin Clavié, Orion Weller, Oskar Hallström, Said Taghadouini, Alexis Gallagher, Raja Biswas, Faisal Ladhak, Tom Aarsen, Griffin Thomas Adams, Jeremy Howard, and Iacopo Poli.
+Smarter, better, faster, longer: A modern bidirectional encoder for fast, memory efficient, and long context finetuning and inference.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL), 2025.
+DOI: 10.18653/v1/2025.acl-long.127.
+Wu & Lim (2026)
+Tiantong Wu and Wei Yang Bryan Lim.
+REFLEX with Jev for efficient selective control in LLM agents.
+arXiv preprint arXiv:2609.26532, 2026.
+Xue et al. (2026)
+Shuhan Xue, Jianyuan Zhong, Ziyuan Nan, Wenbin Li, Zhaochen Yu, Jinchao Ding, Qiang Gao, Pengyu Zhan, Yuntong Zhang, Tian Cheng, Zhenfei Yin, Yingcheng Wu, and Ling Yang.
+ScienceBuddy: Recursive-in-recursive self-improvement for interactive scientific agents.
+arXiv preprint arXiv:2609.17523, 2026.
+Yang et al. (2026)
+Kaisen Yang, Zheng Jiang, Yuzhao Peng, Houde Qian, Boshi Zhang, Youjie Zheng, Shijin Hong, Qingle Liu, Ruoyu Han, Bohan Lyu, Bingxiang He, Eren Cai, Calvin Xiao, and Qinhuai Na.
+Scalable behaviour cloning on browser using via skill distillation.
+arXiv preprint arXiv:2606.32014, 2026.
+Yao et al. (2023)
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao.
+ReAct: Synergizing reasoning and acting in language models.
+In International Conference on Learning Representations (ICLR), 2023.
+doi: 10.48550/arXiv.2210.03629.
+Zheng et al. (2026)
+Tong Zheng, Xidong Wu, Zheng Zhang, Zhankui He, Chaoyi Zhang, Benjamin Coleman, Ruoqiao Wei, Di Bai, Haolin Liu, Rui Liu, Xue Wang, Yue Zhuan, Wang-Cheng Kang, Renkai Xiang, Heng Huang, Xinwu Cheng, and Yunsong Guo.
+Dream-RSI: Recursive self-improvement through evolving worlds.
+arXiv preprint arXiv:2609.14858, 2026.
+Appendix A: fold statistics of the production corpus
+The fold of §4 decomposes the 22,192 logged tool calls
+into 15,704 advance (forward) hops and 6,488 loop events (29.2% of
+steps). The 4,124 retry events arrive in 2,164 same-label repeat
+runs (a run of 5). The one
+synthetic element is E4’s corruption model: round 3 flips 12% of update
+labels to a uniformly drawn non-target option—the draw is seeded by the
+script’s per-round RNG (RandomState(100+round), i.e. 103 for
+round 3)—a deliberate stand-in for upstream policy regressions.
+The multi-chain study quoted in the E4 figure caption runs ten refit chains: five coupled seed offsets (the torch init, the corruption draw and the validation-split permutation all shifted together) run as two 5-chain arms—one under the row-level stream split (seed
+offsets 0/1000/2000/3000/4000) and one under the whole-trace split
+(1000–5000; four of the five offsets shared). Each chain makes four candidate updates, so the study reports 13 refusals in 40 attempts over 6 of the 10 chains, with held-out accuracy averaging 30.3% e4_rsi_multi.json (Reproducibility).
+Appendix B: services and statistical details
+The opponent (MIMO Pro V2.6) and the judge (DS V4.1 Flash) are served through our production gateway (vLLM
+backend; both are reasoning models that emit reasoning traces; decoding at
+temperature 0 with a 2,048-token completion budget). In-vivo call
+latencies appear in §6; smoke probes on tiny next-hop
+prompts run at p50 0.5 s (MIMO Pro V2.6) and 0.45 s (DS V4.1 Flash), growing with prompt
+and reasoning length (episode-level judge calls in
+§5 ran at p50 2.0 s, p90 5.6 s). The typed encoder’s
+backbone is Laya 0.3.21 with the convaiinnovations/laya checkpoint
+(ModernBERT-large encoder; marker-position decision head; an
+accept/escalate head with cost ratio escalate 0.5 versus wrong 3.0—matching
+the gap metric’s choice:11+ Kingma & Ba, 2015, 90-epoch fits for both objectives, batch 512—the released
+e2_laya_probe.py defaults) on the full
+12,613-decision train
+split, with 5 seeds (0–4) for error bars (the feature-MLP readouts use 60-epoch fits
+over these seeds; the E4 and slice refits reuse the probe’s frozen encoder features
+with 60-epoch fits).
+Trained readout time budgets: feature arms fit in seconds on CPU; the
+probe’s one-time encoder extraction covers the full train/test splits
+(12,613 + 3,875 decisions) in 512-text chunks on GPU (throughput is
+host-specific). Model
+latency is wall-clock batch-1 on one NVIDIA H20 (in the
+nvcr.io/nvidia/pytorch:26.03-py3 container): typed-choice head
+predict 19.5 ms p50 (encoder included) over 17 declared options, the
+measured prompt’s count (50 warm trials; held-out states declare 40.2
+options on average), bare encoder forward 10.0 ms p50 (the probe’s marginal
+per-state cost), and, in vivo and on CPU, 0.30 s p50 per state for the
+full Laya typed-choice pipeline (the zero-shot arm)
+(gpu_latency.json, e2_laya_results.json); service
+latencies vary under production load.
+Public corpus provenance (E5).
+Six event logs, fetched 2026-09-29 from their canonical hosts (some via pinned
+mirrors) and pinned by
+sha256 (pub_fetch_manifest.json): receipt, roadtraffic and
+helpdesk (pm4py-core test fixtures Berti et al., 2023 via the gh-proxy mirror),
+BPIC’12 (pm4py bpic2012.xes.gz), BPIC’17 and the Statechart
+Workbench software session (the 4TU file service; session log of Leemans (2018)). The tool-trajectory arm
+uses API-Bank (Li et al., 2023) (263 scenario files from
+AlibabaResearch/DAMO-ConvAI) and
+ToolBench (Qin et al., 2023) toolllama_G123_dfs chains
+(Adorg/ToolBench mirror on
+hf-mirror.com; 300 eval and 26,999 train trajectories), sha256-pinned in
+tool_manifest.json. Two candidate corpora were deliberately dropped
+rather than approximated—Zenodo discovery only surfaced a course homework
+scaffold for the Sepsis cases log of Mannhardt (2016) and a paper’s inputs.zip bundle for BPIC’11 (2011
+BPI Challenge van Dongen, 2011)—and the xLAM 60k function-calling corpus (Liu et al., 2024) stays behind a
+HuggingFace LFS gate that denies anonymous fetches; no domestic
+mirror hosts that corpus. All three are simply absent: a
+missing row beats uncertain lineage. A builder-correction ledger accompanies the pipeline:
+URLs are verified against host APIs before hardcoding; extension-less 4TU
+links are typed by content magic; Content-Length and full gzip/zip
+integrity checks caught two silently truncated downloads (17.6 MB of
+29.7 MB and 6.8 MB of 147 MB) before any number was computed from
+them; per-URL watchdogs guard against resolver hangs; and an XES trace-ID
+fallback covers software logs (which label traces
+concept:instance, not concept:name). Every reported
+number travels through verified, integrity-checked local copies.
+Transition-table baseline.
+Contexts over the traced node
+flow (orders 0–3) are counted on the training fold of each of the nine
+decision streams (SOC; API-Bank, BPIC’12, BPIC’17, helpdesk, receipt,
+roadtraffic and the two ToolBench streams); each order interpolates down
+to the training marginal with a cascading
+weight 5 majority arm to the digit and
+matches every other stream’s identically-built look-up-table (LUT) arm
+exactly; the interpolated tables (an interpolated n-gram with backoff
+semantics—the backoff Markov) gate before scoring. For the
+majority arm, test accuracy equals its option-masked accuracy on all
+nine streams (pub_markov_results.json): option-gating never
+removes a correct majority prediction. The label catalog is
+treated as known (the class index covers every corpus label, held-out
+names included, so no action target is out of vocabulary). The public
+row encoding would bucket one at <stop>, and the edge-ID arms
+map training-fold-unseen edge targets to <unk_edge>; option
+sets and edge identifiers come from the training fold only.
+Occupancy-null computation.
+The dashed occupancy null of
+Figure 7a evaluates pub_coupon.json); its p50-versus-expectation comparison carries two residual components
+by design: the 20-draw median sampling noise of the panels and any
+mean-versus-median mismatch (
+Catalog-size sweep (the edge-pays-at-scale hypothesis,
+§9).
+pub_sweep.py holds the fold, features and training procedure fixed
+while shrinking the option vocabulary to the top-
+The induced graph read as a discovered model.
+For completeness we report the four standard discovery dimensions for the
+induced graph (fitness is the share of traces whose every
+consecutive kept pair is a model edge, with a token-replay flavour
+(precision is the
+escaping-edge form (ETConformance style: generalization is the counting approximation
+(simplicity
+is reported as counts (143 nodes with outgoing edges, 2,517 edges—1,944
+forward, 573 recovery—mean out-degree 17.6). The graph is induced from the
+train fold, so in-sample readings are degenerate by construction
+(trace- and token-level fitness

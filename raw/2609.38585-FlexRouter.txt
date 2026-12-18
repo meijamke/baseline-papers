@@ -1,0 +1,527 @@
+FlexRouter: Learning Complementary Model Sets for Flexible LLM Routing
+Wang Wei
+Affiliation: Virginia Tech
+Email: wangwei718@vt.edu
+Harry Yang
+Affiliation: Independent Researcher
+Email: hdardiry@vt.edu
+Tiankai Yang
+Affiliation: University of Southern California
+Samyadeep Basu
+Affiliation: Adobe Research
+Hongjie Chen
+Affiliation: Dolby Labs
+Andy Zhao
+Affiliation: University of Southern California
+Franck Dernoncourt
+Affiliation: Adobe Research
+Ryan A. Rossi
+Affiliation: Adobe Research
+Hoda Eldardiry
+††thanks: Corresponding author.
+Affiliation: Virginia Tech
+Abstract
+Existing Large Language Model (LLM) routing methods score LLMs independently to select top-answer coverage, maximizing the probability that at least one selected model yields a correct response.
+This objective aligns with practical inference pipelines where multiple candidate outputs are generated and a downstream verifier or user selects the final one.
+We formulate routing as a coverage-oriented subset selection problem and model the routing policy using Determinantal Point Processes (DPPs), which naturally capture both model competence and redundancy. To directly optimize coverage without requiring a ground-truth target subset, we introduce a training objective based on marginalizing over failure sets. During inference, we employ a greedy strategy based on marginal log-determinant gains, enabling the router to adaptively determine subset sizes without a predefined budget.
+Extensive experiments on the large-scale RouterEval benchmark demonstrate that our proposed FlexRouter achieves higher coverage with lower redundancy across both in-domain and out-of-domain tasks than strong baselines while maintaining flexible inference cost.
+1 Introduction
+Large Language Models (LLMs) are increasingly deployed as pools of heterogeneous models that differ in capability, specialization, and inference cost (Chen et al., 2023).
+A core problem in using LLMs systematically is routing: given an input query, which LLM(s) should be invoked to maximize answer quality under a compute budget.
+Routing is closely related to earlier methods such as classic conditional computation and mixture-of-experts, where a gating mechanism activates a small fraction of experts per input (Jacobs et al., 1991; Shazeer et al., 2017).
+In modern LLM serving, routing has become especially important since no single model dominates across all tasks (Srivatsa et al., 2024), and the candidate set can be large and rapidly evolving (Hu et al., 2024; Huang et al., 2025a).
+A common strategy in LLM routing is to assign each candidate model a predicted score and select the top-(Zhuang et al., 2025; Chen et al., 2024). Although simple and effective, this design overlooks an important characteristic of modern LLM systems: model correlation. Models trained with similar data or architectures often exhibit similar strengths and failure modes. As a result, independent selection of the highest-scoring models can lead to redundant selections that produce nearly identical outputs. When these outputs are incorrect, the entire subset fails, limiting the probability of obtaining at least one correct answer.
+As illustrated in Figure 2, SOTA routing models that do not take diversity into account tend to
+produce multiple similar responses that fail in the same way, while our approach that selects a diverse set of models yields varied reasoning paths and increases the likelihood that at least one response is correct.
+Such diversity is particularly important in real-world systems, where multiple candidate responses are generated and a downstream verifier, reranker, or human user selects the final answer. In these settings, the key objective is not that all selected models are similarly correct but that they could be diverse and at least one of them is correct. This does not by itself solve final answer selection, but it provides a necessary candidate pool for downstream selection. If all selected models fail, no downstream selector can recover the correct answer.
+Motivated by this observation, we formulate LLM routing as a coverage-oriented subset selection problem. Given an input query, our objective is to select a subset of models that maximizes the likelihood of obtaining at least one correct response while minimizing redundant selections.
+To achieve this, we propose FlexRouter, a routing framework that explicitly models both model competence and inter-model correlations. We parameterize the routing policy using Determinantal Point Processes (DPPs) (Han et al., 2017). DPPs naturally define a distribution over subsets, inherently favoring selections that are high-quality and diverse. Unlike independent scoring methods, DPPs penalize the joint selection of highly similar models, encouraging complementary model sets.
+A central challenge in this framework is learning under set-valued objectives (Dietterich et al., 1997; Cour et al., 2011). For any given query, there is generally no unique ground-truth subset, as any combination containing at least one successful model is acceptable. Because standard supervised learning requires fixed targets, we must instead optimize directly for answer coverage. To bridge this gap, we introduce a coverage-aligned training objective designed to maximize the probability of sampling a subset with at least one correct model.
+This objective is derived by marginalizing over failure sets, yielding a tractable objective in terms of DPP determinants.
+At inference time, FlexRouter performs greedy subset selection using marginal log-determinant gains (Nemhauser et al., 1978) and employs an adaptive stopping rule. This allows the router to dynamically determine the number of models to invoke for each query, allocating more resources to difficult queries while avoiding unnecessary computation on easier ones (Han et al., 2021).
+We evaluate FlexRouter on the large-scale RouterEval benchmark (Huang et al., 2025a), which provides extensive model–query performance records across a broad range of tasks.
+FlexRouter consistently achieves higher answer coverage than strong routing baselines with lower inference cost.
+Moreover, FlexRouter reduces redundancy in the selected subsets.
+These results highlight the value of explicitly modeling model correlations and performing adaptive subset selection for LLM routing at scale.
+Contributions.
+Our main contributions are:
+(i) we formulate LLM routing as a coverage-oriented subset selection problem that emphasizes the probability of obtaining at least one correct answer;
+(ii) we propose FlexRouter, a DPP-based subset routing framework that jointly models model quality and redundancy to select complementary and diverse model sets;
+(iii) we derive a tractable coverage training objective via failure-set marginalization that directly optimizes the probability of selecting at least one correct model;
+(iv) we develop an adaptive greedy inference strategy that selects variable-size subsets without requiring a fixed budget;
+(v) we demonstrate consistent improvements on RouterEval (Huang et al., 2025a), including higher coverage with lower redundancy under flexible inference cost.
+2 Methodology
+2.1 Problem Formulation
+Let
+For a specific query Correct Set Failure Set
+(1)
+The routing task is successful if the selected subset
+(2)
+2.2 Complementary Model Sets Parameterization
+To capture both the individual capabilities of models and their pairwise correlations, we model the subset selection probability using a Determinantal Point Process (DPP) which defines a distribution over subsets that naturally favors high-quality yet non-redundant selections, aligning with the coverage-based routing objective. A DPP is fully parameterized by a positive semi-definite (PSD)
+(3)
+where
+Query and Model Embeddings.
+Let
+(4)
+where
+We define a similarity matrix
+(5)
+Kernel Construction.
+The final query-dependent kernel
+(6)
+Element-wise, this corresponds to
+2.3 Learn to Maximize Coverage
+The standard maximum likelihood estimate for DPPs assumes access to an observed target subset. In our setting, the supervision does not specify a unique optimal routing decision. Any subset that intersects the correct set
+To efficiently compute the probability of success, we consider its complement, i.e., the probability that a sampled subset B, Proposition 3 for detailed analysis):
+(7)
+The probability of success (Hit) is therefore
+(8)
+Auxiliary Supervision.
+In addition to the coverage objective, we include a binary cross-entropy (BCE) loss on the predicted model-wise correctness scores
+(9)
+where
+2.4 Flexible Router Inference
+At inference time, we seek the subset (Gillenwater et al., 2012). However, exact MAP inference is NP-hard (Civril and Magdon-Ismail, 2009). We employ a greedy algorithm with an adaptive stopping condition.
+We initialize
+(10)
+Using the Schur complement, this can be computed efficiently as:
+(11)
+Stopping Condition:
+Unlike top-B, Proposition 1-2 for formal proofs and intuition), allowing the router to adaptively balance coverage and computational cost.
+3 Experiments
+We evaluate FlexRouter on large-scale LLM routing benchmarks to answer the following questions:
+(i) Does FlexRouter improve coverage over independent-scoring baselines?
+(ii) Does modeling complementarity reduce redundancy in the selected model sets?
+(iii) Can flexible routing reduce inference cost while maintaining high coverage?
+(iv) Does the learned routing policy generalize to unseen tasks?
+3.1 Benchmarks and Baselines
+We evaluate FlexRouter on RouterEval (Huang et al., 2025b), a large-scale LLM routing benchmark that provides binary correctness labels for each query–model pair. We consider two settings with shared candidate pools: a medium-pool setting with 3811 candidate LLMs and a large-pool setting with 5000 candidate LLMs.
+Datasets. For the medium-pool setting, we train and evaluate in-domain on BBH (Suzgun et al., 2022), MATH (Hendrycks et al., 2021b), and GPQA (Rein et al., 2023), and test out-of-domain generalization on IFEval (Zhou et al., 2023) and MuSR (Sprague et al., 2024). For the large-pool setting, the in-domain tasks are MMLU (Hendrycks et al., 2021a), HellaSwag (Zellers et al., 2019), GSM8K (Cobbe et al., 2021), and ARC (Clark et al., 2018), while TruthfulQA (Lin et al., 2022) and WinoGrande (Sakaguchi et al., 2021) are used for out-of-domain evaluation. For in-domain evaluation, we report results on held-out 20% test splits of the training tasks. For out-of-domain evaluation, the router is trained only on the in-domain tasks and evaluated on unseen tasks. Details are in Table 7 and Appendix C.1.
+Baselines.
+We compare FlexRouter with strong routing baselines. Independent scoring ranks models by predicted correctness and selects the top-EmbedLLM (Zhuang et al., 2025) learns query-dependent model scores in a shared embedding space, but still performs independent top-BaRP (Wei et al., 2025) formulates routing as a multi-objective contextual bandit and learns an adaptive policy under bandit feedback. We also report the Ref. score, which is the performance of a representative strong single model on each benchmark and serves as a single-model reference. Additional baseline details are deferred to Appendix C.2. For fixed-budget comparisons, all routing methods are evaluated with the same maximum selection budget.
+We also evaluate additional coverage- and diversity-oriented baselines, including Random-k, MaxDiversity, and MMR. We defer their definitions and results to Appendix D.2.
+3.2 Evaluation Metrics
+Let Success@, the fraction of queries for which at least one selected model is correct:
+(12)
+To measure redundancy, we report ILD@ (Intra-List Diversity), defined as the average pairwise cosine distance among the selected models in a fixed pretrained embedding space:
+(13)
+Higher ILD indicates less redundant and more complementary selections. Further metric details are provided in Appendix C.3.
+3.3 Implementation Details
+FlexRouter uses a shared query encoder to map each query into a representation, and learnable model embeddings to represent candidate models. Queries are encoded using RoBERTa-base and projected into a shared 128-dimensional space, which is used to construct the query-dependent DPP kernel. The model is trained with Adam for up to 100 epochs. The training objective combines the coverage loss with an auxiliary binary cross-entropy loss with weight C.4.
+Downstream Answer Selection.
+FlexRouter focuses on candidate-pool construction rather than final answer selection. Its objective is to select a complementary subset of models such that at least one selected model is likely to produce a correct response for the given task.
+Therefore, Success@k should be interpreted as a routing-stage coverage metric, not as final deployed accuracy. In practice, the routed candidates can be passed to a task-specific verifier, reward model, LLM-as-judge reranker, self-consistency or aggregation method, or human user. However, these downstream mechanisms are not guaranteed to recover a lone correct response in every setting. A full end-to-end evaluation with a concrete selector is therefore complementary to our work and remains an important future direction.
+3.4 Routing Performance
+Tables 1 and 2 report routing performance
+measured by Success@10 on the two RouterEval settings.
+Across both settings, FlexRouter achieves the highest average success rate,
+demonstrating the benefit of selecting complementary model subsets.
+Medium-pool setting results.
+The medium-pool setting (Table 1) contains fewer candidate models and several challenging
+reasoning benchmarks.
+FlexRouter achieves the best overall performance with an average
+Success@10 of 0.8632.
+The improvement is most pronounced on GPQA, where FlexRouter substantially
+outperforms both baselines.
+The method also achieves the highest performance on both out-of-domain
+tasks, suggesting that the learned routing policy
+generalizes well to unseen tasks.
+Large-pool setting results.
+On the large-pool setting (Table 2), FlexRouter achieves the best
+overall performance with an average Success@10 of 0.9914.
+The method obtains the highest score on five of the six tasks and performs
+particularly well on the out-of-domain benchmarks TruthfulQA and WinoGrande.
+These results indicate that explicitly modeling correlations between models
+helps identify complementary candidates and increases the likelihood that at
+least one selected model produces a correct answer.
+EmbedLLM achieves the highest score on MATH.
+This behavior likely reflects that MATH contains a small number of specialist
+models with strong performance, where selecting the highest-scoring models
+independently can already perform well.
+Nevertheless, FlexRouter consistently achieves the best average performance
+across tasks, indicating that modeling model complementarity provides a
+robust advantage across diverse benchmarks.
+Additional coverage analysis.
+To further analyze the behavior across smaller budgets and the composition of selected pools, Appendix D.1 reports Success@k curves, Avg-Correct@10, and Zero-Correct Rate. These analyses show that FlexRouter’s advantage appears in the multi-model setting and that it reduces all-wrong selected pools.
+3.5 Subset Diversity
+We next examine whether the selected model subsets exhibit higher diversity.
+Tables 3 and 4 report ILD@10, which measures
+the average pairwise cosine distance between embeddings of the selected models.
+Higher values indicate that the router selects models that are less redundant
+and more complementary.
+Across both settings, FlexRouter consistently produces the most diverse model
+subsets.
+On the large-pool setting (Table 4), FlexRouter achieves the
+highest average ILD@10 and obtains the best result on five of the six tasks.
+In particular, the diversity gains are most pronounced on ARC, TruthfulQA, and
+WinoGrande, where the selected models are substantially more dissimilar than
+those chosen by the baselines.
+Although BaRP produces relatively high diversity score on MMLU, its selections are
+nearly constant across tasks, suggesting that it relies on a fixed set of
+models rather than adapting to query-specific complementarity.
+The difference is even more pronounced on the medium-pool setting
+(Table 3), where FlexRouter achieves substantially higher
+ILD@10 on every task.
+In contrast, EmbedLLM and BaRP produce relatively low diversity scores,
+indicating that their routing strategies tend to select similar models.
+These results provide empirical evidence that FlexRouter effectively captures
+model complementarity during routing.
+By explicitly modeling correlations between models, the router selects
+subsets that are both high-quality and diverse, which directly supports the
+coverage improvements observed in Section 3.4.
+3.6 Generalization to Unseen Tasks
+We next examine whether the learned routing policy generalizes to tasks that are not observed during training.
+Across both RouterEval settings, FlexRouter consistently achieves the best Success@10 on the out-of-domain benchmarks according to Tables 1 and 2, indicating that the routing strategy learned on the in-domain tasks transfers effectively to unseen evaluation settings.
+The diversity analysis further supports this observation.
+As shown in Tables 3 and 4, FlexRouter selects substantially more diverse model subsets on the out-of-domain tasks compared with both baselines.
+This behavior suggests that the router captures general patterns of model complementarity rather than memorizing task-specific preferences.
+Together, these results indicate that modeling correlations between models enables FlexRouter to construct complementary model subsets that remain effective even when routing queries from previously unseen tasks.
+3.7 Ablation on Kernel Design
+The DPP kernel requires a similarity measure between model embeddings.
+Our default design uses cosine similarity, while an alternative
+is a Gaussian RBF kernel (as detailed in Appendix A)
+5 reports results on both RouterEval settings
+at
+3.8 Adaptive Subset Size via Stopping Threshold
+FlexRouter allows adaptive control of inference cost through a stopping threshold 4 illustrates the resulting coverage–cost trade-off on the combined in-domain test set of the large-pool setting (6.
+These results demonstrate that the stopping threshold provides a simple mechanism for controlling the coverage–cost trade-off. Importantly, the subset size varies across queries, indicating that FlexRouter adapts its inference budget to query difficulty rather than using a fixed number of models.
+4 Limitations and Scope
+FlexRouter focuses on routing-stage candidate-pool construction rather than final answer selection. Success@k measures whether the selected subset contains at least one correct model, so it should not be interpreted as final deployed accuracy. The selected candidates may be passed to a verifier, reranker, aggregation method, or human user, but these downstream mechanisms are not guaranteed to recover a correct answer in every case. Jointly evaluating FlexRouter with concrete downstream selectors is an important future direction.
+Our diversity analysis measures model-level diversity using fixed model embeddings, which does not necessarily imply output-level semantic diversity for every query. Since RouterEval provides correctness labels but not full generated responses for all query–model pairs, response-level diversity and answer-agreement analysis are left for future work.
+Our cost analysis uses the number of invoked models, or average subset size, as a proxy for inference cost. Real deployment cost also depends on model-specific latency, token price, output length, batching, and hardware constraints. Extending FlexRouter to optimize such model-specific costs is a useful future direction.
+5 Conclusion
+We presented FlexRouter, a coverage-oriented routing framework that selects complementary subsets of LLMs under flexible inference budgets. By modeling routing as a subset selection problem with determinantal point processes, FlexRouter explicitly accounts for model correlations and reduces redundant model selections. A coverage-aligned training objective enables learning without requiring a ground-truth target subset while an adaptive greedy inference procedure determines subset sizes on a per-query basis without enforcing a fixed budget.
+Experiments and ablation studies on the RouterEval benchmark demonstrate that FlexRouter achieves higher coverage than strong baselines while maintaining flexible inference cost and lower redundancy, highlighting the benefits of correlation-aware and adaptive subset selection for LLM routing at scale.
+Ethics Statement
+This work studies routing among existing LLMs and does not introduce new models or training data. As such, it inherits potential biases and risks present in the underlying models. By promoting diverse model selection, our method may surface a broader range of outputs, including both useful alternatives and undesirable content. In practice, it should be combined with downstream safeguards such as verification, filtering, or human oversight. Our approach may improve efficiency by reducing redundant model usage, but adaptive routing can also increase cost for difficult queries if not properly controlled.
+References
+Affandi et al. (2014)
+R. H. Affandi, E. Fox, R. Adams, and B. Taskar
+Learning the parameters of determinantal point process kernels.
+In International Conference on Machine Learning,
+pp. 1224–1232.
+Cited by: Appendix E.
+Chen et al. (2023)
+L. Chen, M. Zaharia, and J. Zou
+Frugalgpt: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: §1.
+Chen et al. (2024)
+S. Chen, W. Jiang, B. Lin, J. T. Kwok, and Y. Zhang
+RouterDC: query-based router by dual contrastive learning for assembling large language models.
+In Advances in Neural Information Processing Systems,
+Cited by: Appendix E,
+§1.
+Cho et al. (2019)
+S. Cho, C. Li, D. Yu, H. Foroosh, and F. Liu
+Multi-document summarization with determinantal point processes and contextualized representations.
+In Proceedings of the 2nd Workshop on New Frontiers in Summarization,
+pp. 98–103.
+Cited by: Appendix E.
+Civril and Magdon-Ismail (2009)
+A. Civril and M. Magdon-Ismail
+On selecting a maximum volume sub-matrix of a matrix and related problems.
+Theoretical Computer Science 410 (47-49), pp. 4801–4811.
+Cited by: §2.4.
+Clark et al. (2018)
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal, C. Schoenick, and O. Tafjord
+Think you have solved question answering? try arc, the ai2 reasoning challenge.
+arXiv preprint arXiv:1803.05457.
+Cited by: §C.1,
+§3.1.
+Cobbe et al. (2021)
+K. Cobbe, V. Kosaraju, M. Bavarian, M. Chen, H. Jun, L. Kaiser, M. Plappert, J. Tworek, J. Hilton, R. Nakano, et al.
+Training verifiers to solve math word problems.
+arXiv preprint arXiv:2110.14168.
+Cited by: §C.1,
+§3.1.
+Cour et al. (2011)
+T. Cour, B. Sapp, and B. Taskar
+Learning from partial labels.
+The Journal of Machine Learning Research 12, pp. 1501–1536.
+Cited by: §1.
+Deng et al. (2020)
+Q. Deng, K. Wang, M. Zhao, Z. Zou, R. Wu, J. Tao, C. Fan, and L. Chen
+Personalized bundle recommendation in online games.
+In Proceedings of the 29th ACM international conference on information & knowledge management,
+pp. 2381–2388.
+Cited by: Appendix E.
+Dietterich et al. (1997)
+T. G. Dietterich, R. H. Lathrop, and T. Lozano-Pérez
+Solving the multiple instance problem with axis-parallel rectangles.
+Artificial intelligence 89 (1-2), pp. 31–71.
+Cited by: §1.
+Gillenwater et al. (2012)
+J. Gillenwater, A. Kulesza, and B. Taskar
+Near-optimal map inference for determinantal point processes.
+Advances in Neural Information Processing Systems 25.
+Cited by: §2.4.
+Han et al. (2017)
+I. Han, P. Kambadur, K. Park, and J. Shin
+Faster greedy map inference for determinantal point processes.
+In International Conference on Machine Learning,
+pp. 1384–1393.
+Cited by: §1.
+Han et al. (2021)
+Y. Han, G. Huang, S. Song, L. Yang, H. Wang, and Y. Wang
+Dynamic neural networks: a survey.
+IEEE transactions on pattern analysis and machine intelligence 44 (11), pp. 7436–7456.
+Cited by: §1.
+Hendrycks et al. (2021a)
+D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song, and J. Steinhardt
+Measuring massive multitask language understanding.
+arXiv preprint arXiv:2009.03300.
+Cited by: §C.1,
+§3.1.
+Hendrycks et al. (2021b)
+D. Hendrycks, C. Burns, S. Kadavath, A. Arora, S. Basart, E. Tang, D. Song, and J. Steinhardt
+Measuring mathematical problem solving with the math dataset.
+External Links: 2103.03874,
+Link
+Cited by: §C.1,
+§3.1.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-LLM routing system.
+arXiv preprint arXiv:2403.12031.
+Cited by: §1.
+Huang et al. (2025a)
+Z. Huang, G. Ling, V. S. Liang, Y. Lin, Y. Chen, S. Zhong, H. Wu, and L. Lin
+RouterEval: a comprehensive benchmark for routing LLMs to explore model-level scaling up in LLMs.
+In Findings of the Association for Computational Linguistics: EMNLP 2025,
+Cited by: §1,
+§1,
+§1.
+Huang et al. (2025b)
+Z. Huang, G. Ling, Y. Lin, Y. Chen, S. Zhong, H. Wu, and L. Lin
+RouterEval: a comprehensive benchmark for routing LLMs to explore model-level scaling up in LLMs.
+In Findings of the Association for Computational Linguistics: EMNLP 2025,  C. Christodoulopoulos, T. Chakraborty, C. Rose, and V. Peng (Eds.),
+Suzhou, China, pp. 3860–3887.
+External Links: Link,
+Document,
+ISBN 979-8-89176-335-7
+Cited by: §C.1,
+§3.1.
+Jacobs et al. (1991)
+R. A. Jacobs, M. I. Jordan, S. J. Nowlan, and G. E. Hinton
+Adaptive mixtures of local experts.
+Neural Computation 3 (1), pp. 79–87.
+External Links: Document
+Cited by: §1.
+Jiang et al. (2023)
+D. Jiang, X. Ren, and B. Y. Lin
+Llm-blender: ensembling large language models with pairwise ranking and generative fusion.
+In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 14165–14178.
+Cited by: Appendix E.
+Kulesza and Taskar (2012)
+A. Kulesza and B. Taskar
+Determinantal point processes for machine learning.
+Foundations and Trends® in Machine Learning.
+Cited by: Appendix E.
+Lin et al. (2022)
+S. Lin, J. Hilton, and O. Evans
+TruthfulQA: measuring how models mimic human falsehoods.
+External Links: 2109.07958,
+Link
+Cited by: §C.1,
+§3.1.
+Nemhauser et al. (1978)
+G. L. Nemhauser, L. A. Wolsey, and M. L. Fisher
+An analysis of approximations for maximizing submodular set functions—i.
+Mathematical programming 14 (1), pp. 265–294.
+Cited by: §1.
+OpenAI et al. (2024)
+OpenAI, J. Achiam, S. Adler, S. Agarwal, et al.
+GPT-4 technical report.
+External Links: 2303.08774,
+Link
+Cited by: §C.2.
+Rein et al. (2023)
+D. Rein, B. L. Hou, A. C. Stickland, J. Petty, R. Y. Pang, J. Dirani, J. Michael, and S. R. Bowman
+GPQA: a graduate-level google-proof q&a benchmark.
+External Links: 2311.12022,
+Link
+Cited by: §C.1,
+§3.1.
+Sakaguchi et al. (2021)
+K. Sakaguchi, R. Le Bras, C. Bhagavatula, and Y. Choi
+WinoGrande: an adversarial winograd schema challenge at scale.
+Communications of the ACM.
+Cited by: §C.1,
+§3.1.
+Shazeer et al. (2017)
+N. Shazeer, A. Mirhoseini, K. Maziarz, A. Davis, Q. Le, G. Hinton, and J. Dean
+Outrageously large neural networks: the sparsely-gated mixture-of-experts layer.
+In International Conference on Learning Representations (ICLR),
+External Links: Link
+Cited by: §1.
+Sprague et al. (2024)
+Z. Sprague, X. Ye, K. Bostrom, S. Chaudhuri, and G. Durrett
+MuSR: testing the limits of chain-of-thought with multistep soft reasoning.
+External Links: 2310.16049,
+Link
+Cited by: §C.1,
+§3.1.
+Srivatsa et al. (2024)
+K. A. Srivatsa, K. K. Maurya, and E. Kochmar
+Harnessing the power of multiple minds: lessons learned from LLM routing.
+In Proceedings of the Fifth Workshop on Insights from Negative Results in NLP,
+External Links: Document
+Cited by: §1.
+Suzgun et al. (2022)
+M. Suzgun, N. Scales, N. Schärli, S. Gehrmann, Y. Tay, H. W. Chung, A. Chowdhery, Q. V. Le, E. H. Chi, D. Zhou, and J. Wei
+Challenging big-bench tasks and whether chain-of-thought can solve them.
+arXiv preprint arXiv:2210.09261.
+Cited by: §C.1,
+§3.1.
+Wang et al. (2024)
+J. Wang, J. Wang, B. Athiwaratkun, C. Zhang, and J. Zou
+Mixture-of-agents enhances large language model capabilities.
+arXiv preprint arXiv:2406.04692.
+Cited by: Appendix E.
+Wang et al. (2022)
+X. Wang, J. Wei, D. Schuurmans, Q. Le, E. Chi, S. Narang, A. Chowdhery, and D. Zhou
+Self-consistency improves chain of thought reasoning in language models.
+arXiv preprint arXiv:2203.11171.
+Cited by: Appendix E.
+Wei et al. (2025)
+W. Wei, T. Yang, H. Chen, Y. Zhao, F. Dernoncourt, R. A. Rossi, and H. Eldardiry
+Learning to route llms from bandit feedback: one policy, many trade-offs.
+External Links: 2510.07429,
+Link
+Cited by: §C.2,
+Appendix E,
+§3.1.
+Wilhelm et al. (2018)
+M. Wilhelm, A. Ramanathan, A. Bonomo, S. Jain, E. H. Chi, and J. Gillenwater
+Practical diversified recommendations on youtube with determinantal point processes.
+In Proceedings of the 27th ACM International Conference on Information and Knowledge Management,
+pp. 2165–2173.
+Cited by: Appendix E.
+Zellers et al. (2019)
+R. Zellers, A. Holtzman, Y. Bisk, A. Farhadi, and Y. Choi
+Hellaswag: can a machine really finish your sentence?.
+arXiv preprint arXiv:1905.07830.
+Cited by: §C.1,
+§3.1.
+Zhou et al. (2023)
+J. Zhou, T. Lu, S. Mishra, S. Brahma, S. Basu, Y. Luan, D. Zhou, and L. Hou
+Instruction-following evaluation for large language models.
+External Links: 2311.07911,
+Link
+Cited by: §C.1,
+§3.1.
+Zhuang et al. (2025)
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran
+EmbedLLM: learning compact representations of large language models.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §C.2,
+Appendix E,
+§1,
+§3.1.
+Appendix
+Appendix A Alternative Similarity Modeling
+Gaussian.
+We model the correlation between models using a Gaussian Radial Basis Function (RBF) kernel. This captures the intuition that models with similar embeddings (close in the functional space) are redundant. We define the similarity matrix
+(1)
+where
+Appendix B Theoretical Results
+Proposition 1 (Submodularity of Log-Determinant).
+Let
+(2)
+However, not monotone in general. The marginal gain of adding model
+(3)
+where
+Proof.
+For any
+(4)
+For
+Since
+The non-monotonicity of
+Proposition 2 (Greedy Determinant Maximality with Adaptive Stopping).
+Let
+(5)
+terminating when
+(6)
+That is,
+Proof.
+When the algorithm terminates,
+(7)
+By submodularity of 1),
+This shows that the greedy algorithm with adaptive stopping finds a set that no superset can improve upon. In particular,
+Proposition 3 (Coverage-Diversity Equivalence).
+Let
+(8)
+Consequently, minimizing the coverage loss
+Proof.
+By the law of total probability,
+(9)
+The second sum equals
+(10)
+Since
+Appendix C Experiment Details
+C.1 Benchmarks and Datasets
+We conduct experiments on RouterEval (Huang et al., 2025b), a large-scale benchmark designed for evaluating LLM routing methods. RouterEval aggregates multiple widely used reasoning and knowledge benchmarks and records the performance of thousands of candidate LLMs on each prompt. For every
+Our experiments cover two RouterEval settings: the medium-pool setting and the large-pool setting. The medium-pool setting contains 3811 candidate LLMs, while the large-pool setting contains 5000 candidate LLMs. Within each setting, all tasks share the same candidate model pool, enabling consistent comparison across routing methods.
+For the medium-pool setting, we use three tasks for in-domain training and evaluation: BBH (Suzgun et al., 2022), MATH (Hendrycks et al., 2021b), and GPQA (Rein et al., 2023). We evaluate out-of-domain generalization on two additional tasks that are not observed during training: IFEval (Zhou et al., 2023) and MuSR (Sprague et al., 2024). These tasks cover diverse reasoning settings including multi-step reasoning, mathematical reasoning, graduate-level question answering, instruction-following evaluation, and multi-step reasoning over structured contexts.
+For the large-pool setting, the in-domain tasks include MMLU (Hendrycks et al., 2021a), HellaSwag (Zellers et al., 2019), GSM8K (Cobbe et al., 2021), and ARC (Clark et al., 2018). Out-of-domain evaluation is conducted on TruthfulQA (Lin et al., 2022) and WinoGrande (Sakaguchi et al., 2021). These datasets span knowledge-intensive reasoning, commonsense inference, mathematical problem solving, and truthfulness evaluation. Table 7 summarizes the datasets used in our experiments.
+Following prior work, we evaluate FlexRouter both in-domain and out-of-domain.
+For the in-domain tasks, the router is evaluated on the held-out 20% test splits of the tasks used for training, measuring its ability to handle unseen instances from familiar tasks.
+For the out-of-domain tasks, the router is trained on the in-domain tasks but evaluated on additional tasks that are entirely excluded from training. This setup assesses the router’s ability to generalize to previously unseen tasks.
+C.2 Baselines
+We compare FlexRouter with several strong routing baselines that represent commonly used model selection strategies using Independent scoring, which ranks candidate models according to predicted correctness scores and selects the top-
+EmbedLLM (Zhuang et al., 2025) learns query-dependent scores by jointly embedding queries and candidate models into a shared representation space. The router predicts the likelihood that each model will answer a query correctly based on these embeddings. However, model selection is still performed independently for each candidate, without explicitly modeling correlations between models.
+BaRP (Wei et al., 2025) is a learned routing method that models routing as a multi-objective contextual bandit problem. It uses REINFORCE on bandit feedback to learn a routing policy that balances performance and cost when selecting models. BaRP serves as a strong learned baseline for adaptive model selection under resource constraints.
+Reference model (Ref. score).
+The Ref. score corresponds to the performance of a representative high-capacity LLM evaluated directly on the benchmark without routing. This reference model is not a routing method and does not perform model selection. Instead, it reflects the performance of a single strong model such as GPT-4 (OpenAI et al., 2024). The reference score provides a useful point of comparison because it represents the outcome of always relying on a single capable model.
+For all baselines, we evaluate performance under identical inference budgets. Each routing method selects the same number of candidate models per query, ensuring that performance differences reflect the quality of the routing strategy rather than differences in computational cost.
+C.3 Evaluation Metrics
+We evaluate routing performance using metrics that capture both success probability and model diversity.
+Success@ measures the fraction of queries for which the selected subset contains at least one model that produces a correct answer. This metric directly reflects the routing objective of maximizing the probability that at least one selected model succeeds.
+(11)
+Here
+ILD@ (Intra-List Diversity) measures the average pairwise cosine distance among the embeddings of the selected models. Larger values indicate lower redundancy and greater complementarity among the selected models.
+(12)
+where
+C.4 Implementation Details
+FlexRouter uses a shared query encoder together with learnable model embeddings to parameterize the routing policy.
+Queries are encoded using RoBERTa-base, and both query and model representations are projected into a shared latent space with dimension 128.
+The resulting representations are used to construct the query-dependent DPP kernel that defines the subset selection distribution.
+The model is trained using the Adam optimizer with a learning rate of
+During inference, FlexRouter selects models using a greedy maximum a posteriori procedure based on marginal log-determinant gains of the DPP objective.
+Model selection proceeds iteratively and stops when the marginal gain becomes non-positive or when the maximum subset size
+While the kernel is of size
+Appendix D Additional Results
+The results in this section are from additional runs conducted for further analysis. They follow the same evaluation protocol as the main experiments, but may differ slightly from Tables 1-2 due to stochastic training and rerunning the models. The qualitative trends remain consistent.
+D.1 Additional Coverage Analysis
+The main experiments report Success@10 because all routing methods are evaluated under the same maximum budget 8.
+FlexRouter trails EmbedLLM at
+Pool composition. Success@k measures whether the selected pool contains at least one correct model, but it does not show how many correct models are selected or whether improvements come from reducing all-wrong pools. We therefore report two additional pool-composition metrics. Avg-Correct@10 measures the average number of correct models in the selected pool, while Zero-Correct Rate measures the fraction of queries for which all selected models are incorrect. The results are shown in Table 9.
+The results show a trade-off between correct-candidate density and candidate-pool coverage. EmbedLLM obtains slightly higher Avg-Correct@10, but it also leaves more queries with zero correct candidates. In contrast, FlexRouter reduces the Zero-Correct Rate while maintaining a high number of correct models in the selected pool. Compared with EmbedLLM, FlexRouter reduces the Zero-Correct Rate from 0.160 to 0.128 in the medium-pool setting and from 0.022 to 0.008 in the large-pool setting. This suggests that independent top-k selection may concentrate correct models on some queries while leaving more queries completely uncovered, whereas FlexRouter reduces the number of all-wrong selected pools.
+D.2 Coverage-Oriented Baselines
+The main experiments compare FlexRouter with strong routing baselines, including EmbedLLM and BaRP. However, these methods mainly score candidate models independently and are not explicitly designed to optimize Success@k. To further test whether FlexRouter’s gains come from the DPP coverage objective rather than from adding any diversity heuristic, we compare with three additional coverage- and diversity-oriented baselines.
+Random-k.
+Random-k uniformly selects
+MaxDiversity.
+MaxDiversity greedily selects models to maximize pairwise embedding diversity. We initialize the selected set with the highest predicted-quality model and then greedily add the model that maximizes the minimum pairwise distance to the already selected models.
+MMR.
+MMR greedily balances predicted model quality and redundancy. At each step, it selects
+(13)
+where
+FlexRouter consistently outperforms the coverage-oriented baselines in both RouterEval settings. The comparison with MMR is especially informative: MMR applies diversity as a post-hoc penalty to independently predicted quality scores, while FlexRouter jointly learns query-dependent model quality and redundancy through the DPP coverage objective. These results suggest that the improvement is not simply due to adding a generic diversity heuristic, but comes from learning complementarity under the coverage-oriented subset objective.
+D.3 Supervision Ablation
+RouterEval provides dense binary correctness labels for each query–model pair. To study how much query-level supervision FlexRouter needs, we train on 25%, 50%, and 100% of the available training queries in the medium-pool setting, while evaluating all checkpoints on the same held-out test set. For each retained query, we keep all model-level correctness labels. Therefore, this ablation measures query-level supervision efficiency rather than model-level label sparsity.
+FlexRouter degrades gracefully as the number of labeled training queries decreases. With only 25% of the training queries, it achieves 0.860 average Success@10, within 2.4 percentage points of the full-supervision setting. With 50% of the training queries, it achieves 0.865 average Success@10, within 1.9 percentage points of the full-supervision setting. This suggests that FlexRouter can learn useful quality-diversity structure without using the full query pool.
+This experiment studies query-level label sparsity. It does not address model-level label sparsity, where only a subset of candidate models is labeled for each query. That setting is closer to matrix completion or bandit-style exploration and remains an important direction for scalable routing.
+Appendix E Related Work
+LLM Routing.
+Routing across LLMs has emerged as a practical approach for improving performance under heterogeneous model capabilities and costs. A common strategy is to predict model-wise correctness scores and select the top-(Zhuang et al., 2025) learn joint representations of queries and models to estimate query-dependent performance. Other recent approaches, such as RouterDC (Chen et al., 2024) and BaRP (Wei et al., 2025), formulate routing as representation learning or contextual bandit problems. However, these methods typically score models independently and do not explicitly account for correlations or shared failure modes, which can lead to redundant selections.
+Multi-Model Ensembles and Verification.
+Our coverage-oriented objective aligns with multi-generation LLM pipelines where a downstream verifier or ranker selects the final answer. This paradigm is widely used in ensemble methods like LLM-Blender (Jiang et al., 2023), which ranks outputs from multiple diverse models, and self-consistency frameworks (Wang et al., 2022) that aggregate multiple reasoning paths.
+More recently, frameworks like Mixture-of-Agents (Wang et al., 2024) have demonstrated that layering multiple LLMs can significantly enhance generation quality through collaborative refinement.
+While these methods benefit from diverse candidate pools, they typically rely on fixed, manually curated model sets. FlexRouter automates and optimizes the construction of these complementary candidate sets on a per-query basis.
+Determinantal Point Processes.
+Determinantal Point Processes (Kulesza and Taskar, 2012) have been widely used for subset selection tasks that require balancing quality and diversity, including document summarization (Cho et al., 2019), recommendation (Wilhelm et al., 2018), and information retrieval (Affandi et al., 2014; Deng et al., 2020). A DPP defines a distribution over subsets where the determinant of a kernel matrix captures both item quality and pairwise diversity. Prior work has explored learning DPP kernels from data and applying DPPs to subset selection problems with fixed ground-truth subsets. In contrast, our setting involves weak supervision where no single optimal subset is observed. We therefore design a coverage-oriented objective that directly optimizes the probability of selecting at least one correct model, while leveraging the diversity-inducing properties of DPPs to model complementarity among LLMs.

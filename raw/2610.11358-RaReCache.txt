@@ -1,0 +1,330 @@
+RaReCache: Bridging the Gap in Cross-Model KV Cache Reuse via Rank disagreement-based Selective Recomputation
+Sreetama Sarkar
+Email: souvikk.kundu@intel.com
+Saptarshi Mitra
+Sitao Huang
+Souvik Kundu
+Peter A. Beerel
+Affiliation: University of Southern California    University of California, Irvine    Intel Labs{sreetama,pabeerel}@usc.edu   {saptarm,sitaoh}@uci.edu
+Abstract
+Cross-model KV-cache reuse remains a key challenge in modern LLM serving. Coding agents and multi-model systems increasingly route a shared context across models: a user may switch models mid-session, or a cascade may escalate a difficult query. Because KV caches contain model-specific representations, each switch typically forces the receiving model to prefill the entire context from scratch. Recent work shows that closed-form linear maps can translate KV caches between models in the same family, but transfer accuracy degrades as the model-size gap widens. In this paper, we establish that these transfer failures are concentrated in a small subset of information-dense tokens. To bridge this gap, we introduce RaReCache, a framework that enables a large target model to decode accurately from a cache prefilled by a much smaller source via selective recomputation. RaReCache identifies these critical positions using a novel rank disagreement metric, scoring each token by the energy of its mapped KV in output directions weakly supported by the calibration data.
+Across two model families and five benchmarks, on a
+22footnotetext: Equally contributing authors
+1 Introduction
+Modern large language model (LLM) serving systems increasingly hand off ongoing contexts across models of different capacities. This paradigm underpins cost-quality cascades (Chen et al., 2023), dynamic request routing (Ong et al., 2024), and coding agents that let users upgrade to stronger models midway through a session. However, each context switch carries a hidden cost. A model’s key-value (KV) cache is intrinsically tied to its own architecture and cannot be read by the receiving model, forcing the target model to prefill the entire context from scratch.
+Reusing KV caches is a promising way to avoiding repeated prefill, but existing reuse techniques like prefix caching (Kwon et al., 2023; Zheng et al., 2024) or DroidSpeak (Liu et al., 2026) are largely confined to identical architectures.
+Other cross-model approaches train neural fusers or latent adapters to boost accuracy rather than save prefill compute (Fu et al., 2026; Dery et al., 2026). Closest to our work, Heo et al. (2026) introduces a gradient-free, closed-form linear map to convert caches between models within a family. However, their transfer accuracy degrades significantly when the capacity gap between models is large.
+To close the accuracy gap in KV transfer, recent reuse strategies rely on partial target-side recomputation. CacheBlend (Yao et al., 2025) selectively recomputes tokens based on the (Liu et al., 2026) proposes selectively recomputing full intermediate layers
+which fundamentally requires identical model architectures. Consequently, achieving accurate cross-model KV transfer across large capacity gaps requires a new, architecture-agnostic metric for selective recomputation.
+To address these limitations, we present RaReCache (Rank disagreement-based Selective Recomputation), a framework that bridges the capacity gap in cross-model KV cache transfer. Rather than relying on standard error magnitudes or attention scores, RaReCache selectively recomputes only the most critical, information-dense tokens in the target model using a novel metric called rank disagreement. This approach avoids complete target-side prefilling, enabling highly efficient context hand-offs without sacrificing the reliability of downstream tasks.
+Contributions.
+We introduce RaReCache, driven by rank disagreement, a closed-form metric that identifies which tokens require target-side recomputation without executing any forward passes in the target. By measuring the energy of a token’s mapped KV cache outside the well-described calibration subspace, it isolates critical out-of-distribution representations. We demonstrate why common heuristics fail: attention mechanisms select standard formatting tokens the map already reproduces, while raw mapping error conflates harmless variations on template text with crucial novel content. Rank disagreement outperforms both, closing the accuracy gap (§4.3).
+We show that a small model’s cache, mapped in closed form and selectively repaired using RaReCache, recovers the accuracy lost by plain transfer even across extreme scale differences. On a (Grattafiori et al., 2024), transferring from the 8B to the 70B model (4.2).
+Because the large target model computes only a fraction of positions selected by rank disagreement, prefill latency during model switch is drastically reduced. We demonstrate that RaReCache is up to 3.04 faster than the large model prefilling the full context from scratch (§4.6).
+Under live serving conditions with dynamic request batching, this efficiency reduces head-of-line blocking, lowering median TTFT by
+2 Motivational Case Study
+2.1 The Capacity Bottleneck of Linear Mapping
+We investigate whether linearly mapping a prefilled KV cache from a small source model, as proposed in (Heo et al., 2026), can fully recover a large target model’s native accuracy. Figure 2 demostrates mapping Qwen3-0.6B into Qwen3-14B(Yang et al., 2025), a
+Mapping more source layers to a single target layer yields negligible gains while increasing the parameter count.
+We hypothesize that the mapping extracts what the source representations linearly encode, and thus the shortfall does not necessarily come from a poorly fitted map. The remaining gap is bounded by the small model’s representational capacity and must be supplied by the target. We therefore allow the target to recompute a fraction of prompt positions while reading the mapped cache from the source model elsewhere.
+2.2 Can Attention identify which tokens to recompute?
+We analyze token selection strategies for selective recomputation in the target.
+KV-cache eviction methods rank tokens by the attention they receive, typically computed over a local query window (Zhang et al., 2023; Li et al., 2024). We investigate whether attention can be a reliable metric for selective recomputation. Figure 3 follows one GSM8K prompt, mapped from Qwen3-0.6B into Qwen3-14B, token by token. It shows the map’s relative 4, we plot the GSM8K accuracy of Qwen3-0.6B
+We observe that attention is overwhelmingly concentrated on the initial sink tokens and prompt-terminating chat templates. The 14B puts 72% of its attention on the <|im_start|> sink and 24% on the rest of the template and instruction, leaving 4% for the question. The source attention tracks the target model’s attention
+closely. Both attention selectors score below random and match transfer with no recomputation. Selecting by attention spends its budget on the template, and thus recomputes the tokens the map already reproduces. At
+3 Methodology
+We propose RaReCache, a framework that bridges cross-model capacity gaps by translating source KV caches and selectively recomputing only the most critical target tokens, as illustrated in Figure 5. In this section, we formalize the base linear mapping (§3.1), our selective recomputation framework (§3.2), and the target-free score used to select those positions (§3.2).
+3.1 Mapping the cache
+Source and target caches differ in depth, width, and number of layers, but within a family they share a tokenizer, so a prompt of Heo et al. (2026), we fit an independent linear map per target layer
+Inputs and outputs.
+Let a target model’s cache entry be a row vector (Heo et al., 2026). This results in an input dimension of
+Fitting.
+Stacking
+(1)
+where
+3.2 RaReCache: Selective Recomputation via Rank Disagreement
+Let
+Rank disagreement.
+Instead of estimating mapping error, we measure how much a token’s representation relies on directions the calibration data left undetermined. When the fitted map is applied to the calibration tokens, their predictions well-described subspace, denoted by the columns of
+Recomputation score.
+Let (Izenman, 1975), yielding prediction
+(2)
+Because the two maps agree entirely within the dominant subspace, their gap captures what the token draws from the remaining, unconstrained directions.
+We recompute the
+A token scores near zero when its mapped entry falls safely within the familiar calibration space, regardless of its raw error. Text that recurs in every calibration prompt, such as chat templates or task instructions, defines these leading directions and scores near zero. Conversely, a token scores high when it projects into directions the calibration set rarely explored. Content specific to one item, such as unique entities, quantities, and relations has no counterpart in the calibration data and therefore scores high. Figure 13 (Appendix C) demonstrates that this distinction, rather than the magnitude of the error, dictates which recomputations successfully recover downstream accuracy.
+Cost.
+The basis 2 can be evaluated as
+A), one
+B.1 for implementation details and hardware profiling).
+4 Experiments
+We evaluate RaReCache across varying capacity gaps, model architectures, and downstream tasks. Specifically, our experiments address three primary research questions:
+Q1
+How much of the target model’s native accuracy can RaReCache recover, and how robust is this recovery as the capacity gap widens? (§4.2)
+Q2
+How does rank disagreement compare to standard token selection heuristics, and which tokens actually require target-side recomputation? (§4.3)
+Q3
+Does RaReCache generalize to the reverse setting (large-to-small transfer), and can it enhance the capabilities of smaller, constrained models? (§4.4)
+4.1 Setup
+Models.
+We evaluate RaReCache across two model families. In Qwen3, we consider Qwen3-14B as the target and Qwen3-0.6B, 1.7B and 4B as source models, which are 23
+Map and recomputation.
+We use the linear mapping explained in §3.1 with C.1 in the Appendix). For selective recomputation, we apply rank disagreement with a fixed rank of Heo et al. (2026).
+Benchmarks.
+We evaluate our approach on five benchmarks, each on its full test set: GSM8K(Cobbe et al., 2021) (MMLU-Redux(Gema et al., 2025) (ARC-Challenge(Clark et al., 2018) (ARC-Easy (LongBench-E QA(Bai et al., 2024), 0-4k bucket (
+4.2 Q1: How much of the target model’s accuracy can RaReCache recover?
+We present accuracy against the recompute fraction 6. On four of five benchmarks, mapping from a small source into a large target improves accuracy, suggesting that the mapped cache carries information the small model cannot use on its own: plain transfer (6). However, the accuracies as
+Recomputing a minority of positions recovers most of the gap.
+Recomputing 30% of positions recovers 94.8% of the 14B’s accuracy on GSM8K (71.6% to 90.2%),
+96.9% on ARC-Challenge and 98.6% on ARC-Easy; on both ARC sets, 20% already recovers more than 96% (96.2% and 97.3%).
+At 5 in the Appendix C).
+Recomputation substitutes for source capacity.
+Without recomputation, source size dominates: plain transfer is ordered by source size on
+every task (Figure 6), with a spread across the three sources of 18.9 pp on GSM8K, 23.6 on MMLU-Redux, 9.7 on ARC-Challenge, 5.9 on ARC-Easy and 23.6 F1 on LongBench-E.
+Recomputation collapses the ordering. On GSM8K the three sources lie within 0.9 pp at
+more than , from 23.6 to 4.3 pp.
+Paired comparisons
+show the substitution directly. On GSM8K the 0.6B at
+Evaluation on Llama3.
+We demonstrate results with Llama 3 in Table 1 and observe that LLama shows similar behavior as Qwen3. Mapping the 8B into the 70B, an
+4.3 Q2: How does rank disagreement compare to standard token selection heuristics?
+We compare selectors at a fixed 30% budget on 300 GSM8K items, holding the map and the
+mapped cache fixed so that only the choice of positions changes (Figure 7).
+Two of the selectors, the 14B’s attention, and the positions with the largest mapping error, are oracles that read the 14B’s own prefill and therefore cannot be deployed, but are used for the purpose of our analysis.
+Which positions matters more than how many.
+Recomputing 30% of positions at random closes 42% of the gap to the 14B (73.3 to 82.3).
+Rank disagreement, at the same budget, closes 79% of it (90.3), and beats every other
+selector, including both oracles. We illustrate the selected tokens using rank disagreement in Figure 13 (Appendix C).
+Rank disagreement separates the two kinds of error that the 13). Across the full GSM8K test set, 0.23% of the positions it recomputes fall in the shared template prefix. The question’s content words score high, and they receive under 2% of the 14B’s attention, which is why attention-based selectors are ineffective.
+4.4 Does RaReCache generalize to the large-to-small transfer?
+A cascade may also hand a large model’s context down to a small one. We map the 14B’s cache into each of the three smaller models on MMLU-Redux (2).
+The small model retains its own accuracy, and gains where it has the capacity to
+use a richer cache.
+At
+Recomputation does not help in reverse.
+At source’s cache falls outside the calibration fit; in reverse the source is the
+14B, whose cache the map reconstructs well throughout (
+4.5 Comparison with existing reuse strategies
+Because existing reuse systems are not designed for cross-architecture size gaps, we adapt their core selection rules for our pipeline and compare them at a matched compute budget (Liu et al., 2026) selectively recomputes layers; since hidden states are incompatible across different model sizes, we adapt this as a layer-prefix recomputation (evaluating the first (Yao et al., 2025) selects tokens based on
+As shown in Figure 8, rank disagreement significantly outperforms both adapted baselines. At a 30% budget (
+4.6 System Analysis: End-to-End Inference Performance
+While the preceding sections establish the recomputation budget Heo et al. (2026)) and its KV cache is already available.
+Unless otherwise stated, all reported latencies reflect GPU-busy time: the sum of individual GPU kernel durations.
+Impact of Recomputation Budget on Runtime.
+In Figure  9a, we compare prefill speedup against recomputation fraction (a) Loading the target model’s 27.5GB of weights from high-bandwidth memory is required, whether recomputing a single position or the entire sequence, which dominates execution time at shorter prompt lengths, and
+(b) Every recomputed query token must still attend all 6).
+These latency savings widen under request batching, because native target prefill saturates compute at a batch of 4 (B.2 for complete batch sweeps).
+Queuing Dynamics and TTFT Under Load.
+Figure 9(b,c) demonstrates an interactive serving scenario, where user-perceived TTFT is the sum of queuing delay and prefill execution latency.
+Accelerating prefill reduces both terms simultaneously: requests complete faster, maintaining lower compute utilization and preventing queue accumulation.
+Evaluating both systems on a live server (§B.3 details benchmarking setup and scheduler configuration) under identical Poisson arrival traces shows that RaReCache significantly flattens the TTFT curve under load.
+In this specific experiment, we measure end-to-end wall-clock time to account for live queuing delays and framework dispatch overhead.
+The requst rate (
+Tail latency benefits appear earlier, crossing the baseline happens at
+5 Conclusion
+In this work, we introduced RaReCache, a framework that bridges the severe accuracy degradation typically seen when transferring KV caches across models with massive capacity gaps. By demonstrating that cross-model transfer failures are heavily concentrated in a minority of information-dense tokens, we developed a novel metric based on rank disagreement that isolates out-of-distribution representations without requiring target-side prefill. RaReCache allows a massive target model to inherit a context prefilled by a much smaller source model, recovering near-native reasoning accuracy by selectively recomputing as little as 30% of the prompt. Ultimately, this approach decouples transfer quality from source-model capacity and delivers significant prefill speedups, unlocking highly efficient agentic LLM serving paradigms.
+We currently report efficiency using standard attention kernels and plan to implement custom sparse causal kernels in the future to attain peak theoretical gains.
+AI use statement
+In compliance with ICLR guidelines, we disclose the use of generative AI (large language models) across several phases of this work. For tasks requiring disclosure, AI tools were used to interpret measurement logs, propose and critique hypotheses regarding the effects reported in §2 and §4, and design experiments by suggesting high-value configurations for the sweeps reported herein. For tasks where disclosure is recommended, we utilized these tools to assist with literature search, drafting and editing sections of the manuscript, and writing scripts to generate figures.
+Importantly, the core implementation of our method, including the rank-disagreement scoring, and selective recomputation, was written entirely by the authors without AI assistance.
+We did not use AI to generate synthetic datasets or develop theoretical models; the derivation in Appendix A was written and verified by the authors.
+We have reviewed all AI-assisted content and take full responsibility for the final text, claims, and artifacts.
+Reproducibility statement
+To ensure reproducibility, we have detailed all experimental setups, model configurations, and evaluation metrics in the manuscript. Evaluations use open-weights models from Qwen3 and Llama 3 families and standard, publicly available benchmarks like GSM8K, MMLU-Redux, ARC-Challenge, ARC-Easy, and LongBench-E QA.
+The system-level inference and queuing benchmarks transparently specify the hardware and software environments.
+The complete source code, including the linear mapping implementation, rank disagreement scoring, system optimization and evaluation scripts will be made publicly available upon de-anonymization and publication.
+References
+Bai et al. (2024)
+Y. Bai, X. Lv, J. Zhang, H. Lyu, J. Tang, Z. Huang, Z. Du, X. Liu, A. Zeng, L. Hou, Y. Dong, J. Tang, and J. Li
+LongBench: a bilingual, multitask benchmark for long context understanding.
+In Annual Meeting of the Association for Computational Linguistics (ACL),
+Cited by: §4.1.
+Chen et al. (2023)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: §1.
+Clark et al. (2018)
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal, C. Schoenick, and O. Tafjord
+Think you have solved question answering? try ARC, the AI2 reasoning challenge.
+arXiv preprint arXiv:1803.05457.
+Cited by: §4.1.
+Cobbe et al. (2021)
+K. Cobbe, V. Kosaraju, M. Bavarian, M. Chen, H. Jun, L. Kaiser, M. Plappert, J. Tworek, J. Hilton, R. Nakano, C. Hesse, and J. Schulman
+Training verifiers to solve math word problems.
+arXiv preprint arXiv:2110.14168.
+Cited by: §4.1.
+Dery et al. (2026)
+L. M. Dery, Z. Yahav, H. Prior, Q. Feng, J. Shen, and A. Szlam
+Latent space communication via K-V cache alignment.
+arXiv preprint arXiv:2601.06123.
+Cited by: §1.
+Fu et al. (2026)
+T. Fu, Z. Min, H. Zhang, J. Yan, G. Dai, W. Ouyang, and Y. Wang
+Cache-to-cache: direct semantic communication between large language models.
+In International Conference on Learning Representations (ICLR),
+Note: arXiv:2510.03215
+Cited by: §1.
+Gema et al. (2025)
+A. P. Gema, J. O. J. Leang, G. Hong, A. Devoto, A. C. M. Mancino, R. Saxena, X. He, Y. Zhao, X. Du, M. R. G. Madani, C. Barale, R. McHardy, J. Harris, J. Kaddour, E. van Krieken, and P. Minervini
+Are we done with MMLU?.
+In Conference of the Nations of the Americas Chapter of the Association for
+Computational Linguistics (NAACL),
+Note: arXiv:2406.04127
+Cited by: §4.1.
+Grattafiori et al. (2024)
+A. Grattafiori, A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman, A. Mathur, A. Schelten, A. Vaughan, et al.
+The Llama 3 herd of models.
+arXiv preprint arXiv:2407.21783.
+Cited by: §1.
+Heo et al. (2026)
+T. Heo, R. Shafipour, R. Zhao, M. Golub, M. M. Kamani, R. Borkar, M. T. Chandran, P. Zardoshti, and B. Darvish Rouhani
+Cross-model KV cache transfer in LLM families: a closed-form linear mapping for prefill reuse.
+arXiv preprint arXiv:2608.03893.
+Cited by: Appendix D,
+§1,
+§2.1,
+§3.1,
+§3.1,
+Figure 6,
+§4.1,
+§4.6.
+Izenman (1975)
+A. J. Izenman
+Reduced-rank regression for the multivariate linear model.
+Journal of Multivariate Analysis 5 (2), pp. 248–264.
+Cited by: Appendix A,
+§3.2.
+Kwon et al. (2023)
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica
+Efficient memory management for large language model serving with PagedAttention.
+In ACM Symposium on Operating Systems Principles (SOSP),
+Cited by: §1.
+Li et al. (2024)
+Y. Li, Y. Huang, B. Yang, B. Venkitesh, A. Locatelli, H. Ye, T. Cai, P. Lewis, and D. Chen
+SnapKV: LLM knows what you are looking for before generation.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Cited by: §2.2.
+Liu et al. (2026)
+Y. Liu, Y. Huang, J. Yao, S. Feng, Z. Gu, K. Du, H. Li, Y. Cheng, J. Jiang, S. Lu, M. Musuvathi, and E. Choukse
+DroidSpeak: KV cache sharing across fine-tuned model variants.
+In USENIX Symposium on Networked Systems Design and Implementation (NSDI),
+Cited by: §1,
+§1,
+§4.5.
+Ong et al. (2024)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to Route LLMs with Preference Data.
+External Links: 2406.18665,
+Link
+Cited by: §1.
+Yang et al. (2025)
+A. Yang, A. Li, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Gao, C. Huang, C. Lv, et al.
+Qwen3 technical report.
+arXiv preprint arXiv:2505.09388.
+Cited by: §2.1.
+Yao et al. (2025)
+J. Yao, H. Li, Y. Liu, S. Ray, Y. Cheng, Q. Zhang, K. Du, S. Lu, and J. Jiang
+CacheBlend: fast large language model serving for RAG with cached knowledge fusion.
+In European Conference on Computer Systems (EuroSys),
+Cited by: §1,
+§4.5.
+Zhang et al. (2023)
+Z. Zhang, Y. Sheng, T. Zhou, T. Chen, L. Zheng, R. Cai, Z. Song, Y. Tian, C. Ré, C. Barrett, Z. Wang, and B. Chen
+H.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Cited by: §2.2.
+Zheng et al. (2024)
+L. Zheng, L. Yin, Z. Xie, C. Sun, J. Huang, C. H. Yu, S. Cao, C. Kozyrakis, I. Stoica, J. E. Gonzalez, C. Barrett, and Y. Sheng
+SGLang: efficient execution of structured language model programs.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Cited by: §1.
+Appendix A Rank disagreement derivation
+This appendix derives the score 2 and states the
+behaviour of the score at the two extremes of the probe rank. We work with one map, that
+is one target layer and one side; the score sums these independently.
+Setup.
+Let 1, and let
+(3)
+since the map is affine, and covariance
+(4)
+the orthogonal projection onto the well-described subspace. Being an orthogonal projection,
+The rank-
+Reduced-rank regression (Izenman, 1975) restricts the map to the leading directions of
+its own fitted values, and refits the bias so the restricted map still sends the average
+input to the average output:
+(5)
+This is not the truncated SVD of
+Derivation.
+Write 5 into the difference of the two predictions and then
+Eq. 3 for
+(6)
+(7)
+(8)
+The bias terms cancel, which is why the score does not depend on either model’s mean cache.
+Because
+(9)
+which is Eq. 2 together with the form used to compute it. Summing
+Eq. 8 over layers and sides gives the score of Eq. 2. The
+right-hand form of Eq. 9 is the cheap one: the map already computes
+Limits in
+At
+Appendix B System Design
+B.1 Mapping Implementation and Runtime Efficiency
+For a Qwen3-0.6B
+•
+Executing the map in BF16 to leverage Tensor Cores, raising relative performance to
+•
+Sharing precomputed source blocks. The reference implementation redundantly reconstructs the same 10, Table 3).
+At B.4.
+B.2 Batching and Peak Throughput
+Figures 11a and b illustrate the batch-scaling behavior from Table  3.
+Native target prefill throughput plateaus beyond an order of magnitude of batch size (
+B.3 Live Serving Evaluation and Queuing Methodology
+Scheduler.
+Both configurations are evaluated using a first-come-first-served (FCFS) dynamic batching scheduler deployed on a live server. Requests arrive via a homogeneous Poisson process at rate
+Saturation Throughput and Batch Dynamics.
+We measure each system’s empirical saturation threshold
+(10)
+This yields saturation throughputs of B.2). We report offered load normalized to target capacity,
+Under dynamic queuing, the mean batch size 4).
+B.4 Analytical Speedup Ceiling and Attention Scaling
+Once mapper overhead is eliminated, target-side recomputation accounts for B.1).
+In our implementation, recomputed query tokens attend over the entire context
+(11)
+where
+As context length
+A dedicated attention kernel that skips causally masked query-key pairs would reduce the recomputation attention cost to
+Appendix C Experimental Results
+C.1 Mapping.
+We use the map of §3.1 with
+•
+Qwen3 (all three sources):
+•
+Llama 3B:
+•
+Llama 8B:
+Calibration data is from the train subset of the same task, formatted similarly as the evaluation prompts, and disjoint from every evaluation item:
+•
+GSM8K uses its train split (128k tokens, stride 4; 320k, stride 2, for Llama
+8B
+•
+MMLU-Redux uses MMLU validation (128k, stride 1). MMLU-Redux is a subset of items
+from the MMLU test split, so the two are disjoint.
+•
+ARC uses the pooled ARC-Challenge and ARC-Easy train splits (150k, stride 3).
+•
+LongBench-E uses a pool drawn from its 4-8k and 8k+ buckets and from LongBench’s
+standard split (350k tokens at stride 32). We remove every item that shares a question or a passage of 30 or more words with the 0-4k evaluation bucket.
+Token positions are subsampled at the stated stride to ensure that the calibration budget covers a diverse range of contexts across the entire corpus.
+RaReCache Results for Small-to-Large Prefill
+The detailed accuracy and retention numbers for the Figure 6 is presented in the Table 5.
+Layer agreement for the recompute set.
+For each target
+layer of Qwen3-14B, the overlap between that layer’s own top-12.
+Under rank disagreement every layer overlaps
+the shared set by 0.86-0.97, and by more than the
+Visualizing selected tokens with rank disagreement
+The Figure 13 shows the top 20% tokens selected with rank disagreement vs. other selector metrics. Rank disagreement selects most of the tokens from the question or content, whereas a large budget for other metrics is spent in template tokens. Recomputing template tokens shows negligible accuracy gains, indicating that the mapper effectively maps the template tokens. Rank disagreement successfully identifies the crucial content tokens helping close the accuracy gap with target prefill.
+Appendix D Limitations and Future Work
+While RaReCache effectively mitigates the accuracy degradation inherent in cross-model transfer, the underlying closed-form linear mapping (Heo et al., 2026) remains sensitive to the distribution of the calibration data. In our current pipeline, transferring from source to target requires fitting the mapping matrices on a calibration set that closely matches the downstream evaluation distribution (e.g., using the training split of the specific benchmark). Developing generalized, task-agnostic linear maps or curating a highly diverse, universally representative calibration corpus will enable fully zero-shot selective recomputation without prior knowledge of the deployment workload.
+RaReCache successfully bridges massive capacity gaps (e.g.,
