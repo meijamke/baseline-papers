@@ -27,18 +27,18 @@
 
 ## 三、理论（上限 + 成本口径形式化/方法论）
 
-| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 |
-|---|---|---|---|---|---|
-| **When Does Combining…** (2606.27288) | accuracy ≤ 1−β（共失败率上限） | dollars-per-correct（OpenRouter metered） | **未讨论** | 质量-成本(美元)，延迟缺 | 有脚本无URL |
+| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 | 笔记 |
+|---|---|---|---|---|---|---|
+| **When Does Combining…** (2606.27288) | accuracy ≤ 1−β（共失败率上限） | dollars-per-correct（OpenRouter metered） | **未讨论** | 质量-成本(美元)，延迟缺 | 有脚本无URL | [notes](notes/2606.27288-When-Does-Combining.md) |
 | **Three Types** (2612.07500) | q_ij∈[0,1] 响应质量（LLMRouterBench 分） | 货币($) 或 估算能耗(J，归一化) | **缺失**（仅报 router decision-time ms） | 质量-成本 2D（MCR/ICR/ACR 三口径） | 无 | [notes](notes/2612.07500-Three-Types.md) |
 | **Smart Model Routing** (2611.15911) | q_i(x)∈[0,1]（偏好分/exact-match/rubric，抽象） | 纯货币 $/token（三档价） | **缺失**（仅 qualitative） | 成本-质量 2D | 无 | [notes](notes/2611.15911-Smart-Routing.md) |
 
 ## 四、工业范式
 
-| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 |
-|---|---|---|---|---|---|
-| **RSI-Router** (2609.34712) | 成功率/reward | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D | 无 |
-| **RouteFM** (2609.37362) | realized quality∈[0,1] | 情节内归一化相对成本 | 未定义 | 质量-相对成本 2D | ✅可跑 |
+| 论文 | 质量定义 | 成本定义 | 延迟 | 帕累托 | 代码 | 笔记 |
+|---|---|---|---|---|---|---|
+| **RSI-Router** (2609.34712) | 成功率/reward | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D | 无 | [notes](notes/2609.34712-RSI-Router.md) |
+| **RouteFM** (2609.37362) | realized quality∈[0,1] | 情节内归一化相对成本 | 未定义 | 质量-相对成本 2D | ✅可跑 | [notes](notes/2609.37362-RouteFM.md) |
 | **Ballad** (2611.17241) | 任务目标 f_P（arm=上尾分位 q_p(ℓ)） | 纯货币 USD/token（**不进目标**） | **缺失** | 质量-成本 2D（报告） | 无 | [notes](notes/2611.17241-Ballad.md) |
 | **ADP-HT** (2611.05835) | solve∈{0,1}（停机前解决任务数） | 纯货币 $/token（Eq.1 ρ_in·ℓ_in+ρ_out·ℓ_out） | **缺失** | 预算约束最大化解决数 | 无 | [notes](notes/2611.05835-ADP-HT.md) |
 
