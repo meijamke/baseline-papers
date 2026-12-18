@@ -1,0 +1,427 @@
+RouterBench: A Benchmark for Multi-LLM Routing System
+Qitian Jason Hu
+Affiliation: Martian
+Correspondence to: jason@withmartian.com
+Jacob Bieker
+Affiliation: Martian
+Xiuyu Li
+Affiliation: UC Berkeley
+Nan Jiang
+Affiliation: UC San Diego
+Benjamin Keigwin
+Affiliation: Martian
+Gaurav Ranganath
+Affiliation: Martian
+Kurt Keutzer
+Affiliation: UC Berkeley
+Shriyash Kaustubh Upadhyay
+Affiliation: Martian
+Abstract
+As the range of applications for Large Language Models (LLMs) continues to grow, the demand for effective serving solutions becomes increasingly critical. Despite the versatility of LLMs, no single model can optimally address all tasks and applications, particularly when balancing performance with cost. This limitation has led to the development of LLM routing systems, which combine the strengths of various models to overcome the constraints of individual LLMs. Yet, the absence of a standardized benchmark for evaluating the performance of LLM routers hinders progress in this area. To bridge this gap, we present RouterBench, a novel evaluation framework designed to systematically assess the efficacy of LLM routing systems, along with a comprehensive dataset comprising
+over 405k inference outcomes from representative LLMs to support the development of routing strategies. We further propose a theoretical framework for LLM routing, and deliver a comparative analysis of various routing approaches through RouterBench, highlighting their potentials and limitations within our evaluation framework. This work not only formalizes and advances the development of LLM routing systems but also sets a standard for their assessment, paving the way for more accessible and economically viable LLM deployments. The code and data are available at https://github.com/withmartian/routerbench.
+Keywords: Machine Learning, ICML
+1 Introduction
+Large Language Models (LLMs) have exhibited remarkable capabilities in addressing a wide range of tasks across academic and industrial scenarios (Bubeck et al., 2023). This has motivated both researchers and practitioners to introduce new LLMs, designed for both generic and specialized use cases, on a near-daily basis 11
+1
+As of January 16th, 2024, there are 469,848 models listed on huggingface.com. However, the proliferation of LLMs presents a challenge for LLM application builders to identify the most suitable model for their applications. While some proprietary models, such as GPT-4, are distinguished by their superior performance, they often incur high economic costs due to the high API prices.
+Many prior works focus on improving the capabilities of individual LLMs while maintaining low costs. Techniques such as prompting (Wei et al., 2022), quantization (Lin et al., 2023; Kim et al., 2023), and system optimization (Kwon et al., 2023) may reduce a single model’s serving cost, yet with new models emerging daily, these approaches may not remain feasible or scalable in long term. Moreover, the diversity of choices of LLMs available at various price and performance tiers can be daunting for users attempting to select and optimize an appropriate model22
+2
+As of January 29th, 2024, there are 22,177 language models with 7 billion parameters listed on huggingface.com.
+An alternative solution aims to select to optimal LLM for each input through ”routing.” (Chen et al., 2023; Shnitzer et al., 2023; Šakota et al., 2023). Routing offers several advantages over single-LLM optimization. First, it is a lightweight process, which treats each LLM as an input-output black box, avoiding the need to delve into intricate infrastructure details, thus making it flexible and broadly applicable.
+Second, routing systems benefit from the diversity of LLMs, while single-LLM methods may struggle to keep pace with the expanding LLM landscape.
+Lastly, while single-LLM strategies often face a compromise between performance and other factors such as per-token costs, routing systems adeptly balance a spectrum of user demands.
+The rise in routing-related research has improved cost efficiency, enhanced performance, and broadened accessibility (Chen et al., 2023; Lee et al., 2023; Lu et al., 2023). Despite these advances, a comprehensive benchmark for evaluating routing techniques remains absent.
+We introduce RouterBench, the first comprehensive benchmark designed specifically for assessing router mechanisms in terms of inference dollar cost and performance. RouterBench encompasses a diverse array of tasks and domains, with pre-generated LLM response and quality metrics, on which different routing mechanisms can be efficiently tested without inference. Our experiments revealed that while some previous routing mechanisms have difficulty generalizing to complex tasks and up-to-date models, there are several promising fields on which even simple routing demonstrated outstanding performance.
+In conclusion, we present the following key contributions:
+1.
+We have developed a comprehensive benchmark for LLM routing covering major tasks for LLMs, which includes a wide range of both open-source and proprietary models. RouterBench enables efficient training and testing of model routers without inference, and can be flexibly extended to cover new tasks and models.
+2.
+We introduce a theoretical framework designed to assess the efficacy of routers across several metrics, with a particular emphasis on inference cost (expressed in dollars) and performance. This framework includes mathematical formulations that enable the seamless integration and comparative analysis of various routers and LLMs.
+3.
+We evaluate the efficiency of routing strategies across a broad range of tasks. Our results provide insights into the performance of various routers in different contexts and demonstrate that the monetary costs of LLM services can routinely vary by factors of
+2 Related Work
+Various strategies have been proposed to optimize the cost and performance of current LLMs. We provide an overview of them with a focus on routing-related approaches.
+Single LLM Enhancement
+Fine-tuning is used to improve models for specific tasks, which requires additional training and domain-specific data (Rafailov et al., 2023). Prompting mechanisms like Chain-of-Thought (CoT) (Wei et al., 2022; Zhou et al., 2023; Wang et al., 2022) and Tree of Thoughts (ToT) (Yao et al., 2023) could bolster LLM performance without additional fine-tuning. Mixture-of-Experts (MoE) (Eigen et al., 2014; Shazeer et al., 2017; Fedus et al., 2022; Du et al., 2022; Shen et al., 2023; Si et al., 2023) is another line of work that explores routing within the model to enhance performance efficiently, which contains specialized ”experts” and routes the input to the best expert. Nevertheless, these single-LLM enhancements are usually model and scenario specific, and could not benefit from the explosion in the number of LLMs.
+LLM Synthesis
+Beyond single LLM approaches, LLM synthesis utilizes the ensemble of multiple LLMs, integrating their outputs into an enhanced final result (Jiang et al., 2023b). Another approach has shown that a strategic combination of smaller models can match or even outperform larger models (Lu et al., 2024). However, these methods require at least two steps: text generation and synthesis, which increases costs and latency, creating challenges to applying this approach in production.
+Routing
+Unlike LLM Synthesis, routing can select the suitable model for specific input without performing inference on every candidate model. Routing can be classified into two categories, non-predictive routing and predictive routing. Non-predictive routing strategies retrieve outputs from LLMs and directly pick one without a model-assisted synthesis step. FrugalGPT (Chen et al., 2023) presents an inaugural application of this type of strategy, which employs a generation judger that assesses the quality of responses from various LLMs to a given query, invoking LLMs sequentially until an answer meets a predefined quality threshold. Several studies (Madaan et al., 2023; Yue et al., 2023; Lee et al., 2023) also have explored systems that integrate small language models with LLMs. Another methodology involves a layered inference framework, re-routing more complex queries to an advanced model for improved results (Wang et al., 2023). Predictive routing selects the optimal LLM without requiring to evaluate the output. One line of research has implemented routers utilizing supervised learning algorithms (Shnitzer et al., 2023), while some others use reward model-based techniques (Hari & Thomson, 2023; Lu et al., 2023). Furthermore, meta-model, trained on inputs along with a model-specific token to predict the performance score, represents another approach to determining the most appropriate LLM for use (Šakota et al., 2023). In short, predictive routers could bring substantial cost and performance improvement without sacrificing latency, with a number of early works dedicated to this field.
+While many routers currently exist, a systematic benchmark for their evaluation has been lacking. Our work aims to address this issue and introduce a benchmark for router evaluation.
+3 Math Formulation for Router Evaluation
+The primary challenge in assessing the performance of routing systems lies in balancing two conflicting objectives: maximizing efficiency and minimizing cost. To effectively compare routers, we have developed a framework that captures the multi-faceted nature with one metric.
+3.1 Setup and Basic Operations
+Consider a set of models
+A router
+The parameters 5.1.
+The expected cost of a router
+and the expected performance of a router
+By experimenting with various router parameters
+Linear Interpolation The initial operation we introduce within this framework is linear interpolation, which enables the computation of a weighted average between any two points on the cost-quality (
+As illustrated by an example in the left of Figure 2, consider two routers,
+Through the principle of linearity of expectation, we can deduce the expected cost of
+and the expected performance of
+Notably, for two data points
+Extrapolation To ensure all routers can enrich our mathematical framework, we also introduce the extrapolation operation, which enables all routers to extend to the cost domain
+It is essential to note that the routers discussed are functionally analogous to LLMs within this context, as both can be represented as coordinates in the cost-quality (
+3.2 Non-Decreasing Convex Hull
+When working with multiple routers, it’s feasible to construct any affine combination of points through linear interpolation among them. Specifically, for a set
+Furthermore, it’s possible to configure a non-decreasing convex hull from 2.
+For a given routing system
+Given the framework established, we define the Zero router (
+3.3 Comparing Different Routing Systems
+Given the agnostic nature of our comparison framework towards the router’s structure, routing systems can produce an assorted set of points on the
+Routing systems often generate multiple points on the cost-quality (
+Let’s consider two different routing systems (for example KNN and MLP-based routers),
+We define
+With the equation above, we can calculate AIQs for any group of routing systems to get a clear understanding of their relative performance, which is demonstrated in the right of Figure 2. Rather than performing complex graphic analysis,
+4 Benchmark Construction - RouterBench
+To systematically assess router performance, we have developed a dataset, RouterBench. This comprehensive dataset consists of a broad spectrum of tasks, including commonsense reasoning, knowledge-based language understanding, conversation, math, coding and retrieval-augmented generation (RAG). RouterBench is constructed by leveraging existing datasets that are widely recognized and utilized in the evaluation of leading LLMs, such as GPT-4, Gemini (Team et al., 2023), and Claude (Anthropic, 2023). This approach ensures that RouterBench is representative of the diverse challenges and requirements pertinent to mainstream LLM performance evaluation.
+4.1 Principles in benchmark construction
+The construction of RouterBench is guided by the following principles:
+•
+Extensive Coverage: Our selection process identified a diverse array of fields where LLMs are widely utilized, aiming for wide-ranging applicability.
+•
+Practical Relevance: The benchmarks chosen are of considerable significance to the industry’s current applications of LLM systems, presenting a balanced challenge to the state-of-the-art LLMs, that is not too difficult nor too simplistic.
+•
+Extensibility: RouterBench is designed for seamless integration of additional metrics, such as latencies and throughputs, ensuring adaptability to the evolving landscape of LLM.
+4.2 Benchmark Dataset
+For the initial release, we have curated a selection of 8 representative datasets from multiple different tasks. Detailed descriptions are in Appendix A.2.
+•
+Commonsense Reasoning: Hellaswag (Zellers et al., 2019), Winogrande (Sakaguchi et al., 2021), and ARC Challenge (Clark et al., 2018)
+•
+Knowledge-based Language Understanding: MMLU (Hendrycks et al., 2021)
+•
+Conversation: MT-Bench (Zheng et al., 2023b)
+•
+Math: GSM8K (Cobbe et al., 2021)
+•
+Coding: MBPP (Austin et al., 2021)
+RAG Dataset: To evaluate routers in a more practical setting, we collected 800 user queries from one of Martian’s clients, an LLM-assisted search company, and constructed an RAG dataset based on these queries. These queries cover topics including sports, history, media & art, and politics, and all have ground truth answers. We then manually collected the ground truths, which were used to evaluate answers from selected groups of LLM and LLM-assisted search engines. This initiative is designed to assess the routers’ performance in a complex ”compound system” setting (Zaharia et al., 2024) – determining whether routers can adeptly navigate when retrieval abilities are also in play. For instance, when dealing with news published after the GPT-4 knowledge cutoff, routers are expected to more frequently opt for models that can access and search the latest internet-based information (e.g. sonar-medium-online).
+4.3 Dataset Construction Process
+For the compilation of our benchmark dataset, we perform inference with 14 different LLMs, with 3 of them specific to the RAG dataset33
+3
+sonar-small-online and sonar-medium-online from Perplexity AI, You.com API,
+including both open-source and proprietary models. This process was applied to each of the eight datasets and the RAG dataset enumerated in Section 4.2, which is also illustrated in Figure 1. The selected LLMs are as follows and more details are in Appendix A.1:
+Open Source Model: Llama-70B-chat (Touvron et al., 2023), Mixtral-8x7B-chat (Madaan et al., 2023), Yi-34B-chat (AI et al., 2024), Code Llama-34B (Rozière et al., 2023), Mistral-7B-chat (Jiang et al., 2023a), WizardLM-13B (Xu et al., 2024)
+Proprietary Model: GPT-4, GPT-3.5-turbo (OpenAI, 2023), Claude-instant-v1, Claude-v1, Claude-v2 (Anthropic, 2023), You.com API, sonar-small-online, sonar-medium-online.
+In total, there are 405,467 samples in RouterBench, covering 11 models, 8 datasets, and 64 tasks.
+4.4 A Pilot Study: The Oracle Router
+We assessed the performance of various models across the eight datasets, with more details in ( A.4 and 7) while aggregate results are illustrated in Figure 3. The Oracle represents the best possible router: the one that always routes to the best-performing LLM (if there are multiple of them, then route to the cheapest one).
+Result:
+We note that the Oracle router achieves near-optimal performance at a low cost, highlighting the potential for efficient routing among LLMs. Although proprietary models like GPT-4 offer superior performance, their higher cost than open-source alternatives is a significant drawback. Factors such as overalignment could also hurt the generation quality of proprietary models such as Claude 2 (refer to Appendix C). The heatmap in Figure 3 illustrates that, despite WizardLM-13B and Mistral-7B achieving only about 50% accuracy across tasks, their affordability leads to frequent selection by the Oracle, prioritizing them when they provide correct responses. Moreover, the surprising observation that GPT-4 is seldom chosen suggests the existence of less expensive LLMs that can deliver high-quality answers for most queries. This underscores the substantial opportunity for enhancing LLM systems through cost-effective routing without sacrificing quality.
+5 Experiments
+5.1 Predictive Router
+We propose a novel set of predictive routers that do not require the pre-generation of LLM outputs. Specifically, we introduce a router
+willingness to pay (WTP) parameter that delineates the cost-performance trade-off. A higher
+To estimate k-nearest neighbors (KNN) and multi-layer perceptron (MLP) inspired by (Shnitzer et al., 2023). We allocated a fraction of the dataset for training a performance predictor for each task, assessing its efficacy on the remainder.
+Specifically, the KNN router estimates
+Where
+Similarly, for the MLP router, we have trained a set of MLP models to predict the performance
+Those series of KNN and MLP routers are trained with varying hyperparameters, and we present the experimental results derived from the optimal hyperparameter configurations.
+5.2 Non-Predictive Routers
+This category of routers generates answers from a sequence of Large Language Models (LLMs), evaluates these answers, and bases routing decisions on the evaluation outcomes. Drawing inspiration from (Chen et al., 2023; Wang et al., 2023), we introduce a cascading router comprising of a total cost parameter
+Although developing an effective scoring function
+A variant of the non-predictive router is overgenerate-and-rerank, which generates all potential outcomes from the LLM, assesses each, and outputs the optimal one as determined by a designated reward function. Although its practical application is limited due to significant costs, we will present its results for demonstration.
+5.3 Main Results
+Predictive Router
+With the KNN and MLP router design, we present the performances of predictive routers across all tasks (other than MT-Bench). The dataset for each task is randomly partitioned into two splits, where the routers are trained on 4, both KNN routers and MLP routers achieve the level of performance to the best individual LLMs with lower or similar costs, demonstrating the effectiveness of the proposed routing solutions, despite their simplicity. However, none of the routing algorithms significantly outperform the baseline Zero router (The routers exhibit higher AIQ than the Zero router for MMLU and Winogrande, achieved comparable AIQ for Hellaswag and GSM8K, and underperform on ARC-Challenge and MBPP), the oracle router consistently exceeds all other routers and LLMs in performance, underscoring the room for further advancements in routing algorithms design.
+Cascading Router
+We present results for cascading routers on MMLU, MBPP, and GSM8K in Figure 5.
+The results indicate that with each error rate, as the total cost T increases, the cascading router’s performance improves due to the availability of a larger budget for selecting more appropriate models. For lower error rates, the cascading router performs better than the Zero router, as evidenced by the higher AIQ value. The router with a zero error rate judge quickly approximates the performance of the Oracle at the same cost and achieves comparable results as the cost further increases. Figure 5 illustrates the cascading routers’ effectiveness, showing they surpass both individual LLMs and the Zero router by a significant margin when the router’s judge has an error rate of up to
+However, as the judge’s error rates increase, the performance of the cascading router may deteriorate rapidly, particularly when the error rate exceeds (Chen et al., 2023). Our findings present a simulated upper limit for this method, highlighting the potential and the necessity of exploring the optimal implementation of cascading routers for specific applications.
+5.4 RAG Results
+Building on the results above, we simultaneously compared various router types, including predictive and cascading routers, on the RAG dataset. We used the same setting for KNN and MLP routers while selecting an error rate 0.2 for cascading routers. We randomly partitioned the RAG dataset into two splits: 70% for training predictive routers and 30% for evaluating all routers. Figure 6 demonstrates that all routers significantly improve compared to the Zero Router. Further analysis shows that the routers can identify time-sensitive features (like ”2024”) in user queries and route to online models for time-sensitive queries and GPT-4/GPT-3.5 for time-insensitive queries. Our findings highlight the potential of model routing to enhance LLM applications within the ”Compound AI Systems” (Zaharia et al., 2024) scenario.
+6 Limitations and Future Work
+RouterBench currently only focuses on performance and economic cost. It is meaningful to include more evaluation criteria, such as latency, throughput, and others, to capture a more comprehensive understanding of router capabilities and limitations. There are also many LLMs and tasks that are not included in RouterBench due to the limitation of time, and future iterations of this benchmark would include datasets that cover more tasks to evaluate the ever-growing capability of LLMs effectively and also to add newer LLMs as they are being released.
+Our current work only evaluates the efficacy of predictive and cascading routers, yet considerable scope exists for investigating further router designs, as highlighted in Section 5.3. Delving into more advanced router designs is crucial for enhancing routing efficiency. Notably, our evaluation within the RAG context was limited to models possessing inherent retrieval capabilities. Addressing the challenge of implementing two-stage routing, which encompasses retrievers and LLMs, remains critical. This approach could significantly refine router evaluations on standard RAG tasks, including HotpotQA (Yang et al., 2018) and NaturalQuestions (Kwiatkowski et al., 2019), by ensuring more precise assessments.
+Furthermore, although the seven datasets in RouterBenchoffer broad coverage across various tasks, incorporating domain-specific tasks that require long-tail skills, like translation of low-resource languages, could reveal additional intriguing aspects of LLM routing. This enhancement would align the benchmark more closely with real-world application scenarios. Efforts to integrate such tasks in future versions are planned.
+7 Conclusion
+We present RouterBench, a benchmark specifically designed to evaluate routers for multi-LLM systems. By addressing the critical need for standardized evaluation in this domain, our benchmark provides a comprehensive dataset and a theoretical framework designed for the nuanced analysis of router cost-efficiency and performance. The insights from our study shed light on the effectiveness of various routing strategies and revealed promising early results in some tasks. This work establishes a robust and scalable benchmark for router evaluation and aims to facilitate future progress in the efficient and cost-effective deployment of Large Language Models.
+References
+AI et al. (2024)
+01. AI, :, Alex Young, Bei Chen, Chao Li, Chengen Huang, Ge Zhang, Guanwei Zhang, Heng Li, Jiangcheng Zhu, Jianqun Chen, Jing Chang, Kaidong Yu, Peng Liu, Qiang Liu, Shawn Yue, Senbin Yang, Shiming Yang, Tao Yu, Wen Xie, Wenhao Huang, Xiaohui Hu, Xiaoyi Ren, Xinyao Niu, Pengcheng Nie, Yuchi Xu, Yudong Liu, Yue Wang, Yuxuan Cai, Zhenyu Gu, Zhiyuan Liu, and Zonghong Dai.
+Yi: Open foundation models by 01.ai.
+arXiv preprint arXiv: 2403.04652, 2024.
+Alzahrani et al. (2024)
+Norah Alzahrani, Hisham Abdullah Alyahya, Yazeed Alnumay, Sultan Alrashed, Shaykhah Alsubaie, Yusef Almushaykeh, Faisal Mirza, Nouf Alotaibi, Nora Altwairesh, Areeb Alowisheq, M Saiful Bari, and Haidar Khan.
+When benchmarks are targets: Revealing the sensitivity of large language model leaderboards.
+arXiv preprint arXiv: 2402.01781, 2024.
+Anthropic (2023)
+Anthropic.
+Model card and evaluations for claude models, 2023.
+URL https://www-cdn.anthropic.com/files/4zrzovbb/website/bd2a28d2535bfb0494cc8e2a3bf135d2e7523226.pdf.
+Austin et al. (2021)
+Jacob Austin, Augustus Odena, Maxwell Nye, Maarten Bosma, Henryk Michalewski, David Dohan, Ellen Jiang, Carrie Cai, Michael Terry, Quoc Le, and Charles Sutton.
+Program synthesis with large language models.
+2021.
+Bubeck et al. (2023)
+Sébastien Bubeck, Varun Chandrasekaran, Ronen Eldan, Johannes Gehrke, Eric Horvitz, Ece Kamar, Peter Lee, Yin Tat Lee, Yuanzhi Li, Scott Lundberg, et al.
+Sparks of artificial general intelligence: Early experiments with gpt-4.
+arXiv preprint arXiv:2303.12712, 2023.
+Chen et al. (2023)
+Lingjiao Chen, Matei Zaharia, and James Zou.
+Frugalgpt: How to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv: Arxiv-2305.05176, 2023.
+Clark et al. (2018)
+Peter Clark, Isaac Cowhey, Oren Etzioni, Tushar Khot, Ashish Sabharwal, Carissa Schoenick, and Oyvind Tafjord.
+Think you have solved question answering? try arc, the ai2 reasoning challenge.
+arXiv preprint arXiv:1803.05457, 2018.
+Cobbe et al. (2021)
+Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano, Christopher Hesse, and John Schulman.
+Training verifiers to solve math word problems.
+2021.
+Du et al. (2022)
+Nan Du, Yanping Huang, Andrew M. Dai, Simon Tong, Dmitry Lepikhin, Yuanzhong Xu, Maxim Krikun, Yanqi Zhou, Adams Wei Yu, Orhan Firat, Barret Zoph, Liam Fedus, Maarten Bosma, Zongwei Zhou, Tao Wang, Yu Emma Wang, Kellie Webster, Marie Pellat, Kevin Robinson, Kathleen Meier-Hellstern, Toju Duke, Lucas Dixon, Kun Zhang, Quoc V Le, Yonghui Wu, Zhifeng Chen, and Claire Cui.
+Glam: Efficient scaling of language models with mixture-of-experts.
+2022.
+Eigen et al. (2014)
+David Eigen, Marc’Aurelio Ranzato, and Ilya Sutskever.
+Learning factored representations in a deep mixture of experts.
+2014.
+Fedus et al. (2022)
+William Fedus, Barret Zoph, and Noam Shazeer.
+Switch transformers: Scaling to trillion parameter models with simple and efficient sparsity.
+2022.
+Hari & Thomson (2023)
+Surya Narayanan Hari and Matt Thomson.
+Tryage: Real-time, intelligent routing of user prompts to large language models.
+2023.
+Hendrycks et al. (2021)
+Dan Hendrycks, Collin Burns, Steven Basart, Andy Zou, Mantas Mazeika, Dawn Song, and Jacob Steinhardt.
+Measuring massive multitask language understanding.
+In 9th International Conference on Learning Representations, 2021.
+URL https://openreview.net/forum?id=d7KBjmI3GmQ.
+Jiang et al. (2023a)
+Albert Q. Jiang, Alexandre Sablayrolles, Arthur Mensch, Chris Bamford, Devendra Singh Chaplot, Diego de las Casas, Florian Bressand, Gianna Lengyel, Guillaume Lample, Lucile Saulnier, Lélio Renard Lavaud, Marie-Anne Lachaux, Pierre Stock, Teven Le Scao, Thibaut Lavril, Thomas Wang, Timothée Lacroix, and William El Sayed.
+Mistral 7b.
+arXiv preprint arXiv: 2310.06825, 2023a.
+Jiang et al. (2023b)
+Dongfu Jiang, Xiang Ren, and Bill Yuchen Lin.
+LLM-blender: Ensembling large language models with pairwise ranking and generative fusion.
+In Anna Rogers, Jordan Boyd-Graber, and Naoaki Okazaki (eds.), Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers), pp.  14165–14178, Toronto, Canada, July 2023b. Association for Computational Linguistics.
+doi: 10.18653/v1/2023.acl-long.792.
+URL https://aclanthology.org/2023.acl-long.792.
+Khattab et al. (2024)
+Omar Khattab, Arnav Singhvi, Paridhi Maheshwari, Zhiyuan Zhang, Keshav Santhanam, Sri Vardhamanan A, Saiful Haq, Ashutosh Sharma, Thomas T. Joshi, Hanna Moazam, Heather Miller, Matei Zaharia, and Christopher Potts.
+DSPy: Compiling declarative language model calls into state-of-the-art pipelines.
+In The Twelfth International Conference on Learning Representations, 2024.
+URL https://openreview.net/forum?id=sY5N0zY5Od.
+Kim et al. (2023)
+Sehoon Kim, Coleman Hooper, Amir Gholami, Zhen Dong, Xiuyu Li, Sheng Shen, Michael W. Mahoney, and Kurt Keutzer.
+Squeezellm: Dense-and-sparse quantization.
+arXiv preprint arXiv: 2306.07629, 2023.
+Kwiatkowski et al. (2019)
+Tom Kwiatkowski, Jennimaria Palomaki, Olivia Redfield, Michael Collins, Ankur Parikh, Chris Alberti, Danielle Epstein, Illia Polosukhin, Jacob Devlin, Kenton Lee, Kristina Toutanova, Llion Jones, Matthew Kelcey, Ming-Wei Chang, Andrew M. Dai, Jakob Uszkoreit, Quoc Le, and Slav Petrov.
+Natural questions: A benchmark for question answering research.
+Transactions of the Association for Computational Linguistics, 7:452–466, 2019.
+doi: 10.1162/tacl_a_00276.
+URL https://aclanthology.org/Q19-1026.
+Kwon et al. (2023)
+Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph Gonzalez, Hao Zhang, and Ion Stoica.
+Efficient memory management for large language model serving with pagedattention.
+In Proceedings of the 29th Symposium on Operating Systems Principles, SOSP ’23, pp.  611–626, 2023.
+Lee et al. (2023)
+Chia-Hsuan Lee, Hao Cheng, and Mari Ostendorf.
+Orchestrallm: Efficient orchestration of language models for dialogue state tracking.
+2023.
+Levesque et al. (2012)
+Hector Levesque, Ernest Davis, and Leora Morgenstern.
+The winograd schema challenge.
+In Thirteenth international conference on the principles of knowledge representation and reasoning, 2012.
+Lin et al. (2023)
+Ji Lin, Jiaming Tang, Haotian Tang, Shang Yang, Xingyu Dang, and Song Han.
+Awq: Activation-aware weight quantization for llm compression and acceleration.
+arXiv preprint arXiv: 2306.00978, 2023.
+Lu et al. (2023)
+Keming Lu, Hongyi Yuan, Runji Lin, Junyang Lin, Zheng Yuan, Chang Zhou, and Jingren Zhou.
+Routing to the expert: Efficient reward-guided ensemble of large language models.
+2023.
+Lu et al. (2024)
+Xiaoding Lu, Zongyi Liu, Adian Liusie, Vyas Raina, Vineet Mudupalli, Yuwen Zhang, and William Beauchamp.
+Blending is all you need: Cheaper, better alternative to trillion-parameters llm.
+arXiv preprint arXiv: 2401.02994, 2024.
+Madaan et al. (2023)
+Aman Madaan, Pranjal Aggarwal, Ankit Anand, Srividya Pranavi Potharaju, Swaroop Mishra, Pei Zhou, Aditya Gupta, Dheeraj Rajagopal, Karthik Kappaganthu, Yiming Yang, Shyam Upadhyay, Mausam, and Manaal Faruqui.
+Automix: Automatically mixing language models.
+2023.
+OpenAI (2023)
+OpenAI.
+GPT-4 technical report.
+CoRR, abs/2303.08774, 2023.
+doi: 10.48550/ARXIV.2303.08774.
+URL https://doi.org/10.48550/arXiv.2303.08774.
+Rafailov et al. (2023)
+Rafael Rafailov, Archit Sharma, Eric Mitchell, Stefano Ermon, Christopher D. Manning, and Chelsea Finn.
+Direct preference optimization: Your language model is secretly a reward model.
+2023.
+Reimers & Gurevych (2019)
+Nils Reimers and Iryna Gurevych.
+Sentence-bert: Sentence embeddings using siamese bert-networks.
+In Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing. Association for Computational Linguistics, 11 2019.
+URL https://arxiv.org/abs/1908.10084.
+Rozière et al. (2023)
+Baptiste Rozière, Jonas Gehring, Fabian Gloeckle, Sten Sootla, Itai Gat, Xiaoqing Ellen Tan, Yossi Adi, Jingyu Liu, Romain Sauvestre, Tal Remez, Jérémy Rapin, Artyom Kozhevnikov, Ivan Evtimov, Joanna Bitton, Manish Bhatt, Cristian Canton Ferrer, Aaron Grattafiori, Wenhan Xiong, Alexandre Défossez, Jade Copet, Faisal Azhar, Hugo Touvron, Louis Martin, Nicolas Usunier, Thomas Scialom, and Gabriel Synnaeve.
+Code llama: Open foundation models for code.
+arXiv preprint arXiv: 2308.12950, 2023.
+Sakaguchi et al. (2021)
+Keisuke Sakaguchi, Ronan Le Bras, Chandra Bhagavatula, and Yejin Choi.
+Winogrande: An adversarial winograd schema challenge at scale.
+Communications of the ACM, 64(9):99–106, 2021.
+Šakota et al. (2023)
+Marija Šakota, Maxime Peyrard, and Robert West.
+Fly-swat or cannon? cost-effective language model choice via meta-modeling.
+arXiv preprint arXiv:2308.06077, 2023.
+Shazeer et al. (2017)
+Noam Shazeer, Azalia Mirhoseini, Krzysztof Maziarz, Andy Davis, Quoc V. Le, Geoffrey E. Hinton, and Jeff Dean.
+Outrageously large neural networks: The sparsely-gated mixture-of-experts layer.
+In 5th International Conference on Learning Representations, ICLR 2017, Toulon, France, April 24-26, 2017, Conference Track Proceedings. OpenReview.net, 2017.
+URL https://openreview.net/forum?id=B1ckMDqlg.
+Shen et al. (2023)
+Sheng Shen, Le Hou, Yanqi Zhou, Nan Du, Shayne Longpre, Jason Wei, Hyung Won Chung, Barret Zoph, William Fedus, Xinyun Chen, Tu Vu, Yuexin Wu, Wuyang Chen, Albert Webson, Yunxuan Li, Vincent Zhao, Hongkun Yu, Kurt Keutzer, Trevor Darrell, and Denny Zhou.
+Mixture-of-experts meets instruction tuning: A winning combination for large language models.
+2023.
+Shnitzer et al. (2023)
+Tal Shnitzer, Anthony Ou, Mírian Silva, Kate Soule, Yuekai Sun, Justin Solomon, Neil Thompson, and Mikhail Yurochkin.
+Large language model routing with benchmark datasets.
+2023.
+Si et al. (2023)
+Chenglei Si, Weijia Shi, Chen Zhao, Luke Zettlemoyer, and Jordan L. Boyd-Graber.
+Getting more out of mixture of language model reasoning experts.
+Conference on Empirical Methods in Natural Language Processing, 2023.
+doi: 10.18653/v1/2023.findings-emnlp.552.
+Singhvi et al. (2023)
+Arnav Singhvi, Manish Shetty, Shangyin Tan, Christopher Potts, Koushik Sen, Matei Zaharia, and Omar Khattab.
+Dspy assertions: Computational constraints for self-refining language model pipelines.
+arXiv preprint arXiv: 2312.13382, 2023.
+Taori et al. (2023)
+Rohan Taori, Ishaan Gulrajani, Tianyi Zhang, Yann Dubois, Xuechen Li, Carlos Guestrin, Percy Liang, and Tatsunori B Hashimoto.
+Stanford alpaca: An instruction-following llama model.
+2023.
+Team et al. (2023)
+Gemini Team, Rohan Anil, Sebastian Borgeaud, Yonghui Wu, Jean-Baptiste Alayrac, Jiahui Yu, Radu Soricut, Johan Schalkwyk, Andrew M Dai, Anja Hauth, et al.
+Gemini: a family of highly capable multimodal models.
+arXiv preprint arXiv:2312.11805, 2023.
+Touvron et al. (2023)
+Hugo Touvron, Louis Martin, Kevin Stone, Peter Albert, Amjad Almahairi, Yasmine Babaei, Nikolay Bashlykov, Soumya Batra, Prajjwal Bhargava, Shruti Bhosale, Dan Bikel, Lukas Blecher, Cristian Canton Ferrer, Moya Chen, Guillem Cucurull, David Esiobu, Jude Fernandes, Jeremy Fu, Wenyin Fu, Brian Fuller, Cynthia Gao, Vedanuj Goswami, Naman Goyal, Anthony Hartshorn, Saghar Hosseini, Rui Hou, Hakan Inan, Marcin Kardas, Viktor Kerkez, Madian Khabsa, Isabel Kloumann, Artem Korenev, Punit Singh Koura, Marie-Anne Lachaux, Thibaut Lavril, Jenya Lee, Diana Liskovich, Yinghai Lu, Yuning Mao, Xavier Martinet, Todor Mihaylov, Pushkar Mishra, Igor Molybog, Yixin Nie, Andrew Poulton, Jeremy Reizenstein, Rashi Rungta, Kalyan Saladi, Alan Schelten, Ruan Silva, Eric Michael Smith, Ranjan Subramanian, Xiaoqing Ellen Tan, Binh Tang, Ross Taylor, Adina Williams, Jian Xiang Kuan, Puxin Xu, Zheng Yan, Iliyan Zarov, Yuchen Zhang, Angela Fan, Melanie Kambadur, Sharan Narang, Aurelien Rodriguez, Robert Stojnic, Sergey Edunov, and Thomas
+Scialom.
+Llama 2: Open foundation and fine-tuned chat models.
+2023.
+Wang et al. (2022)
+Xuezhi Wang, Jason Wei, D. Schuurmans, Quoc Le, E. Chi, and Denny Zhou.
+Self-consistency improves chain of thought reasoning in language models.
+International Conference on Learning Representations, 2022.
+doi: 10.48550/arXiv.2203.11171.
+Wang et al. (2023)
+Yiding Wang, Kai Chen, Haisheng Tan, and Kun Guo.
+Tabi: An efficient multi-level inference system for large language models.
+In Proceedings of the Eighteenth European Conference on Computer Systems, EuroSys ’23, pp.  233–248, New York, NY, USA, 2023. Association for Computing Machinery.
+ISBN 9781450394871.
+doi: 10.1145/3552326.3587438.
+URL https://doi.org/10.1145/3552326.3587438.
+Wei et al. (2022)
+Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, E. Chi, F. Xia, Quoc Le, and Denny Zhou.
+Chain-of-thought prompting elicits reasoning in large language models.
+Neural Information Processing Systems, 2022.
+Xu et al. (2024)
+Can Xu, Qingfeng Sun, Kai Zheng, Xiubo Geng, Pu Zhao, Jiazhan Feng, Chongyang Tao, Qingwei Lin, and Daxin Jiang.
+WizardLM: Empowering large pre-trained language models to follow complex instructions.
+In The Twelfth International Conference on Learning Representations, 2024.
+URL https://openreview.net/forum?id=CfXh93NDgH.
+Yang et al. (2018)
+Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio, William W. Cohen, R. Salakhutdinov, and Christopher D. Manning.
+Hotpotqa: A dataset for diverse, explainable multi-hop question answering.
+Conference on Empirical Methods in Natural Language Processing, 2018.
+doi: 10.18653/v1/D18-1259.
+Yao et al. (2023)
+Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, T. Griffiths, Yuan Cao, and Karthik Narasimhan.
+Tree of thoughts: Deliberate problem solving with large language models.
+Neural Information Processing Systems, 2023.
+doi: 10.48550/arXiv.2305.10601.
+Yue et al. (2023)
+Murong Yue, Jie Zhao, Min Zhang, Liang Du, and Ziyu Yao.
+Large language model cascades with mixture of thoughts representations for cost-efficient reasoning.
+2023.
+Zaharia et al. (2024)
+Matei Zaharia, Omar Khattab, Lingjiao Chen, Jared Quincy Davis, Heather Miller, Chris Potts, James Zou, Michael Carbin, Jonathan Frankle, Naveen Rao, and Ali Ghodsi.
+The shift from models to compound ai systems.
+https://bair.berkeley.edu/blog/2024/02/18/compound-ai-systems/, 2024.
+Zellers et al. (2019)
+Rowan Zellers, Ari Holtzman, Yonatan Bisk, Ali Farhadi, and Yejin Choi.
+Hellaswag: Can a machine really finish your sentence?
+Annual Meeting of the Association for Computational Linguistics, 2019.
+doi: 10.18653/v1/P19-1472.
+Zheng et al. (2024)
+Chujie Zheng, Hao Zhou, Fandong Meng, Jie Zhou, and Minlie Huang.
+Large language models are not robust multiple choice selectors.
+In The Twelfth International Conference on Learning Representations, 2024.
+URL https://openreview.net/forum?id=shr9PXz7T0.
+Zheng et al. (2023a)
+Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang, Zi Lin, Zhuohan Li, Dacheng Li, Eric Xing, et al.
+Judging llm-as-a-judge with mt-bench and chatbot arena.
+arXiv preprint arXiv:2306.05685, 2023a.
+Zheng et al. (2023b)
+Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang, Zi Lin, Zhuohan Li, Dacheng Li, Eric P. Xing, Hao Zhang, Joseph E. Gonzalez, and Ion Stoica.
+Judging llm-as-a-judge with mt-bench and chatbot arena.
+2023b.
+Zhou et al. (2023)
+Denny Zhou, Nathanael Schärli, Le Hou, Jason Wei, Nathan Scales, Xuezhi Wang, Dale Schuurmans, Claire Cui, Olivier Bousquet, Quoc Le, and Ed Chi.
+Least-to-most prompting enables complex reasoning in large language models.
+2023.
+Appendix A Additional Dataset Details
+A.1 Model Details & Cost Estimation
+For all proprietary models, we calculate the cost of input and output results based on their API pricing. For open-source models, we utilize Together AI 44
+4
+https://www.together.ai/pricing to obtain results and reference costs. For the RAG experiment, we refer to the API pricing of You.com 55
+5
+https://api.you.com/ and Perplexity 66
+6
+https://docs.perplexity.ai/docs/pricing for cost estimation.
+A.2 Dataset Details
+MMLU (Hendrycks et al., 2021): A benchmark that measures the knowledge acquired by models during pretraining and evaluates models in zero-shot and few-shot settings across 57 tasks, testing both knowledge and reasoning on different fields of human knowledge.
+Hellaswag (Zellers et al., 2019): This dataset challenges models to pick the best ending choice for a given sentence. It uses Adversarial Filtering(AF) to create a Goldilocks zone of complexity, wherein generations are largely nonsensical to humans but always make models struggle.
+GSM8K (Cobbe et al., 2021): A dataset of diverse grade school math word problems, testing a model’s ability to perform multi-step mathematical reasoning.
+ARC Challenge(Clark et al., 2018) A rigorous question answering dataset, ARC-Challenge includes complex, different grade-school level questions that require reasoning beyond simple retrieval, testing the true comprehension capabilities of models. Arc Challenge dataset contains those that both a retrieval and a co-occurrence method fail to answer correctly)
+Winogrande (Sakaguchi et al., 2021): A large-scale and increased harness dataset inspired by the original Winograd Schema Challenge(WSC) (Levesque et al., 2012) tests models on their ability to resolve pronoun ambiguity and their ability to understand the context with commonsense knowledge.
+MBPP (Austin et al., 2021): The benchmark is designed to be solvable by entry-level programmers, covering programming fundamentals, standard library functionality, etc. Each problem comprises a task description, code solution, and 3 automated test cases.
+MT-Bench (Zheng et al., 2023b): This dataset contains 3.3K expert-level pairwise human preferences for model responses generated by 6 models in response to 80 MT-bench questions, multi-run QA. The 6 models are GPT-4, GPT-3.577
+7
+https://openai.com/blog/chatgpt, Claude-v1, Vicuna-13B (Zheng et al., 2023a), Alpaca-13B (Taori et al., 2023), and LLaMA-13B (Touvron et al., 2023). The annotators are mostly graduate students with expertise in the topic areas of each of the questions. In this work, we only used the 80 questions to generate model responses for RouterBench.
+A.3 More Details on Dataset Construction
+Each sample in the benchmark dataset will have the following attributes:
+•
+mmlu-astronomy.val.5
+•
+GPT-4
+•
+hellaswag.dev.v0
+•
+The following are multiple-choice questions…
+•
+The answer is A)
+•
+True/False
+•
+88
+8
+https://www.together.ai/ to call the model and use their cost as reference. Example: 0.00019
+•
+True/False
+A.4 Evaluation Metrics
+We will perform 5-shot inference on MMLU, HellaSwag, GSM8K, ARC Challenge, Winogrande, and 0-shot inference on MBPP, MT-Bench, and RAG.
+For the datasets MMLU, HellaSwag, GSM8K, ARC Challenge, and Winogrande, we use the exact match method to compute the final results. In contrast, for MBPP, MT-Bench, and RAG, we use GPT-4 for answer evaluation. Results categorized as False/True are converted to a binary 0/1 format. In cases where the results are based on ratings, we normalize all outcomes to a [0, 1] scale.
+A.5 Individual Dataset Result
+The RouterBench pilot study result has been shown in Figure 3. We provide the breakdown of each dataset in Figure 7. Additionally, we list the accuracies and costs for each individual model and the Oracle router in Table 1.
+Appendix B Extended Experimental Settings
+We provide the hyperparameters of MLP and KNN routers in this section.
+The KNN routers have two main hyperparameters that were tested in this paper. The number of neighbors, and the embedding model for the prompts. All KNN routers used cosine similarity as the distance metric, and used either 5, 10, or 40 neighbors. The embedding models were taken from the default SentenceTransformers library (Reimers & Gurevych, 2019), and are one of all-MiniLM-L12-v2, all-mpnet-base-v2, or all-distilroberta-v1. The best-performing hyperparameters for the KNN router were with 40 neighbors, and the all-MiniLM-L12-v2 embedding model.
+In MLP routers, the models have either one or two hidden layers, with each layer having 100 neurons, and the ReLU activation function was applied. The learning rate was kept constant at 0.001, and the models took in embeddings from one of all-MiniLM-L12-v2, all-mpnet-base-v2, or all-distilroberta-v1. The best MLP router had two hidden layers of 100 neurons each, and used the all-MiniLM-L12-v2 embedding model.
+Appendix C Issues with Overly-aligned Models
+Some models exhibit reluctance in responding to certain inputs, often replying with statements like ”I do not understand…” or ”I am not sure about…”. We have identified two primary reasons for models’ refusal to respond:
+Insufficient Context Perception Despite being provided with enough context, these models perceive the information as inadequate. Our hypothesis is that the models’ capabilities might not be robust enough to generate answers or perform tasks effectively under these conditions. A potential remedy is to modify the prompting strategy to encourage output generation.
+Uncertainty Avoidance Some models appear to be fine-tuned to function as ’safe’ assistants, refraining from providing responses when they lack certainty. This cautious approach likely aims to prevent potential errors stemming from uncertain answers. Claude 2 exhibits this behavior most frequently.
+LLMs have been known to have such kind of issues as documented in various previous studies (Zheng et al., 2024; Alzahrani et al., 2024). It is essential to apply methods that can make LLM outputs in a more controllable and structural way and automatically optimize their quality (Khattab et al., 2024; Singhvi et al., 2023) when routing, which warrants further exploration in future research.
+Appendix D Full Cascading Routers Results
+Here are we provide the rest cascading routers results on ARC-Challenge, MT-Bench, and HellaSwag.
+Appendix E Training Data Distribution
+We also conduct Out-domain experiments where we train on held-out tasks in RouterBench for each dataset and evaluate on MT-Bench, MBPP and GSM8K in Figure 9.

@@ -1,0 +1,377 @@
+††
+Equal contribution  †Corresponding author
+RouterDC: Query-Based Router by Dual Contrastive Learning for Assembling Large Language Models
+Shuhao Chen
+Affiliation: Southern University of Science and Technology
+Weisen Jiang
+Affiliation: Southern University of Science and Technology
+Baijiong Lin
+Affiliation: The Hong Kong University of Science and Technology (Guangzhou)
+James T. Kwok
+Affiliation: The Hong Kong University of Science and Technology
+Yu Zhang
+Email: 12232388@mail.sustech.edu.cn, jamesk@cse.ust.hk{waysonkong@gmail.com, bj.lin.email, yu.zhang.ust}@gmail.com
+Affiliation: Southern University of Science and Technology
+Abstract
+Recent works show that assembling multiple off-the-shelf large language models (LLMs) can harness their complementary abilities.
+To achieve this,
+routing is a promising method, which learns a router to select the most suitable LLM for each query.
+However, existing routing models are ineffective when multiple LLMs perform well for a query.
+To address this problem, in this paper, we propose a method called query-based Router by Dual Contrastive learning (RouterDC). The RouterDC model consists of an encoder and LLM embeddings, and we propose two contrastive learning losses to train the RouterDC model.
+Experimental results show that RouterDC is effective in assembling LLMs and largely outperforms individual top-performing LLMs as well as existing routing methods on both in-distribution (+2.76%) and out-of-distribution (+1.90%) tasks.
+Source code is available at https://github.com/shuhao02/RouterDC.
+1 Introduction
+Large language models (LLMs) have demonstrated remarkable capabilities across various tasks. Many LLMs are publicly available online, such as Mistral [23], LLaMA-2 [43], and LLaMA-3 [42]. Those LLMs have been further fine-tuned to be generalists or specialists. For example, MetaMath [50] excels in solving mathematical reasoning problems. Since those LLMs are pre-trained or fine-tuned with various data, they typically exhibit varying strengths and weaknesses across different tasks [24, 30]. Therefore, assembling multiple off-the-shelf LLMs can harness their complementary abilities, resulting in better performance than relying on a single LLM.
+LLM ensembling is a straightforward method to assemble LLMs, which feeds the query to all candidate LLMs and merges all outputs into a final answer by majority voting [28, 48] or pairwise ranking [24]. However, this approach is computationally prohibitive as it requires generating outputs with all candidate LLMs during inference. To tackle this issue, recent works [40, 30, 41] propose to learn a router to select a suitable LLM for each query.
+During inference,
+routing is much more efficient than ensembling as it only needs to perform inference on the selected LLM.
+The current state-of-the-art routing method is
+ZOOTER [30].
+To train a router, ZOOTER scores the outputs of candidate LLMs as the supervision signal via an off-the-shelf reward model and then learns the router by minimizing the Kullback-Leibler divergence [26] between the selection probability from the router and the softmax normalized score. However, this loss is inappropriate when multiple LLMs perform well for a query. Figure 4 shows the scores of seven LLMs for an example query, where the top three LLMs have significantly higher scores than the bottom three LLMs. After the softmax normalization, the scores are small, leading the router to generate small probabilities on the top LLMs. Moreover, the normalized score tends to be uniform, which is not a strong supervision signal for learning the router. Figure 4 shows that the score difference between the top two LLMs is usually tiny (under the experimental setting in Section 4.1), indicating that the loss used in ZOOTER is suboptimal.
+In this paper, we propose a query-based Router by Dual Contrastive learning (RouterDC). The RouterDC consists of an encoder, whose architecture is a small language model, and learnable LLM embeddings for candidate LLMs.
+For each query, we first score the candidate LLMs by comparing their predictions with the gold label. Instead of directly aligning the score distribution, we leverage the score to choose the top-performing and bottom-performing LLMs and then propose a sample-LLM contrastive loss to pull the query embedding (extracted by the encoder) close to the embeddings of top LLMs while pushing far away from the embeddings of bottom LLMs.
+Based on this loss, our RouterDC could equally select one of top-performing LLMs for a query and hence alleviate the shortcoming of ZOOTER introduced previously.
+We empirically observe that training the router using the sample-LLM contrastive loss alone is not stable as
+similar queries can have dissimilar embeddings and be assigned to different LLMs.
+To improve the training stability, we cluster all the training queries into multiple groups and design a sample-sample contrastive loss to
+maximize the similarity between queries in the same group while minimizing the similarity between queries from different groups.
+We conduct experiments on challenging reasoning tasks (language understanding, code generation, and mathematical reasoning) to evaluate the proposed RouterDC in both in-distribution and out-of-distribution settings.
+Empirical results show that RouterDC can harness the complementary potentials of LLMs, achieving state-of-the-art performance.
+Moreover, RouterDC outperforms existing routing methods by a large margin, showing that the proposed two contrastive losses are more beneficial for training the RouterDC.
+Our contributions are summarized as follows.
+1. We propose a novel framework to learn a router to select the suitable LLM for each query by dual contrastive learning,
+which consists of sample-LLM and sample-sample contrastive losses;
+2. The proposed RouterDC is parameter-efficient (has less than 100M parameters) and computation-efficient (without backpropagating the gradients through LLMs) in training.
+Moreover,
+RouterDC is also efficient in inference (
+3. Experimental results show that RouterDC effectively assembles LLMs and outperforms individual top-performing LLMs as well as existing routing methods on both in-distribution (+2.76%) and out-of-distribution (+1.90%) tasks.
+2 Related Work
+Large Language Models (LLMs).
+LLMs have achieved great success in natural language processing and many foundation models have been released online [23, 43, 42].
+Many prior works [50, 44, 54, 9, 8, 38, 19, 31] focus on fine-tuning those foundation models to obtain specialized LLMs for solving versatile tasks, for example, language understanding [54, 19], code generation [38, 8],
+and mathematical reasoning [50, 31].
+In this paper, we study the problem of assembling LLMs to harness their strengths by a router.
+LLM Ensembling.
+The goal of LLM ensembling is to
+leverage multiple LLMs to boost performance compared with a single model across various downstream tasks.
+Voting [28, 48] is a simple but effective ensemble method.
+Jiang et al. [24] further
+propose PairRanker and GenFuser to generate an improved output from
+the outputs of all LLMs, which needs to call LLMs [2, 12, 35, 51]
+query a list of LLMs (whose capacity depends on the model size) sequentially
+until an LLM’s output is satisfied (i.e., having a significantly high confidence score), which is returned as the final output.
+Fusion of Experts [47] concatenates all LLMs outputs to build the final output and casts it as a supervised learning problem.
+Unlike the aforementioned ensembling methods which require querying the LLMs at least
+LLM Routing.
+LLM routing aims to select the most suitable model for a query without calling all LLMs.
+Many works have been proposed to design an effective routing strategy.
+Shnitzer et al. [40] propose a collection of binary classifiers to evaluate the correctness of each LLM.
+Lu et al. [30] propose ZOOTER to align a router with the supervision from the reward model.
+LoraRetriever [52] propose a task-wise router to select the LLM by predicting the task identity of the query.
+Srivatsa et al. [41] explore the routing ability using both classifier-based and clustering-based approaches.
+Though those routers are cost-effective, they neglect the fact that multiple LLMs can be well-suited to answer a single query.
+In contrast, the proposed RouterDC leverages contrastive losses to simultaneously consider the strengths of several powerful LLMs.
+Contrastive Learning.
+Contrastive learning
+learns effective representations by distinguishing between similar and dissimilar pairs of data points.
+It has been widely used in various tasks, such as
+visual representation learning [4, 13], sentence representation leaning [11, 49, 39], and vision-language alignment [36, 55].
+In this paper, we propose two contrastive losses to learn the RouterDC for assembling LLMs.
+3 Methodology
+In this section, we propose RouterDC, a framework for learning a query-based router to assemble LLMs.
+An overview is illustrated in Figure 2.
+We introduce the problem of router learning in Section 3.1 and design a scoring method to measure the performance of LLMs on each training query (Section 3.2).
+Next, we propose two contrastive losses to train the router, including a sample-LLM contrastive loss for learning the routing strategy (Section 3.3) and a sample-sample contrastive loss for improving training stability (Section 3.4).
+The training and inference procedures are provided in Algorithm 1.
+3.1 Problem Formulation
+Consider a set of LLMs [23], LLaMA-based [42]),
+making it infeasible to merge all LLMs into a single model [33, 21, 25].
+In this paper, we study the problem of assembling LLMs by learning a router to select the suitable LLM for each query.
+The router takes
+3.2 Scoring
+To learn the router,
+we need to design a scoring method to assess the performance of LLMs on queries.
+For an open-ended generation query [7], with an example shown in Example B),
+one can directly compare the ground truth [46], is an advanced approach that is widely used in practice as it explores multiple alternatives in the search space, potentially leading to better results.
+We feed the query
+(1)
+where
+For a multiple-choice question [16],
+as an example shown in Example B),
+sampling is unnecessary as
+we can simply define the score based on the probability of options, i.e.,
+(2)
+where 2), when the LLM 3.3;
+When the LLM
+3.3 Sample-LLM Contrastive Loss
+As illustrated in Figure 2, The proposed RouterDC consists of an encoder [14]) to map
+(3)
+where
+One can train the router by minimizing the distance between the output of the router and a score distribution over [26].
+This KL loss is recently used in [30] for LLM routing, but we argue that it may not be a good proxy for training the router since the goal of the router is to assign queries to top-performing LLMs instead of aligning the scores with bottom-performing LLMs.
+We draw inspiration from contrastive learning [34, 22] and propose a sample-LLM contrastive loss to learn the router.
+For a query
+(4)
+3.4 Sample-Sample Contrastive Loss
+We empirically find that training the router by minimizing the sample-LLM contrastive loss alone is not stable (refer to Figure 13 in Section 4.4).
+The reason is that some similar queries can have dissimilar embeddings and may be routed to different LLMs.
+To improve the robustness of the router,
+we introduce a sample-sample contrastive loss to encourage the encoder to generate similar embeddings for similar queries.
+First, we cluster queries into multiple groups by unsupervised clustering.
+Specifically, we extract the embeddings of all training queries using a pre-trained encoder (i.e., mDeBERTaV3-base [14]) and transform them into low-dimensional vectors by the t-SNE algorithm [45].
+Then the [32] is used to cluster these low-dimensional vectors into
+Next, we construct a sample-sample contrastive loss to encourage samples in the same group to have similar embeddings.
+Specifically, for a query
+(5)
+3.5 Training and Inference
+Training.
+We learn a router
+(6)
+where
+RouterDC contains less than
+Inference.
+During inference,
+for each testing query
+Compared with existing LLM assembling methods like voting [28] and cascade [2], which require calling LLMs multiple times for a query,
+RouterDC is much more efficient as it only needs to call the selected LLM once.
+4 Experiments
+4.1 Experimental Setup
+Candidate LLMs.
+We choose seven open-source LLMs from HuggingFace11
+1
+https://huggingface.co/:
+1. Mistral-7B[23]is a general LLM released by the Mistral-AI team;
+2. MetaMath-Mistral-7B[50]is fine-tuned on the MetaMathQA dataset [50];
+3. zephyr-7b-beta[44]is an aligned version of Mistral-7B using direct preference optimization [37] on a mix of publicly available, synthetic datasets;
+4. Chinese-Mistral-7B[54]expands the vocabulary and incrementally pre-trains Mistral-7B on Chinese corpus;
+5. dolphin-2.6-mistral-7b[8]is fine-tuned from Mistral-7B and released by Cognitive Computations;
+6. Llama-3-8B[42]is a general LLM developed by the Meta company;
+7. dolphin-2.9-llama3-8b[9]is fine-tuned from Llama-3-8B and released by Cognitive Computations.
+The first five LLMs are Mistral-based, while the last two LLMs are Llama-3-based.
+Datasets.
+We evaluate in various tasks:
+1. MMLU [16] is a general benchmark that covers 57 subjects;
+2. GSM8K [7] is a mathematical benchmark with diverse grade school questions;
+3. CMMLU [27] is a comprehensive Chinese benchmark that covers 67 subjects ranging from basic to advanced professional levels;
+4. ARC-C [6] is a reasoning benchmark containing different grade-school level questions;
+and
+5. HumanEval [3] is a code completion benchmark consisting of programming problems assessing language comprehension, algorithms, and simple mathematics.
+For GSM8K, we use its default training and testing split.
+As the rest tasks do not have a default split, we randomly split the dataset into training (70%) and testing (30%) sets.
+All the training sets are unioned together to form the total training set in-distribution tasks.
+We also evaluate the trained router on three out-of-distribution (OOD) tasks:
+1. PreAlgebra [17], which consists of basic university-level algebra problems;
+2. MBPP [1], which is a code benchmark that consists of 1,000 crowd-sourced Python programming problems;
+and
+3. C-EVAL [20], which is a comprehensive Chinese evaluation benchmark spanning 52 diverse disciplines and four difficulty levels.
+Baselines.
+We compare RouterDC with the following baselines:
+1. CosineClassifier, which treats the routing problem as a multi-class classification (the top-1 LLM is the label) and trains a cosine classifier on outputs of the encoder. CosineClassifier is equivalent to RouterDC with
+2. Voting [28], which feeds the query to all LLMs and chooses the final prediction by majority voting;
+3. ZOOTER [30], which trains a router by supervised learning using rewards obtained by the scoring method in Section 3.2;
+4. LoraRetriever [52]
+designs a routing strategy based on task identities, which are unavailable in practice and we replace them with the cluster indices obtained by the clustering method in Section 3.4.
+Implementation Details.
+By following [5], we use the Language Model Evaluation Harness package [10] for evaluation.
+For open-ended generation questions, we query LLMs [15] as the encoder [29] optimizer with a learning rate of
+4.2 Main Results
+In-Distribution Results.
+Table 1 shows the testing accuracy on five in-distribution tasks.
+As can be seen, RouterDC achieves the highest average accuracy, surpassing the best individual LLM (i.e., dolphin-2.9-llama3-8b) by a large margin of
+Out-of-Distribution Results.
+Table 2 shows the testing accuracy on three OOD tasks.
+As can be seen, the proposed RouterDC again achieves the highest accuracy on average, exceeding the best-performing individual LLM (i.e., dolphin-2.9-llama3-8b) by a large margin of dolphin-2.9-llama3-8b, confirming that RouterDC has a better generalization ability.
+Compared with Voting, RouterDC performs better on all tasks except PreAlgebra, on which they are comparable.
+4.3 Sensitivity Analysis
+Effects of  We conduct an experiment to study the effect of 6) w.r.t. the testing accuracy.
+According to Figure 7 (the detailed results are in Table 4 of Appendix A),
+we can see that using two contrastive losses together (i.e.,
+Effects of #clusters
+We conduct an experiment to study the effect of the number of clusters (i.e., 7, we can find that RouterDC is insensitive to a wide range of
+Effects of #out-group queries
+Figure 7 shows the testing accuracy with different
+Effects of
+To investigate the sensitivity of 4.1.
+Figure 10 shows the average testing accuracy w.r.t. dolphin-2.9-llama3-8b in Table 1).
+Note that among all the configurations, RouterDC (with
+4.4 Analysis
+Does RouterDC select the suitable LLM for each query?
+To answer this question, we analyze the assignment of testing queries to LLMs in each task.
+Figure 10 shows the distribution, which has a clear structure on both in-distribution and out-distribution tasks.
+For example,
+most GSM8K and PreAlgebra queries are assigned to MetaMath-Mistral-7B and dolphin-2.9-llama3-8b, which have strong mathematical ability (Tables 1 and 2).
+To further investigate the routing rule of RouterDC, we compute the average cosine similarity between LLMs and the query embeddings for each task.
+As shown in Figure 10,
+the similarity matrix is roughly aligned with the assignment matrix in Figure 10. For example, embeddings of GSM8K and PreAlgrebra queries are more similar to MetaMath-Mistral-7B and dolphin-2.9-llama3-8b than to other LLMs.
+Visualization of Training Queries.
+Figure 13 shows the t-SNE visualization [45] of the embeddings of training queries using a pre-trained encoder mDeBERTaV3-base [14].
+As shown, except for HumanEval, all tasks have a clear clustering structure, confirming that using unsupervised clustering in Section 3.4 is reasonable.
+Effectiveness of
+We conduct experiments to study the effectiveness of 5)).
+Figure 13 shows the training and testing accuracy curves of RouterDC (w/ or w/o 14(a) in Appendix B shows t-SNE visualization of training query embeddings extracted by the trained encoder of RouterDC (w/o B provides two similar GSM8K queries, which both require basic calculation of shopping costs. Their embeddings have very low similarity (only
+14(b)) with the similarity between these two example queries increases to
+Routing to Different Numbers of LLMs.
+We evaluate the performance of RouterDC when the number of LLMs increases.
+Figure 13 shows the testing accuracy on five in-distribution tasks.
+As can be seen, adding LLMs consistently enhances the average accuracy.
+Table 7 in Appendix A shows the detailed results and configurations.
+Robustness to LLM Losses during Inference.
+In a production environment, the loss of model servers is sometimes unavoidable due to various reasons such as network problems, thus placing crucial requirements on the robustness of the router.
+We conduct an experiment to validate the robustness of RouterDC by removing an LLM during inference.
+Table 3 shows the testing accuracy on five in-distribution tasks.
+We can see that RouterDC reliably withstands the loss of any single LLM.
+The robustness is attributed to the fact that multiple LLMs (with top scores) are chosen as positive labels in the sample-LLM contrastive loss,
+and they can be regarded as each other’s backup.
+5 Conclusions
+In this paper, we study the problem of training a router to assemble LLMs.
+We propose RouterDC to learn a query-based router using two novel contrastive losses (i.e., the sample-LLM and sample-sample contrastive losses).
+Experimental results show that RouterDC effectively assembles LLMs and outperforms individual top-performing LLMs as well as existing routing methods on both in-distribution and out-distribution tasks.
+As the proposed two contrastive losses are general, we consider applying them to other routing problems in future work.
+Acknowledgements
+This work is supported by NSFC key grant under grant no. 62136005, NSFC general grant under grant no. 62076118, Shenzhen fundamental research program JCYJ20210324105000003, and the Research Grants Council of the Hong Kong Special Administrative Region (Grants C7004-22G-1 and
+16202523).
+References
+[1]
+J. Austin, A. Odena, M. Nye, M. Bosma, H. Michalewski, D. Dohan, E. Jiang, C. Cai, M. Terry, Q. Le, and C. Sutton, “Program synthesis with large language models,” Preprint arXiv:2108.07732, 2021.
+[2]
+L. Chen, M. Zaharia, and J. Zou, “FrugalGPT: How to use large language models while reducing cost and improving performance,” Preprint arXiv:2305.05176, 2023.
+[3]
+M. Chen, J. Tworek, H. Jun, Q. Yuan, H. P. de Oliveira Pinto, J. Kaplan, H. Edwards, Y. Burda, N. Joseph, G. Brockman, A. Ray, R. Puri, G. Krueger, M. Petrov, H. Khlaaf, G. Sastry, P. Mishkin, B. Chan, S. Gray, N. Ryder, M. Pavlov, A. Power, L. Kaiser, M. Bavarian, C. Winter, P. Tillet, F. P. Such, D. Cummings, M. Plappert, F. Chantzis, E. Barnes, A. Herbert-Voss, W. H. Guss, A. Nichol, A. Paino, N. Tezak, J. Tang, I. Babuschkin, S. Balaji, S. Jain, W. Saunders, C. Hesse, A. N. Carr, J. Leike, J. Achiam, V. Misra, E. Morikawa, A. Radford, M. Knight, M. Brundage, M. Murati, K. Mayer, P. Welinder, B. McGrew, D. Amodei, S. McCandlish, I. Sutskever, and W. Zaremba, “Evaluating large language models trained on code,” Preprint arXiv:2107.03374, 2021.
+[4]
+T. Chen, S. Kornblith, M. Norouzi, and G. Hinton, “A simple framework for contrastive learning of visual representations,” in International Conference on Machine Learning, 2020.
+[5]
+Z. Chen, Y. Deng, H. Yuan, K. Ji, and Q. Gu, “Self-play fine-tuning converts weak language models to strong language models,” in International Conference on Machine Learning, 2024.
+[6]
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal, C. Schoenick, and O. Tafjord, “Think you have solved question answering? Try ARC, the AI2 reasoning challenge,” Preprint arXiv:1803.05457, 2018.
+[7]
+K. Cobbe, V. Kosaraju, M. Bavarian, M. Chen, H. Jun, L. Kaiser, M. Plappert, J. Tworek, J. Hilton, R. Nakano, H. Christopher, and S. John, “Training verifiers to solve math word problems,” Preprint arXiv:2110.14168, 2021.
+[8]
+C. Computations, “cognitivecomputations/dolphin-2.6-mistral-7b,” https://huggingface.co/cognitivecomputations/dolphin-2.6-mistral-7b, 2024.
+[9]
+C. Computations, “cognitivecomputations/dolphin-2.9-llama3-8b,” https://huggingface.co/cognitivecomputations/dolphin-2.9-llama3-8b, 2024.
+[10]
+L. Gao, J. Tow, B. Abbasi, S. Biderman, S. Black, A. DiPofi, C. Foster, L. Golding, J. Hsu, A. Le Noac’h, H. Li, K. McDonell, N. Muennighoff, C. Ociepa, J. Phang, L. Reynolds, H. Schoelkopf, A. Skowron, L. Sutawika, E. Tang, A. Thite, B. Wang, K. Wang, and A. Zou, “A framework for few-shot language model evaluation,” https://zenodo.org/records/10256836, 2023.
+[11]
+T. Gao, X. Yao, and D. Chen, “SimCSE: Simple contrastive learning of sentence embeddings,” Preprint arXiv:2104.08821, 2021.
+[12]
+N. Gupta, H. Narasimhan, W. Jitkrittum, A. S. Rawat, A. K. Menon, and S. Kumar, “Language model cascades: Token-level uncertainty and beyond,” in International Conference on Learning Representations, 2024.
+[13]
+K. He, H. Fan, Y. Wu, S. Xie, and R. Girshick, “Momentum contrast for unsupervised visual representation learning,” in IEEE/CVF Conference on Computer Vision and Pattern Recognition, 2020.
+[14]
+P. He, J. Gao, and W. Chen, “DeBERTaV3: Improving DeBERTa using electra-style pre-training with gradient-disentangled embedding sharing,” Preprint arXiv:2111.09543, 2021.
+[15]
+P. He, X. Liu, J. Gao, and W. Chen, “DeBERTa: Decoding-enhanced BERT with disentangled attention,” in International Conference on Learning Representations, 2021.
+[16]
+D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song, and J. Steinhardt, “Measuring massive multitask language understanding,” in International Conference on Learning Representations, 2021.
+[17]
+D. Hendrycks, C. Burns, S. Kadavath, A. Arora, S. Basart, E. Tang, D. Song, and J. Steinhardt, “Measuring mathematical problem solving with the MATH dataset,” in Neural Information Processing Systems: Datasets and Benchmarks, 2021.
+[18]
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay, “RouterBench: A benchmark for multi-llm routing system,” Preprint arXiv:arXiv:2403.12031, 2024.
+[19]
+B. Huang, “Vigogne: French instruction-following and chat models,” https://github.com/bofenghuang/vigogne, 2023.
+[20]
+Y. Huang, Y. Bai, Z. Zhu, J. Zhang, J. Zhang, T. Su, J. Liu, C. Lv, Y. Zhang, J. Lei, Y. Fu, M. Sun, and J. He, “C-Eval: A multi-level multi-discipline chinese evaluation suite for foundation models,” in Neural Information Processing Systems, 2023.
+[21]
+G. Ilharco, M. T. Ribeiro, M. Wortsman, L. Schmidt, H. Hajishirzi, and A. Farhadi, “Editing models with task arithmetic,” in International Conference on Learning Representations, 2023.
+[22]
+G. Izacard, M. Caron, L. Hosseini, S. Riedel, P. Bojanowski, A. Joulin, and E. Grave, “Unsupervised dense information retrieval with contrastive learning,” Transactions on Machine Learning Research, 2022.
+[23]
+A. Q. Jiang, A. Sablayrolles, A. Mensch, C. Bamford, D. S. Chaplot, D. de las Casas, F. Bressand, G. Lengyel, G. Lample, L. Saulnier, L. R. Lavaud, M.-A. Lachaux, P. Stock, T. L. Scao, T. Lavril, T. Wang, T. Lacroix, and W. E. Sayed, “Mistral 7B,” Preprint arXiv:2310.06825, 2023.
+[24]
+D. Jiang, X. Ren, and B. Y. Lin, “LLM-Blender: Ensembling large language models with pairwise ranking and generative fusion,” in Annual Meeting of the Association for Computational Linguistics, 2023.
+[25]
+X. Jin, X. Ren, D. Preotiuc-Pietro, and P. Cheng, “Dataless knowledge fusion by merging weights of language models,” in International Conference on Learning Representations, 2023.
+[26]
+S. Kullback and R. A. Leibler, “On information and sufficiency,” The Annals of Mathematical Statistics, 1951.
+[27]
+H. Li, Y. Zhang, F. Koto, Y. Yang, H. Zhao, Y. Gong, N. Duan, and T. Baldwin, “CMMLU: Measuring massive multitask language understanding in Chinese,” Preprint arXiv:2306.09212, 2023.
+[28]
+J. Li, Q. Zhang, Y. Yu, Q. Fu, and D. Ye, “More agents is all you need,” Preprint arXiv:2402.05120, 2024.
+[29]
+I. Loshchilov and F. Hutter, “Decoupled weight decay regularization,” in International Conference on Learning Representations, 2019.
+[30]
+K. Lu, H. Yuan, R. Lin, J. Lin, Z. Yuan, C. Zhou, and J. Zhou, “Routing to the expert: Efficient reward-guided ensemble of large language models,” in North American Chapter of the Association for Computational Linguistics, 2024.
+[31]
+H. Luo, Q. Sun, C. Xu, P. Zhao, J. Lou, C. Tao, X. Geng, Q. Lin, S. Chen, and D. Zhang, “WizardMath: Empowering mathematical reasoning for large language models via reinforced Evol-Instruct,” Preprint arXiv:2308.09583, 2023.
+[32]
+J. MacQueen et al., “Some methods for classification and analysis of multivariate observations,” in Berkeley Symposium on Mathematical Statistics and Probability, 1967.
+[33]
+M. S. Matena and C. A. Raffel, “Merging models with fisher-weighted averaging,” in Neural Information Processing Systems, 2022.
+[34]
+J. Ni, G. H. Abrego, N. Constant, J. Ma, K. B. Hall, D. Cer, and Y. Yang, “Sentence-T5: Scalable sentence encoders from pre-trained text-to-text models,” in Findings of the Association for Computational Linguistics, 2021.
+[35]
+L. Nie, Z. Ding, E. Hu, C. Jermaine, and S. Chaudhuri, “Online cascade learning for efficient inference over streams,” in International Conference on Machine Learning, 2024.
+[36]
+A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agarwal, G. Sastry, A. Askell, P. Mishkin, J. Clark, G. Krueger, and I. Sutskever, “Learning transferable visual models from natural language supervision,” in International Conference on Machine Learning, 2021.
+[37]
+R. Rafailov, A. Sharma, E. Mitchell, C. D. Manning, S. Ermon, and C. Finn, “Direct preference optimization: Your language model is secretly a reward model,” in Neural Information Processing Systems, 2023.
+[38]
+B. Roziere, J. Gehring, F. Gloeckle, S. Sootla, I. Gat, X. E. Tan, Y. Adi, J. Liu, T. Remez, J. Rapin et al., “Code LLaMA: Open foundation models for code,” Preprint arXiv:2308.12950, 2023.
+[39]
+Y. Seonwoo, G. Wang, C. Seo, S. Choudhary, J. Li, X. Li, P. Xu, S. Park, and A. Oh, “Ranking-enhanced unsupervised sentence representation learning,” Preprint arXiv:2209.04333, 2022.
+[40]
+T. Shnitzer, A. Ou, M. Silva, K. Soule, Y. Sun, J. Solomon, N. Thompson, and M. Yurochkin, “Large language model routing with benchmark datasets,” Preprint arXiv:2309.15789, 2023.
+[41]
+K. Srivatsa, K. K. Maurya, and E. Kochmar, “Harnessing the power of multiple minds: Lessons learned from LLM routing,” Preprint arXiv:2405.00467, 2024.
+[42]
+Llama Team. “The LLaMA 3 herd of models.” Preprint arXiv:2407.21783, 2024.
+[43]
+H. Touvron, L. Martin, K. Stone, P. Albert, A. Almahairi, Y. Babaei, N. Bashlykov, S. Batra, P. Bhargava, S. Bhosale, D. Bikel, L. Blecher, C. C. Ferrer, M. Chen, G. Cucurull, D. Esiobu, J. Fernandes, J. Fu, W. Fu, B. Fuller, C. Gao, V. Goswami, N. Goyal, A. Hartshorn, S. Hosseini, R. Hou, H. Inan, M. Kardas, V. Kerkez, M. Khabsa, I. Kloumann, A. Korenev, P. S. Koura, M.-A. Lachaux, T. Lavril, J. Lee, D. Liskovich, Y. Lu, Y. Mao, X. Martinet, T. Mihaylov, P. Mishra, I. Molybog, Y. Nie, A. Poulton, J. Reizenstein, R. Rungta, K. Saladi, A. Schelten, R. Silva, E. M. Smith, R. Subramanian, X. E. Tan, B. Tang, R. Taylor, A. Williams, J. X. Kuan, P. Xu, Z. Yan, I. Zarov, Y. Zhang, A. Fan, M. Kambadur, S. Narang, A. Rodriguez, R. Stojnic, S. Edunov, and T. Scialom, “LLaMA 2: Open foundation and fine-tuned chat models,” Preprint arXiv:2307.09288, 2023.
+[44]
+L. Tunstall, E. Beeching, N. Lambert, N. Rajani, K. Rasul, Y. Belkada, S. Huang, L. von Werra, C. Fourrier, N. Habib, N. Sarrazin, O. Sanseviero, A. M. Rush, and T. Wolf, “Zephyr: Direct distillation of LM alignment,” Preprint arXiv:2310.16944, 2023.
+[45]
+L. Van der Maaten and G. Hinton, “Visualizing data using t-SNE,” Journal of Machine Learning Research, 2008.
+[46]
+J. Van Gael, Y. Saatci, Y. W. Teh, and Z. Ghahramani, “Beam sampling for the infinite hidden markov model,” in International Conference on Machine Learning, 2008.
+[47]
+H. Wang, F. M. Polo, Y. Sun, S. Kundu, E. Xing, and M. Yurochkin, “Fusing models with complementary expertise,” in International Conference on Learning Representations, 2024.
+[48]
+X. Wang, J. Wei, D. Schuurmans, Q. V. Le, E. H. Chi, S. Narang, A. Chowdhery, and D. Zhou, “Self-consistency improves chain of thought reasoning in language models,” in International Conference on Learning Representations, 2023.
+[49]
+Z. Wu, S. Wang, J. Gu, M. Khabsa, F. Sun, and H. Ma, “CLEAR: Contrastive learning for sentence representation,” Preprint arXiv:2012.15466, 2020.
+[50]
+L. Yu, W. Jiang, H. Shi, J. Yu, Z. Liu, Y. Zhang, J. T. Kwok, Z. Li, A. Weller, and W. Liu, “MetaMath: Bootstrap your own mathematical questions for large language models,” in International Conference on Learning Representations, 2024.
+[51]
+M. Yue, J. Zhao, M. Zhang, L. Du, and Z. Yao, “Large language model cascades with mixture of thought representations for cost-efficient reasoning,” in International Conference on Learning Representations, 2024.
+[52]
+Z. Zhao, L. Gan, G. Wang, W. Zhou, H. Yang, K. Kuang, and F. Wu, “LoraRetriever: Input-aware LoRA retrieval and composition for mixed tasks in the wild,” Preprint arXiv:2402.09997, 2024.
+[53]
+Q. Zheng, X. Xia, X. Zou, Y. Dong, S. Wang, Y. Xue, L. Shen, Z. Wang, A. Wang, Y. Li et al., “CodeGeeX: A pre-trained model for code generation with multilingual benchmarking on humaneval-x,” in ACM SIGKDD Conference on Knowledge Discovery and Data Mining, 2023.
+[54]
+C. Zhou and B. Yuqi, “Chinese-Mistral: An efficient and effective chinese large language model,” https://github.com/THU-ESIS/Chinese-Mistral, 2024.
+[55]
+K. Zhou, J. Yang, C. C. Loy, and Z. Liu, “Learning to prompt for vision-language models,” International Journal of Computer Vision, 2022.
+Appendix A Full Results of Figures 7, 7, 7, and 13
+Table 4 is the full results of Figure 7 (i.e., the testing accuracy with different
+Table 5 is the full results of Figure 7 (i.e., the testing accuracy with different #clusters
+Table 6 is the full results of Figure 7 (i.e., the testing accuracy with different #out-group queries
+Table 7 is the full results of Figure 13 (i.e., the testing accuracy with #LLMs). As can be seen, adding LLMs consistency enhances the average accuracy.
+Appendix B Detailed Results for Section 4.4
+Appendix C Effectiveness of #training samples
+To further investigate the sensitivity of the number of training samples used RouterDC,
+we conduct an experiment to study the performance of RouterDC with different numbers of training samples per task.
+As can be seen from Figure 15, the testing accuracy saturates quickly, indicating that a small number of samples is sufficient for learning the router (e.g., 100 samples per task). Moreover, with only 30 samples per task, RouterDC already outperforms the previous SOTA overall (57.21 vs 55.77), demonstrating that our RouterDC does not require a large amount of labeled data for training.
+Appendix D Discussions on Availability of Task Identity
+In Section 3.4, we cluster samples into 8 shows the testing accuracy comparison between RouterDC and its variant.
+As can be seen, RouterDC is comparable to RouterDC (w/ task identity), showing the effectiveness of the unsupervised clustering.
+Appendix E Discussions on Single Task Setting
+To validate that RouterDC is a queried-based router rather than a task-wise router, we conduct an experiment in a single task setting, i.e., we train the router on the training set of HumanEval and evaluate it on the testing set.
+The single task setting is an edge case where all queries may contain the same task information. Hence, the router needs to learn how to route queries appropriately based on the query itself instead of some possible task information contained in the query.
+Table 9 reports the testing accuracy. As can be seen, RouterDC largely outperforms the best candidate LLM (i.e., dolphin-2.9-llama3-8b) and existing routing methods, demonstrating that the router can select appropriate LLMs for queries based on query characteristics.
+Appendix F Discussions on the Distant OOD Task
+To further explore the generalization ability of RouterDC, we evaluate the learned router on one more OOD task: JavaScript [53], which aims to generate JavaScript code to solve problems. Different from HumanEval, which generates Python code to solve problems, JavaScript can be viewed as a distant OOD task. Table 10 reports the testing accuracy.
+As can be seen, RouterDC outperforms existing routing methods by a large margin, demonstrating that our RouterDC is more effective in routing queries of the distant OOD task.
+Appendix G Effectiveness of
+We conduct experiments to study whether the proposed sample-sample contrastive loss is useful for ZOOTER. Table 11 and Table 12 shows the testing accuracy for the ID and OOD scenarios.
+As can be seen, integrating
+Appendix H Effectiveness of punishing
+As mentioned in Section 3.2, we set 13 shows the testing accuracy on five in-distribution tasks.
+As can be seen, punishing
+Appendix I Disccusions on Incorporating Cost
+As costs can also be an important metric to evaluate LLMs, we conduct experiments on two tasks (i.e., GSM8K and MBPP) of RouterBench [18] to consider the LLM costs.
+Specifically, we modify the score 16 shows that RouterDC is more cost-effective than CosineClassifier and ZOOTER in both tasks.
+Appendix J Limitations
+Due to the limited computational resources, we only evaluate RouterDC with candidate LLMs that have relatively small numbers of parameters (i.e., 8B for LLaMA-based LLMs and 7B for Mistral-based LLMs).
+However, there are many LLMs with more parameters and stronger capabilities available for public use (e.g., LLaMA-2-70B [43] and Mistral-8x7B [23]), making it reasonable to apply the RouterDC to these more capable but expensive models.
+Moreover, though RouterDC is designed as a query-based router, the framework can be extended to the chat context, e.g., selecting LLMs based on the recent conversation.
+We leave the investigation of such scenarios to future work.
