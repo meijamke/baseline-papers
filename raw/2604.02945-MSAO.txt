@@ -1,0 +1,420 @@
+MSAO: Adaptive Modality Sparsity-Aware Offloading with Edge-Cloud Collaboration for Efficient Multimodal LLM Inference
+DOI: XXXXXXX.XXXXXXXConference: Make sure to enter the correct
+conference title from your rights confirmation email; June 03–05,
+2026; Woodstock, NYISBN: 978-1-4503-XXXX-X/2026/06CCS: Information systemsCCS: Computer systems organization Data flow architectures
+Zheming Yang1,
+Qi Guo1,2,
+Jun Wan3,
+Jiarui Ruan4,
+Yunqing Hu1,2,
+Chang Zhao1,2, and
+Xiangyang Li1
+Affiliation: 1Institute of Computing Technology, Chinese Academy of Sciences2, University of Chinese Academy of Sciences3, University of Science and Technology of China4, University of Illinois at Urbana-Champaign , China
+2026
+Abstract.
+Multimodal large language models (MLLMs) enable powerful cross-modal reasoning capabilities but impose substantial computational and latency burdens, posing critical challenges for deployment on resource-constrained edge devices. In this paper, we propose MSAO, an adaptive modality sparsity-aware offloading framework with edge-cloud collaboration for efficient MLLM Inference. First, a lightweight heterogeneous modality-aware via fine-grained sparsity module performs spatial-temporal-modal joint analysis to compute the Modality Activation Sparsity (MAS) metric, which quantifies the necessity of each modality with minimal computational overhead. Second, an adaptive speculative edge-cloud collaborative offloading mechanism dynamically schedules workloads between edge and cloud based on the derived MAS scores and real-time system states, leveraging confidence-guided speculative execution to hide communication latency. Extensive experiments on VQAv2 and MMBench benchmarks demonstrate that MSAO achieves a 30% reduction in end-to-end latency and 30%–65% decrease in resource overhead, while delivering a throughput improvement of 1.5
+Keywords: Multimodal LLM, edge-cloud collaboration,
+adaptive offloading, inference optimization
+1. Introduction
+Multimodal large language models (MLLMs) have recently demonstrated remarkable capabilities in integrating visual, auditory, and textual information, enabling unified reasoning across heterogeneous data sources (Wu et al., 2023), as illustrated in Figure 1. These models are increasingly deployed in latency-sensitive applications ranging from intelligent assistants and autonomous systems to real-time perception pipelines (Koh et al., 2023; Ji et al., 2020). However, their impressive performance comes at substantial computational and memory costs (Lin et al., 2025), as the joint processing of multiple modalities, each with distinct spatial, temporal, and semantic characteristics, exponentially increases the inference burden. Cloud-based solutions suffer from excessive transmission latency and bandwidth contention (Zhang et al., 2025b). Conversely, edge-only approaches offer lower response time and better data locality but are fundamentally constrained by limited computing capacity (Yao et al., 2025), leading to degraded performance on complex multimodal tasks that require deep cross-modal reasoning (Zheng et al., 2025).
+To overcome these limitations, recent research has explored edge–cloud collaborative inference (Yang et al., 2025; Wang et al., 2024a), where lightweight preprocessing is performed on edge devices while computation-intensive reasoning is offloaded to the cloud. Such hybrid solutions balance efficiency and accuracy by distributing workloads across heterogeneous resources (Zhang et al., 2024a). However, existing collaborative frameworks typically adopt uniform offloading policies that treat all modalities equally, overlooking the intrinsic heterogeneity across different input types (Yang et al., 2024). In practice, visual inputs (images and videos) often contain substantial spatial and temporal redundancy, such as irrelevant backgrounds or static scenes, that can be aggressively compressed without compromising task performance(Jin et al., 2025; Wu et al., 2024). In contrast, textual and audio inputs may carry semantically dense information that requires high-fidelity processing (Miao et al., 2025). Moreover, different modalities exhibit varying sensitivity to inference latency and bandwidth constraints. Ignoring these differences leads to suboptimal workload allocation, inefficient resource utilization, and inconsistent user experience (Yi et al., 2025). First, uniform offloading policies may waste bandwidth by transmitting redundant visual information that could have been processed or filtered on the edge (Hsia et al., 2024; Jin et al., 2024). Second, they may unnecessarily burden the edge device with computationally intensive modalities that would be better handled by the cloud, causing increased latency (Chen et al., 2024).
+In this paper, we present MSAO, an adaptive modality sparsity-aware offloading framework with edge-cloud collaboration for efficient MLLM Inference. It introduces fine-grained modality sparsity analysis into the offloading decision process, enabling adaptive workload scheduling that balances inference quality, latency, and resource consumption. The main contributions are as follows:
+•
+We develop a lightweight heterogeneous modality-aware via fine-grained sparsity module that performs spatial-temporal-modal joint analysis to compute the Modality Activation Sparsity (MAS) metric. This module quantifies the necessity of each modality with minimal computational overhead, enabling efficient identification of redundant information across image, video, and text inputs on resource-constrained edge devices.
+•
+We propose an adaptive speculative edge-cloud collaborative offloading mechanism that dynamically schedules workloads between edge and cloud based on the derived MAS scores and real-time system states. By leveraging confidence-guided speculative execution, this mechanism effectively hides communication latency behind computation, achieving near-optimal overlap between edge draft generation and cloud verification.
+•
+The experimental results demonstrate that MSAO achieves a 30% reduction in end-to-end latency and a 30%–65% decrease in resource overhead, while delivering a throughput improvement of 1.5
+2. Related Work
+Some research has focused on optimizing MLLM inference in purely cloud-based or purely edge-based environments. Cloud-centric efforts include adaptive scheduling for edge computing (Yuan et al., 2026b), compositional reasoning with structured task relations (Cao et al., 2025), and recursive offloading in multi-tier networks (Wu et al., 2025). Edge-only approaches explore the feasibility of deploying LLMs directly on edge devices (Zhang et al., 2024b), and heterogeneity-aware distributed inference (Hu et al., 2025a). To overcome the computational constraints of edge devices, several works have proposed speculative decoding and sparsity-aware acceleration techniques. SLED (Li et al., 2025) presents a speculative LLM decoding framework for efficient edge serving, enabling faster token generation through draft-then-verify mechanisms. SparCIM (Xu et al., 2025) leverages contextual and unstructured bit sparsity to accelerate LLM inference on heterogeneous compute-in-memory accelerators. ExeGPT (Oh et al., 2024) introduces constraint-aware resource scheduling for LLM inference, optimizing resource allocation under latency and power constraints. Recursive offloading for LLM serving in multi-tier networks (Wu et al., 2025) proposes hierarchical offloading strategies that recursively partition inference tasks across network tiers. SpaceServe (Zhang et al., 2025a) explores spatial multiplexing of complementary encoders and decoders for multimodal LLMs, improving throughput by parallelizing different components of the model. While these approaches have made significant strides, cloud-only solutions suffer from high communication latency, while edge-only methods are constrained by limited model capacity.
+Recent advances in edge-cloud collaborative inference have sought to balance the computational demands of MLLMs with the resource constraints of edge devices. Various approaches have been proposed, including semantically enhanced offloading for object detection (Hu et al., 2025b), scene-aware collaborative frameworks for industrial inspection (Tian and Yang, 2025), and adaptive collaboration for visual detection (Hu et al., 2026). Beyond industrial applications, researchers have explored cloud-edge architectures for driver assistance systems (Hu et al., 2024b), collaborative inference for enhanced reasoning (Wen et al., 2025), task-oriented feature compression (Yuan et al., 2026a), decoupled video inference offloading (Yuan and Li, 2026), cloud-edge adaptation for mobile networking (Zheng et al., 2026), historical interaction reuse for on-device inference (Ding et al., 2024), and joint offloading with model caching (Xu et al., 2026). Despite these advances, existing frameworks predominantly adopt uniform offloading policies that treat all modalities equally, overlooking the intrinsic heterogeneity across different input types. Visual inputs often contain spatial and temporal redundancy that can be aggressively compressed, while textual and audio inputs require high-fidelity processing.
+3. Preliminaries
+Multimodal LLM. MLLMs extend text-only LLMs by integrating heterogeneous modalities such as images, audio, and video into a unified reasoning framework (Yin et al., 2024). Formally, given an input set of modalities
+(1)
+These features are then projected into a shared latent space through a learnable projection function
+(2)
+The unified embeddings are subsequently fed into a transformer-based backbone for cross-modal reasoning (Ge et al., 2024; Hu et al., 2024a). Notably, different modalities contribute vastly different numbers of tokens; an image may yield hundreds of visual tokens while a text query contributes only a few, leading to significant heterogeneity in computational cost (Dong et al., 2025; Wang et al., 2024b). This modality-aware heterogeneity motivates adaptive offloading strategies that exploit such variations to improve inference efficiency.
+Edge-Cloud Architecture. Edge-cloud architectures provide a hierarchical computing paradigm that distributes inference workloads across resource-constrained edge devices and powerful cloud servers, balancing latency, energy efficiency, and computational capacity (Yang et al., 2021; Yang et al., 2023). Typically, the edge handles lightweight preprocessing and small-scale execution, while the cloud undertakes large-model inference and complex reasoning (Tong et al., 2016; Yang et al., 2026). Based on factors such as modality composition, network bandwidth, and edge resource availability, the system dynamically decides whether to execute locally, offload fully to the cloud, or adopt a hybrid approach (Luo et al., 2025; Qu et al., 2025). This collaborative design mitigates the limitations of standalone edge inference while reducing the dependency on purely cloud-centric solutions, making it especially suitable for real-time multimodal applications under dynamic conditions.
+4. The Proposed MSAO Framework
+We propose MSAO, an adaptive modality sparsity-aware offloading framework designed to enhance the MLLM inference efficiency by edge–cloud collaboration, as illustrated in Figure 2. It primarily consists of two parts: (1) Lightweight Heterogeneous Modality-Aware via Fine-Grained Sparsity, and (2) Adaptive Speculative Edge-Cloud Collaborative Offloading. The core idea of MSAO is to leverage intrinsic modality sparsity as a guiding signal for adaptive offloading decisions. Unlike traditional approaches that treat all modalities uniformly or rely on heuristic-based compression, MSAO first identifies which parts of the multimodal input are critical for task completion and which are redundant, using a lightweight probing network with minimal computational overhead. Based on this fine-grained sparsity analysis, the framework then employs a confidence-guided speculative execution strategy that adaptively determines whether to execute locally on the edge or offload to the cloud and when to invoke speculative decoding to hide communication latency. By jointly optimizing modality selection, workload partitioning, and execution timing, MSAO achieves a principled tradeoff between inference accuracy, end-to-end latency, and resource consumption.
+4.1. Lightweight Heterogeneous Modality-Aware via Fine-Grained Sparsity
+To enable efficient edge-cloud collaborative inference for MLLMs, it is essential to first identify the computational redundancy inherent in the input data. Instead of directly processing full multimodal inputs with the heavy MLLM backbone, we propose a lightweight prefix probing network that performs fine-grained sparsity modeling across spatial, temporal, and modal dimensions. This module quantifies the necessity of each modality for the given inference task, laying the foundation for subsequent adaptive offloading decisions.
+4.1.1. Spatial Sparsity
+For visual modalities (images and video frames), a significant portion of the input often consists of irrelevant backgrounds that contribute little to the final response. Leveraging the observation that early layers in vision encoders capture spatial structures with minimal computational overhead, we design a lightweight spatial probing head attached to the intermediate feature maps of the vision encoder.
+Let
+(3)
+where spatial sparsity ratio
+(4)
+Patches with low importance are identified as non-critical backgrounds and can be aggressively pruned or coarsely compressed in downstream processing.
+4.1.2. Temporal Sparsity
+For video inputs, consecutive frames often exhibit substantial temporal redundancy, especially in static scenes. To capture this, we introduce a temporal probing mechanism that computes the similarity between feature representations of adjacent frames with negligible overhead. Given the feature representations
+(5)
+where
+4.1.3. Modal Sparsity
+Different modalities contribute unequally to the final reasoning result depending on the input prompt. For instance, a text-based question about the color of an object may heavily rely on visual information, while a question about audio content may render visual input largely irrelevant. To assess modal importance, we design a lightweight cross-modal probing network that estimates the information gain of each modality with respect to the task prompt. Let
+(6)
+where
+4.1.4. Modal Activation Sparsity (MAS)
+Based on the above multidimensional analysis, we propose a unified metric, Modal Activation Sparsity (MAS), to quantify the overall necessity of each modality in the current inference context. The MAS for modality
+(7)
+where
+4.2. Adaptive Speculative Edge-Cloud Collaborative Offloading
+Building upon the Modal Activation Sparsity (MAS) metrics derived from the lightweight probing module, we now address the core challenge of optimal offloading decisions in heterogeneous edge-cloud environments. Unlike conventional deterministic offloading strategies, we propose an adaptive speculative edge-cloud collaborative offloading mechanism, as illustrated in Figure 3. It leverages the inherent uncertainty in MLLM inference to minimize end-to-end latency while maintaining generation quality.
+4.2.1. Problem Formulation
+Consider an MLLM inference task with prefill phase, where input tokens are processed to generate the key-value (KV) cache, and (2) decoding phase, where tokens are generated autoregressively. We introduce a speculative execution framework where the edge device maintains a lightweight draft model (a subset of the MLLM layers) capable of generating draft tokens rapidly. The cloud server hosts the full MLLM for verification and correction. The key innovation lies in adaptively determining: (i) which modalities to offload, (ii) when to invoke speculative execution, and (iii) the confidence threshold that triggers asynchronous offloading.
+Let
+(8)
+where
+Then, we define the confidence of the draft model at generation step
+(9)
+where confidence threshold
+(10)
+When
+•
+•
+•
+•
+The optimization problem is formulated as:
+(11)
+where
+The expected end-to-end latency comprises three components: prefill latency, speculative decoding latency, and offloading latency for low-confidence steps. Let
+(12)
+The expected number of tokens generated via speculative execution is:
+(13)
+The total expected latency is then:
+(14)
+where
+4.2.2. Adaptive Speculative Edge-Cloud Collaborative Offloading Algorithm
+Directly solving the optimization problem in Eq. (11) is challenging due to its non-convex objective and the strong coupling among decision variables
+•
+Coarse-grained optimization (per-request level): Executed once per inference request, this phase determines the modality retention ratios
+•
+Fine-grained adaptation (per-step level): Performed at each decoding step, this phase dynamically adjusts the confidence threshold
+The algorithm exhibits several desirable properties. For the coarse-grained optimization phase, we employ Bayesian optimization with Gaussian process surrogate models, which achieves sublinear regret:
+(15)
+where
+(16)
+Complexity Analysis.
+The computational complexity of it is
+5. Experiments
+5.1. Experimental Setup
+5.1.1. Datasets and Implementation Details
+We evaluate our method on two widely adopted multimodal benchmarks: (1) VQAv2 (Goyal et al., 2017): A large-scale visual question answering dataset containing over 250,000 images and 1.1 million questions. We randomly sample 5,000 images from the validation set to construct our test set, ensuring diverse coverage of question types and visual content. (2) MMBench (Liu et al., 2024): A comprehensive multimodal benchmark that evaluates model performance across 20 distinct capability dimensions, including object recognition, attribute reasoning, and scene understanding. We utilize the full test set for evaluation.
+We conduct experiments on a heterogeneous edge-cloud platform. The cloud server is equipped with an NVIDIA A100 (40 GB) GPU, while the edge device is configured with an NVIDIA RTX 3090 (24 GB) GPU.
+We deploy a lightweight draft model on the edge device and a full-capacity model on the cloud. Specifically, we adopt Qwen2-VL-2B (Bai et al., 2023) as the edge-side draft model, which features 2 billion parameters and is capable of rapid token generation. The cloud-side model is Qwen2.5-VL-7B (Bai et al., 2023), a 7-billion-parameter multimodal large language model that delivers high-quality generation. The two models share the same tokenizer and architectural design, enabling seamless speculative verification. To simulate realistic edge-cloud communication scenarios, we configure the network bandwidth at three representative levels: 200 Mbps (low-bandwidth), 300 Mbps (medium-bandwidth), and 400 Mbps (high-bandwidth). The round-trip time (RTT) is fixed at 20 ms to reflect typical edge-cloud latency. All reported results are averaged over three independent runs to ensure statistical reliability.
+5.1.2. Baseline Methods
+We compare our proposed MSAO framework against the following baseline approaches. (1) Cloud-only: The full Qwen2.5-VL-7B model runs entirely on the cloud server. All multimodal inputs are transmitted to the cloud for inference. (2) Edge-only: The lightweight Qwen2-VL-2B model runs entirely on the edge device. (3) PerLLM (Yang et al., 2024): An edge-cloud collaborative inference framework that partitions MLLM execution based on layer-wise offloading.
+5.1.3. Evaluation Metrics
+We evaluate the proposed method using the following metrics:
+•
+Accuracy: For VQAv2, we report the standard VQA accuracy, which measures the exact match between predicted answers and ground-truth annotations. For MMBench, we report the average accuracy across all 20 capability dimensions. These metrics assess the generation quality preservation under edge-cloud collaboration.
+•
+Throughput: The number of tokens generated per second (tokens/s), which reflects the system’s processing efficiency under continuous inference workloads.
+•
+End-to-End Latency: The total time from when the input is submitted to when the final response is fully generated. This includes prefill phase latency, decoding phase latency, and all communication overheads. We report the average latency per inference request (in milliseconds).
+•
+Computing Overhead: This metric quantifies the total floating-point operations (FLOPs) consumed during inference, capturing the computational burden on both edge and cloud devices.
+•
+Memory Overhead: This metric measures the peak GPU memory consumption during inference, including model weights, activations, and KV cache occupancy.
+5.1.4. Parameter Configuration
+The spatial sparsity threshold
+5.2. Lightweight Heterogeneous Modality-Aware Analysis
+To validate the lightweight nature of our proposed modality-aware module, we conduct a comprehensive analysis of its computational characteristics under varying configurations. Specifically, we report results for seven representative configurations (V1–V7), covering unimodal text, bimodal image-text, and trimodal video-text-audio inputs across increasing resolution and sequence length.
+As illustrated in Figure 4, the average inference latency contributed by the aware module ranges from 4.2 ms to 15.3 ms, depending on input complexity, which constitutes less than 2% of the total end-to-end inference latency in typical edge-cloud deployment scenarios. Notably, even under the most demanding configuration, the module completes its analysis within 15.3 ms, ensuring that it does not become a bottleneck in the inference pipeline. In terms of computing overhead, the module introduces a minimal FLOPs increase of only 0.47% to 1.23% relative to the full MLLM inference pipeline, demonstrating its highly efficient design. Specifically, the spatial aware head accounts for the majority of this overhead, while the temporal and modal aware components contribute negligible additional computation due to their reliance on lightweight hash operations and MLP projections. In terms of memory overhead, the aware module adds only 0.12 GB to 0.28 GB of additional GPU memory footprint on the edge device. This marginal increase is primarily attributed to the storage of intermediate feature maps from the early encoder layers, which are already resident in memory for subsequent processing. The spatial importance maps and temporal similarity caches are stored as lightweight tensors, contributing negligible memory pressure. Collectively, these results confirm that the proposed lightweight modality-aware module achieves its design objective of providing fine-grained sparsity analysis without imposing significant computational, memory, or latency burdens on the overall system.
+5.3. Main Results and Analysis
+5.3.1. Accuracy Comparison
+As shown in Table 1, the proposed MSAO framework achieves accuracy comparable to the cloud-only upper bound while significantly outperforming edge-only and PerLLM baselines. Specifically, MSAO maintains a minimal performance gap of less than 0.4% relative to the cloud-only approach across both datasets and various bandwidth conditions (e.g., 76.1% vs. 76.3% on VQAv2 at 200 Mbps, and 76.3% vs. 76.5% on MMBench at 400 Mbps). In contrast, MSAO substantially surpasses the edge-only and PerLLM methods by large margins, with absolute accuracy improvements ranging from 4.8% to 16.8% across all settings. These results demonstrate that MSAO effectively preserves the high accuracy of cloud-based inference through adaptive heterogeneous offloading, while achieving substantial gains over purely edge-based or suboptimal adaptive strategies.
+5.3.2. Throughput Comparison
+We evaluate the system throughput of different methods under varying bandwidth conditions (200, 300, and 400 Mbps) on the VQAv2 and MMBench datasets. As illustrated in Figure 5, the proposed MSAO framework consistently achieves the highest throughput across all settings. Specifically, MSAO attains throughput improvements ranging from 1.5
+5.3.3. End-to-End Latency Comparison
+As shown in Figure 6, the proposed MSAO framework achieves the lowest mean end-to-end latency across all evaluated strategies under varying bandwidth conditions. Specifically, MSAO reduces latency by over 50% compared to the Cloud-only approach, which suffers from heavy uplink transmission and cloud inference overhead. Similarly, it achieves a latency reduction of approximately 45%–55% relative to the Edge-only approach, which is constrained by the limited computational capacity of edge devices and exhibits pronounced latency tails when processing complex multimodal inputs. Furthermore, compared to PerLLM, MSAO achieves over 30% latency reduction, demonstrating the superiority of its modality sparsity-aware adaptive offloading mechanism. By intelligently offloading only the most inference-intensive components to the cloud while retaining lightweight processing on the edge, MSAO effectively mitigates the latency bottlenecks inherent in both purely cloud-based and purely edge-based strategies. These results confirm that MSAO strikes an optimal balance between edge and cloud execution, achieving consistently low latency across diverse bandwidth conditions.
+5.3.4. Resource Overhead Comparison
+Computing Overhead. As shown in Figure 7, the proposed MSAO framework achieves the lowest computing overhead on both the VQAv2 and MMBench datasets compared to all baselines. By adaptively offloading only the most complex multimodal samples to the cloud while processing simpler samples locally, MSAO substantially reduces the computational burden on cloud infrastructure. Specifically, MSAO achieves a computing overhead reduction of 30%–65% compared to the Cloud-only approach. Similarly, it outperforms PerLLM by reducing computing overhead by 35%–50%, demonstrating the superiority of MSAO’s modality sparsity-aware selective offloading strategy. Notably, the overhead incurred on the edge device for computing the modality-aware offloading policy is negligible. This strategic workload distribution enables the system to resolve the vast majority of inference requests with minimal compute investment: simple tasks are efficiently handled on the edge, while only the most challenging ones are offloaded to the cloud, achieving an optimal balance between computational efficiency and inference quality.
+Memory Overhead. As shown in Figure 8, MSAO consistently achieves the lowest memory overhead across all bandwidth configurations. Specifically, under the 200 Mbps bandwidth setting, MSAO reduces memory overhead to 9.0 GB on the edge device, compared to 25.0 GB for Cloud-only and 17.0 GB for PerLLM, representing a 64% reduction over Cloud-only and a 47% reduction over PerLLM. Under the 300 Mbps configuration, MSAO achieves 8.5 GB, while Cloud-only and PerLLM consume 24.0 GB and 16.0 GB, respectively. Under the most favorable 400 Mbps setting, MSAO further reduces memory overhead to 8.5 GB, compared to 22.5 GB for Cloud-only and 15.5 GB for PerLLM. Overall, MSAO’s lightweight sparsity-aware module identifies and prunes redundant modality information before offloading, while the speculative offloading mechanism ensures that only critical features are retained on the edge device. This design enables MSAO to achieve near-optimal memory efficiency across all bandwidth conditions, with negligible variation as bandwidth changes, confirming the robustness of our approach to network dynamics.
+5.4. Ablation Study
+To validate the effectiveness of key components in our MSAO framework, we conduct ablation studies by systematically removing two core modules: the adaptive modality-aware offloading mechanism and the edge-cloud collaborative scheduling strategy. Specifically, we compare the full MSAO framework against two variants: (1) w/o Modality-Aware, which disables the modality-aware offloading and instead uses a uniform offloading policy regardless of input modality complexity; and (2) w/o Collaborative Scheduling, which removes the edge-cloud collaborative scheduler and adopts a static task distribution strategy.
+As shown in Figure 9, disabling the modality-aware offloading mechanism leads to substantial accuracy degradation across both datasets, with accuracy dropping from 76.5% to 69.7% on VQAv2 and from 75.8% to 68.2% on MMBench, representing average declines of 6.8% and 7.6%, respectively. These results underscore the critical role of adaptively handling heterogeneous modality complexity. Furthermore, removing the collaborative scheduling strategy significantly degrades system efficiency. End-to-end latency increases from 2.9s to 4.3s on VQAv2 and from 3.1s to 4.5s on MMBench, corresponding to latency increases of 48.3% and 45.2%, respectively. Meanwhile, computational overhead rises from 4.3 to 4.7 on VQAv2 and from 4.5 to 4.9 on MMBench, while memory overhead increases from 2.9 to 4.3 on VQAv2 and from 3.1 to 4.5 on MMBench. These degradations stem from inefficient task distribution across edge and cloud, where static scheduling fails to adapt to dynamic bandwidth conditions and varying computational demands, leading to suboptimal resource utilization. Collectively, these results demonstrate that both adaptive modality-aware offloading and collaborative scheduling are indispensable for achieving efficient MLLM inference under resource-constrained edge-cloud environments.
+6. Conclusion
+In this work, we present MSAO, an adaptive edge-cloud collaborative inference framework for efficient MLLM inference. MSAO comprises two core components: (1) a lightweight fine-grained sparsity module that computes MAS via spatial-temporal-modal joint analysis, and (2) an adaptive speculative offloading mechanism that dynamically schedules edge-cloud workloads using confidence-guided execution. Extensive experiments on VQAv2 and MMBench demonstrate that MSAO reduces latency by 30%, cuts resource overhead by 30%–65%, and improves throughput by 1.5
+References
+Bai et al. (2023)
+J. Bai, S. Bai, Y. Chu, Z. Cui, K. Dang, X. Deng, Y. Fan, W. Ge, Y. Han, F. Huang, et al.
+Qwen technical report.
+arXiv preprint arXiv:2309.16609.
+Cited by: §5.1.1.
+Cao et al. (2025)
+X. Cao, H. Guo, G. Nan, J. Cui, H. Qian, Y. Lin, Y. Peng, D. Zhang, Y. Hou, H. Wu, X. Tao, and T. Q. S. Quek
+Advancing compositional llm reasoning with structured task relations in interactive multimodal communications.
+IEEE Journal on Selected Areas in Communications 43 (12), pp. 4231–4246.
+Cited by: §2.
+Chen et al. (2024)
+D. Chen, Y. Huang, Z. Ma, H. Chen, X. Pan, C. Ge, D. Gao, Y. Xie, Z. Liu, J. Gao, et al.
+Data-juicer: a one-stop data processing system for large language models.
+In Companion of the 2024 International Conference on Management of Data,
+pp. 120–134.
+Cited by: §1.
+Ding et al. (2024)
+Y. Ding, C. Niu, F. Wu, S. Tang, C. Lyu, and G. Chen
+Enhancing on-device llm inference with historical cloud-based llm interactions.
+In Proceedings of the 30th ACM SIGKDD Conference on Knowledge Discovery and Data Mining,
+pp. 597–608.
+Cited by: §2.
+Dong et al. (2025)
+X. Dong, S. Jia, M. R. Wang, Y. Li, Z. Yang, B. Deng, and H. Xiong
+Coef-vq: cost-efficient video quality understanding through a cascaded multimodal llm framework.
+In Proceedings of the 31st ACM SIGKDD Conference on Knowledge Discovery and Data Mining V. 2,
+pp. 4387–4395.
+Cited by: §3.
+Ge et al. (2024)
+Z. Ge, H. Huang, M. Zhou, J. Li, G. Wang, S. Tang, and Y. Zhuang
+Worldgpt: empowering llm as multimodal world model.
+In Proceedings of the 32nd ACM International Conference on Multimedia,
+pp. 7346–7355.
+Cited by: §3.
+Goyal et al. (2017)
+Y. Goyal, T. Khot, D. Summers-Stay, D. Batra, and D. Parikh
+Making the v in vqa matter: elevating the role of image understanding in visual question answering.
+In Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition,
+pp. 6904–6913.
+Cited by: §5.1.1.
+Hsia et al. (2024)
+S. Hsia, A. Golden, B. Acun, N. Ardalani, Z. DeVito, G. Wei, D. Brooks, and C. Wu
+Mad-max beyond single-node: enabling large machine learning model acceleration on distributed systems.
+In 2024 ACM/IEEE 51st Annual International Symposium on Computer Architecture (ISCA),
+pp. 818–833.
+Cited by: §1.
+Hu et al. (2024a)
+W. Hu, Y. Xu, Y. Li, W. Li, Z. Chen, and Z. Tu
+Bliva: a simple multimodal llm for better handling of text-rich visual questions.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 38, pp. 2256–2264.
+Cited by: §3.
+Hu et al. (2025a)
+X. Hu, Z. Chen, K. Guo, M. Zhang, and H. H. Yang
+Adaptlink: a heterogeneity-aware adaptive framework for distributed mllm inference.
+In AAAI 2025 Workshop on Artificial Intelligence for Wireless Communications and Networking,
+Cited by: §2.
+Hu et al. (2024b)
+Y. Hu, D. Ye, J. Kang, M. Wu, and R. Yu
+A cloud–edge collaborative architecture for multimodal llm-based advanced driver assistance systems in iot networks.
+IEEE Internet of Things Journal 12 (10), pp. 13208–13221.
+Cited by: §2.
+Hu et al. (2026)
+Y. Hu, Z. Yang, C. Zhao, Q. Guo, M. Gao, P. Li, and W. Ji
+AIVD: adaptive edge-cloud collaboration for accurate and efficient industrial visual detection.
+External Links: 2601.04734,
+Link
+Cited by: §2.
+Hu et al. (2025b)
+Y. Hu, Z. Yang, C. Zhao, and W. Ji
+Adaptive guidance semantically enhanced via multimodal llm for edge-cloud object detection.
+External Links: 2509.19875,
+Link
+Cited by: §2.
+Ji et al. (2020)
+W. Ji, B. Liang, Y. Wang, R. Qiu, and Z. Yang
+Crowd v-ioe: visual internet of everything architecture in ai-driven fog computing.
+IEEE Wireless Communications 27 (2), pp. 51–57.
+Cited by: §1.
+Jin et al. (2025)
+Y. Jin, J. Li, T. Gu, Y. Liu, B. Zhao, J. Lai, Z. Gan, Y. Wang, C. Wang, X. Tan, et al.
+Efficient multimodal large language models: a survey.
+Visual Intelligence 3 (1), pp. 27.
+Cited by: §1.
+Jin et al. (2024)
+Z. Jin, D. Tao, P. Qi, and R. Gao
+An adaptive cloud resource quota scheme based on dynamic portraits and task-resource matching.
+IEEE Transactions on Cloud Computing 12 (4), pp. 996–1010.
+Cited by: §1.
+Koh et al. (2023)
+J. Y. Koh, D. Fried, and R. R. Salakhutdinov
+Generating images with multimodal language models.
+Advances in Neural Information Processing Systems 36, pp. 21487–21506.
+Cited by: §1.
+Li et al. (2025)
+X. Li, D. Spatharakis, S. Ghafouri, J. Fan, H. Vandierendonck, D. John, B. Ji, and D. S. Nikolopoulos
+Sled: a speculative llm decoding framework for efficient edge serving.
+In Proceedings of the Tenth ACM/IEEE Symposium on Edge Computing,
+pp. 1–8.
+Cited by: §2.
+Lin et al. (2025)
+Z. Lin, M. Lin, L. Lin, and R. Ji
+Boosting multimodal large language models with visual tokens withdrawal for rapid inference.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+Vol. 39, pp. 5334–5342.
+Cited by: §1.
+Liu et al. (2024)
+Y. Liu, H. Duan, Y. Zhang, B. Li, S. Zhang, W. Zhao, Y. Yuan, J. Wang, C. He, Z. Liu, et al.
+Mmbench: is your multi-modal model an all-around player?.
+In European Conference on Computer Vision,
+pp. 216–233.
+Cited by: §5.1.1.
+Luo et al. (2025)
+H. Luo, Y. Liu, R. Zhang, J. Wang, G. Sun, D. Niyato, H. Yu, Z. Xiong, X. Wang, and X. Shen
+Toward edge general intelligence with multiple-large language model (multi-llm): architecture, trust, and orchestration.
+IEEE Transactions on Cognitive Communications and Networking 11 (6), pp. 3563–3585.
+Cited by: §3.
+Miao et al. (2025)
+X. Miao, G. Oliaro, Z. Zhang, X. Cheng, H. Jin, T. Chen, and Z. Jia
+Towards efficient generative large language model serving: a survey from algorithms to systems.
+ACM Computing Surveys 58 (1), pp. 1–37.
+Cited by: §1.
+Oh et al. (2024)
+H. Oh, K. Kim, J. Kim, S. Kim, J. Lee, D. Chang, and J. Seo
+Exegpt: constraint-aware resource scheduling for llm inference.
+In Proceedings of the 29th ACM International Conference on Architectural Support for Programming Languages and Operating Systems, Volume 2,
+pp. 369–384.
+Cited by: §2.
+Qu et al. (2025)
+G. Qu, Q. Chen, W. Wei, Z. Lin, X. Chen, and K. Huang
+Mobile edge intelligence for large language models: a contemporary survey.
+IEEE Communications Surveys & Tutorials 27 (6), pp. 3820–3860.
+Cited by: §3.
+Tian and Yang (2025)
+Y. Tian and Z. Yang
+SAEC: scene-aware enhanced edge-cloud collaborative industrial vision inspection with multimodal llm.
+External Links: 2509.17136,
+Link
+Cited by: §2.
+Tong et al. (2016)
+L. Tong, Y. Li, and W. Gao
+A hierarchical edge cloud architecture for mobile computing.
+In 35th Annual IEEE International Conference on Computer Communications,
+pp. 1–9.
+Cited by: §3.
+Wang et al. (2024a)
+G. Wang, J. Liu, C. Li, Y. Zhang, J. Ma, X. Wei, K. Zhang, M. Chong, R. Zhang, Y. Liu, et al.
+Cloud-device collaborative learning for multimodal large language models.
+In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+pp. 12646–12655.
+Cited by: §1.
+Wang et al. (2024b)
+Y. Wang, L. Wang, Q. Zhou, Z. Wang, H. Li, G. Hua, and W. Tang
+Multimodal llm enhanced cross-lingual cross-modal retrieval.
+In Proceedings of the 32nd ACM International Conference on Multimedia,
+pp. 8296–8305.
+Cited by: §3.
+Wen et al. (2025)
+Z. Wen, M. Tan, Y. Wang, Q. Wu, and Q. Wu
+Enhanced reasoning via multimodal llms and collaborative inference.
+IEEE Transactions on Multimedia 27 (), pp. 7166–7178.
+Cited by: §2.
+Wu et al. (2023)
+J. Wu, W. Gan, Z. Chen, S. Wan, and P. S. Yu
+Multimodal large language models: a survey.
+In 2023 IEEE International Conference on Big Data,
+pp. 2247–2256.
+Cited by: §1.
+Wu et al. (2024)
+S. Wu, H. Fei, L. Qu, W. Ji, and T. Chua
+NExT-gpt: any-to-any multimodal LLM.
+In Forty-first International Conference on Machine Learning,
+pp. 53366–53397.
+Cited by: §1.
+Wu et al. (2025)
+Z. Wu, S. Sun, Y. Wang, M. Liu, B. Gao, J. Lu, T. Wu, Z. Yang, and T. Wen
+Recursive offloading for llm serving in multi-tier networks.
+IEEE Transactions on Mobile Computing  (), pp. 1–16.
+Cited by: §2.
+Xu et al. (2025)
+X. Xu, Y. Song, B. Hu, P. Zheng, Z. Zou, X. Si, and B. Liu
+SparCIM: a heterogeneous cim-based accelerator for large language models with contextual and unstructured bit sparsity.
+In 2025 IEEE/ACM International Conference On Computer Aided Design (ICCAD),
+pp. 1–9.
+Cited by: §2.
+Xu et al. (2026)
+X. Xu, G. Feng, Y. Liu, S. Qin, J. Wang, and Y. Wang
+Joint inference offloading and model caching for small and large language model collaboration.
+IEEE Transactions on Mobile Computing 25 (2), pp. 2691–2706.
+Cited by: §2.
+Yang et al. (2025)
+Z. Yang, Y. Hu, S. Sun, and W. Ji
+EC2MoE: adaptive end-cloud pipeline collaboration enabling scalable mixture-of-experts inference.
+arXiv preprint arXiv:2508.06024.
+Cited by: §1.
+Yang et al. (2023)
+Z. Yang, W. Ji, Q. Guo, and Z. Wang
+Javp: joint-aware video processing with edge-cloud collaboration for dnn inference.
+In Proceedings of the 31st ACM International Conference on Multimedia,
+pp. 9152–9160.
+Cited by: §3.
+Yang et al. (2026)
+Z. Yang, W. Ji, Q. Guo, J. Zhao, C. Zhao, X. Zhang, Y. Zhang, Z. Li, and Y. You
+CLAP: cross-layer adaptive pipelining inference scheduling for resource-efficient edge-cloud vision systems.
+ACM Transactions on Architecture and Code Optimization.
+Cited by: §3.
+Yang et al. (2021)
+Z. Yang, B. Liang, and W. Ji
+An intelligent end–edge–cloud architecture for visual iot-assisted healthcare systems.
+IEEE Internet of Things Journal 8 (23), pp. 16779–16786.
+Cited by: §3.
+Yang et al. (2024)
+Z. Yang, Y. Yang, C. Zhao, Q. Guo, W. He, and W. Ji
+Perllm: personalized inference scheduling with edge-cloud collaboration for diverse llm services.
+arXiv preprint arXiv:2405.14636.
+Cited by: §1,
+§5.1.2.
+Yao et al. (2025)
+Y. Yao, T. Yu, A. Zhang, C. Wang, J. Cui, H. Zhu, T. Cai, C. Chen, H. Li, W. Zhao, et al.
+Efficient gpt-4v level multimodal large language model for deployment on edge devices.
+Nature Communications 16 (1), pp. 5509.
+Cited by: §1.
+Yi et al. (2025)
+Z. Yi, Z. Long, I. Ounis, C. Macdonald, and R. Mccreadie
+Enhancing recommender systems: deep modality alignment with large multi-modal encoders.
+ACM Transactions on Recommender Systems 3 (4), pp. 1–25.
+Cited by: §1.
+Yin et al. (2024)
+S. Yin, C. Fu, S. Zhao, K. Li, X. Sun, T. Xu, and E. Chen
+A survey on multimodal large language models.
+National Science Review 11 (12), pp. 403.
+Cited by: §3.
+Yuan et al. (2026a)
+C. Yuan, Z. Liu, J. Lv, J. Shao, Y. Jiang, J. Zhang, and X. Li
+Task-oriented feature compression for multimodal understanding via device-edge co-inference.
+IEEE Transactions on Mobile Computing 25 (4), pp. 4762–4775.
+Cited by: §2.
+Yuan et al. (2026b)
+X. Yuan, H. Li, M. Dong, and K. Ota
+Adaptive scheduling of multimodal large language model in intelligent edge computing.
+21 (1).
+External Links: ISSN 1556-4665
+Cited by: §2.
+Yuan and Li (2026)
+X. Yuan and H. Li
+Video language model inference offloading in cloud-edge collaboration: a decoupled approach.
+In 2026 20th International Conference on Ubiquitous Information Management and Communication (IMCOM),
+pp. 1–7.
+Cited by: §2.
+Zhang et al. (2024a)
+D. Zhang, Y. Yu, J. Dong, C. Li, D. Su, C. Chu, and D. Yu
+Mm-llms: recent advances in multimodal large language models.
+Findings of the Association for Computational Linguistics, pp. 12401–12430.
+Cited by: §1.
+Zhang et al. (2025a)
+S. Zhang, J. Zhao, S. Li, X. Shi, Y. Zhang, S. Li, D. Yu, Z. Yang, Y. Wen, H. Cui, et al.
+SpaceServe: spatial multiplexing of complementary encoders and decoders for multimodal llms.
+In The Thirty-ninth Annual Conference on Neural Information Processing Systems,
+Cited by: §2.
+Zhang et al. (2025b)
+W. Zhang, H. Pang, Y. Zhou, S. Wang, and L. Li
+GSMM: efficient global sparsification for resource-conscious multimodal models.
+In 2025 IEEE International Conference on Acoustics, Speech and Signal Processing,
+pp. 1–5.
+Cited by: §1.
+Zhang et al. (2024b)
+X. Zhang, J. Nie, Y. Huang, G. Xie, Z. Xiong, J. Liu, D. Niyato, and X. Shen
+Beyond the cloud: edge inference for generative large language models in wireless networks.
+IEEE Transactions on Wireless Communications 24 (1), pp. 643–658.
+Cited by: §2.
+Zheng et al. (2026)
+X. Zheng, Y. Li, B. Zheng, C. Zhang, and L. Zhu
+EdgeNetLLM: cloud–edge collaborative adaptation of large language models for mobile networking.
+IEEE Transactions on Network Science and Engineering 13 (), pp. 3928–3943.
+External Links: Document
+Cited by: §2.
+Zheng et al. (2025)
+Y. Zheng, Y. Chen, B. Qian, X. Shi, Y. Shu, and J. Chen
+A review on edge large language models: design, execution, and applications.
+ACM Computing Surveys 57 (8), pp. 1–35.
+Cited by: §1.

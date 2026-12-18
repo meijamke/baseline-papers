@@ -1,0 +1,483 @@
+MORES: Mobile Reasoning-as-a-Service via Distributed LLM Inference-Time Scaling
+Guanchen Liu
+Hongyang Du*
+Kaibin Huang
+††thanks: G. Liu, H. Du, K. Huang are with the Department of Electrical and Computer Engineering, University of Hong Kong, Hong Kong SAR, China. (email: liugc@connect.hku.hk, duhy@hku.hk, huangkb@hku.hk)
+Abstract
+Inference-time scaling has emerged as an effective approach for enhancing the capabilities of Large Language Models (LLMs), addressing the growing demand for stronger reasoning without increasing model size.
+This novel form of LLM scaling comprises two representative approaches: explicit reasoning, which generates intermediate chain-of-thought tokens during an explicit thinking phase, and implicit reasoning, which iteratively updates hidden states in the latent space without producing explicit outputs.
+Despite their effectiveness, both paradigms incur substantial computational and memory overhead, raising challenges for deployment on resource-constrained edge devices.
+To address these issues, we propose a Mobile Reasoning-as-a-Service (MORES) framework that treats reasoning as a computational service accessible to edge devices over wireless networks.
+Focusing on implicit reasoning, we leverage its recursive structure to partition hidden-state updates between edge devices and servers, enabling cooperative inference that allows devices to access additional cloud computation on demand.
+To optimize long-term performance, we formulate a joint computation and communication scheduling problem and solve it using a semantic Mixture-of-Experts (MoE)-based Deep Reinforcement Learning (DRL) algorithm to address heterogeneity in wireless conditions and task demands.
+The agent adaptively allocates resources by adjusting the number of recurrent steps and the transmission pruning rate, while a semantic router enables high-speed gating for real-time expert selection.
+Experimental results show that the proposed method achieves an approximately 18% improvement in system throughput over the baseline Soft Actor-Critic (SAC) algorithm. Our code is available at https://github.com/NICE-HKU/MORES.
+Index Terms: Large language models, reasoning, deep reinforcement learning, distributed computing, and wireless networks.
+I Introduction
+Large Language Models (LLMs) have scaled rapidly, with parameter counts increasing from 175 billion in OpenAI’s GPT-3 [1] to trillions in models such as GPT-5 [2], DeepSeek-V4 [3], and Google’s Gemini 3 [4].
+This parameter-driven growth followed predictable scaling laws [5, 6], where larger models outperformed smaller ones across diverse tasks.
+However, further expansion faces diminishing returns. Model training becomes prohibitively expensive, computational costs grow quadratically, and performance gains are increasingly constrained by data quality and availability.
+To overcome these limitations, researchers have introduced a new paradigm known as inference-time scaling [7]. Rather than expanding model parameters, this approach increases computation during inference to enhance reasoning capabilities.
+DeepSeek-R1 [8] represents a breakthrough in this direction by applying Deep Reinforcement Learning (DRL) to train LLMs that generate extensive Chain-of-Thought (CoT) tokens, significantly improving performance on complex tasks like mathematical problem-solving and logical reasoning.
+Subsequent efficient reasoning models like QwQ-32B [9] further validate that extended reasoning processes at inference time can produce results comparable to much larger models.
+This paradigm shift enables smaller LLMs to match or exceed the performance of much larger LLMs by trading parameter count for inference-time computation, offering a more efficient path to advanced models’ reasoning capabilities.
+Two distinct approaches to inference-time scaling have emerged recently.
+The first approach employs explicit reasoning, exemplified by DeepSeek-R1 [8] and OpenAI o1 [10], where LLMs generate extensive CoT tokens during intermediate reasoning steps before giving the final answer.
+The second approach leverages implicit reasoning in latent space [11], which recursively applies recurrent Transformer blocks to hidden states without generating additional tokens, thereby enabling compact reasoning with lower memory and computation overhead.
+While both approaches significantly improve model reasoning capabilities, they pose serious challenges for deployment on resource-constrained devices.
+In particular, explicit reasoning models involve processing and storing long token sequences, leading to high memory usage and computational overhead.
+In contrast, implicit reasoning is more efficient in token usage but still requires intensive computation due to deep recursive operations over high-dimensional hidden states [12].
+Consequently, these additional computational demands fundamentally complicate system deployment in practice.
+As illustrated in Fig. 1, performing all reasoning on centralized cloud servers can easily result in server overload under large-scale workloads, while executing the full reasoning process on resource-constrained devices is often infeasible due to limited computation and energy budgets.
+This imbalance between computational demand and available system resources severely limits the scalability of existing deployment approaches.
+To address these deployment challenges, prior research has investigated model-centric solutions, including fine-tuning LLMs on task-specific reasoning datasets and distilling reasoning capabilities from larger models into smaller ones [13].
+However, these approaches mainly aim to reduce model size and computational demand under a centralized inference assumption.
+In particular, existing approaches do not explicitly consider distributed and resource-heterogeneous edge networks, where computation can be jointly provided by devices and edge servers.
+Beyond the deployment challenges regarding server capacity and device capabilities, another limitation arises from the nature of explicit CoT reasoning.
+Under this paradigm, the reasoning process is explicitly represented as intermediate CoT tokens.
+This design introduces additional intermediate reasoning tokens beyond the final answer, resulting in extra communication overhead and latency uncertainty over wireless links.
+Moreover, recent studies suggest that such an explicit CoT may not faithfully reflect the internal reasoning process and can be unstable across generations.
+To overcome these limitations in wireless and resource-constrained environments, we propose a device-edge cooperative reasoning paradigm based on a latent reasoning model to jointly leverage the computing capabilities of edge devices and edge servers.
+In this paradigm, edge devices perform initial reasoning locally, while edge servers provide on-demand reasoning computation to extend inference-time reasoning beyond local device capabilities. This cooperative design also enables implicit latent reasoning, thereby reducing communication overhead compared with explicit CoT-based reasoning.
+Such a cooperative paradigm imposes two essential system requirements from the computation and communication perspectives:
+•
+R1. Computation Requirement.
+The system should efficiently utilize available computational resources to support inference-time reasoning across heterogeneous computing nodes.
+•
+R2. Communication Requirement.
+The system should provide efficient and reliable information exchange under diverse wireless network conditions to enable coordinated system operation.
+To meet these requirements, an effective framework should be designed with the following principles:
+•
+P1. Computation Principle.
+The framework should adopt a distributed reasoning paradigm across heterogeneous mobile networks, allowing devices to request adjustable reasoning depth from cloud servers on demand based on task complexity and available system resources.
+•
+P2. Communication Principle.
+The framework should enable efficient system coordination by leveraging information compression and selective transmission, thereby reducing communication latency and energy consumption under wireless constraints.
+Guided by the above requirements and design principles, we propose Mobile Reasoning-as-a-Service (MORES). As illustrated in Fig. 1, MORES treats reasoning as a distributed computational service across wireless network nodes.
+Specifically, MORES focuses on latent reasoning, since its intermediate latent representation and recursive structure are well suited for partitioning across devices.
+In MORES, resource-constrained edge devices perform lightweight local inference and offload intermediate latent representations and states to edge servers, which further update these latent states through deeper reasoning and return the refined latent states to the devices for output generation.
+This design preserves reasoning quality while utilizing device-side computation.
+In LLM reasoning, the appropriate reasoning depth inherently depends on the query.
+For example, simple question-answering tasks typically require only a few reasoning steps, whereas more complex tasks like mathematics or code generation benefit from deeper reasoning.
+In MORES, such variability calls for on-demand coordination between edge devices and servers to determine how many reasoning steps should be requested from the server side.
+During this process, intermediate latent representations and states are exchanged between edge devices and servers, resulting in additional communication overhead.
+To address this, MORES introduces an adaptive pruning mechanism that compresses latent features before transmission, thereby reducing communication latency and energy consumption while preserving the semantic information required for subsequent reasoning.
+To achieve both P1 and P2, we formulate a joint decision-making problem and solve it using a semantic Mixture-of-Experts (MoE)-based DRL algorithm.
+The main contributions of this paper are as follows:
+•
+We introduce MORES, a distributed inference-time scaling framework in wireless networks, enabling devices to access on-demand reasoning support with enhanced quality.
+•
+We leverage the inherent recursive structure of latent LLM reasoning to facilitate natural computation partitioning between edge devices and edge servers. Additionally, the recurrent steps and the pruning rate are jointly optimized to achieve efficient reasoning.
+•
+We develop a semantic MoE-based DRL algorithm that effectively addresses system heterogeneity. The Soft Actor-Critic (SAC) agent makes adaptive decisions based on varying tasks and wireless conditions to maximize long-term performance.
+The remainder of this paper is organized as follows: Section II discusses related work in LLM inference-time scaling, wireless network-aided LLMs, and MoE-aided DRL.
+Section III introduces the proposed MORES system model, which integrates the distributed reasoning, computation, and communication models, followed by the formulation of the throughput maximization problem.
+Section IV presents the proposed semantic MoE-based DRL algorithm, including the DRL solution, the semantic router, and the MoE architecture design.
+Section V presents comprehensive numerical results and performance analysis.
+Finally, Section VI concludes the paper with a summary of our key findings.
+A list of mathematical symbols frequently used in this paper is shown in Table I.
+II Related Work
+In this section, we introduce several related works, including LLM inference-time scaling, wireless network-aided LLMs, and MoE-aided DRL.
+II-A Inference-Time Scaling in LLMs
+Inference-time scaling [7] introduces additional computation during inference to overcome the single-pass reasoning bottleneck without increasing model parameters. Existing methods can be categorized into explicit and implicit reasoning. Explicit approaches, such as CoT prompting and its variants [14, 15], generate intermediate reasoning steps that are often optimized with reinforcement learning to improve interpretability and accuracy. For example, zero-shot CoT [15] employs a simple prompt phrase Let’s think step by step to elicit multi-step reasoning in LLMs. However, these methods introduce redundant tokens and often struggle with tasks that lack clearly decomposable substeps [16]. To overcome these limitations, implicit reasoning shifts the reasoning process into the model’s latent space to avoid additional token-level outputs. One major line of work in this direction is knowledge distillation, where reasoning ability is transferred from large to small models through intermediate representations [13, 17]. For example, multi-task distillation [13] trains the student to jointly learn answers and intermediate rationales from the teacher, while implicit CoT distills the hidden CoT representations into the student [17]. These approaches enable implicit reasoning that outputs only the final prediction during inference, thereby reducing token-level overhead but at the cost of generalization across tasks. Another emerging direction explores latent-space reasoning, where models operate on hidden representations instead of generating explicit CoT tokens.
+Some methods such as continuous thought [18] feed hidden states back into the model for multi-step reasoning, while recurrent latent reasoning models [11] scale computation by iteratively refining these hidden states. These approaches achieve strong reasoning performance without requiring extra tokens or specialized training data.
+While these methods address the limitations of explicit schemes and improve task generalization, they still lack flexible control over reasoning computation. These limitations motivate more adaptive and resource-aware frameworks that can dynamically balance reasoning performance and computational efficiency.
+II-B Wireless Network-aided LLMs
+Wireless network-aided LLMs leverage cloud–edge collaboration to offload computation from user devices to nearby Mobile Edge Computing (MEC) nodes or the cloud, thereby enhancing their feasibility in resource-constrained environments [19].
+Existing studies can be categorized into two directions, including wireless network-aided training and inference. For LLM training, two main approaches are employed, namely Federated Learning (FL), which enables privacy-preserving collaboration across distributed devices for data-limited scenarios [20, 21], and Split Learning (SL), which partitions model execution between devices and servers to address compute-limited scenarios [22, 23]. Building on both, FedsLLM [24] unifies these paradigms with low-rank adaptation to enhance communication efficiency and scalability in wireless training.
+Collectively, these approaches make distributed LLM training practical for wireless environments.
+Although efficient training lays the foundation for LLM development, real-world deployment is dominated by the inference stage, which handles massive user queries and ultimately determines overall efficiency and responsiveness.
+In wireless network-aided inference, existing approaches primarily address two key bottlenecks, including computation and communication constraints.
+For computation-constrained scenarios, split inference partitions models between devices and servers to mitigate device-side computation and energy burdens.
+For instance, [25] optimizes partition points for efficiency, while [26] dynamically adapts split inference to device capabilities and network conditions, thereby alleviating device workload and maintaining stable latency.
+For communication-constrained scenarios, model compression techniques such as pruning and quantization are employed to compress intermediate features of LLMs, thereby reducing bandwidth consumption and improving end-to-end latency.
+Specifically, [27] jointly optimizes layer placement and quantization precision, while [28] applies structured pruning to reduce communication latency.
+These compression strategies significantly improve data transfer efficiency to ease communication burdens.
+In summary, wireless network-aided inference effectively mitigates both computation and communication bottlenecks, enabling scalable LLM deployment across dynamic wireless environments.
+II-C MoE-aided DRL
+MoE architectures employ a gating network that activates only the most relevant experts and have been extensively explored for network optimization in MEC.
+Existing MoE studies generally fall into two types, namely channel-aware and task-aware approaches. While channel-aware MoE leverages wireless channel state information to route data through experts that are best adapted to time-varying channel conditions [29], task-aware MoE assigns diverse computation subtasks to specialized experts, improving adaptability and efficiency in heterogeneous MEC environments [30, 31].
+In parallel, DRL has also been widely applied to MEC network optimization, where agents learn to maximize system performance under complex and dynamic conditions [32]. Existing DRL-based methods are typically grouped into computation-oriented and communication-oriented policies.
+Specifically, computation-oriented policies dynamically decide whether to execute tasks locally, remotely, or collaboratively. They also allocate Central Processing Unit (CPU) and Graphics Processing Unit (GPU) resources to balance latency and energy consumption [32].
+Conversely, communication-oriented policies jointly manage available radio resources to satisfy diverse QoS requirements in a wireless fading and interference environment [33].
+To harness the complementary strengths of conditional computation and policy learning, recent studies have integrated MoE layers into DRL architectures, with experts specialized for either communication-oriented or computation-oriented scenarios.
+In communication tasks such as spectrum allocation, power control, and user scheduling, MoE provides fine-grained adaptability to dynamic channel conditions while DRL agents learn global coordination strategies [34, 35].
+Similarly, in computation-oriented scenarios, this integrated framework facilitates efficient edge–cloud offloading and resource scheduling by managing diverse workloads under DRL-driven decision-making [36, 37].
+However, most studies address communication and computation separately, limiting adaptability across heterogeneous tasks. This motivates the integration of task-aware expert design with joint computation–communication resource optimization.
+III System Model
+In this section, we introduce the latent LLM reasoning and its distributed architecture as adopted in the MORES framework with the computation and communication system models. We further formulate the resource allocation problem that naturally arises within this framework.
+III-A Latent LLM Reasoning
+LLM reasoning involves performing multi-step inference to transform input information into a final output through intermediate computational steps.
+During these computational steps, the LLM processes and refines its understanding of the input to generate output tokens that align with the intended response.
+However, traditional LLM reasoning typically requires a full forward pass for each reasoning step, resulting in high computational and memory overhead.
+Latent LLM reasoning mitigates this issue by decoupling the reasoning process from the full network evaluation.
+Instead of processing every layer, the model projects the input into a latent space and iteratively refines a hidden state using a lightweight recurrent unit.
+This approach preserves the dynamics of step-by-step reasoning while significantly reducing computation.
+It mirrors the iterative nature of human thinking, where ideas are refined in memory before being verbalized.
+We formalize the process as follows. Let
+(1)
+where
+(2)
+where
+(3)
+where
+III-B Distributed Reasoning
+Traditional LLM reasoning assumes the entire model resides on a single high-performance node, e.g., an A100 GPU, which imposes strict hardware demands and limits deployment flexibility. To enable LLM reasoning on resource-constrained devices, we propose a distributed reasoning framework that offloads several reasoning steps to an edge server while retaining lightweight processing locally. The proposed system model is illustrated in Fig. 2. This design allows low-power devices to handle input encoding and preliminary reasoning while delegating deeper inference to centralized infrastructure.
+As shown in Fig. 3, latent reasoning may exhibit uneven convergence patterns across tokens. Some tokens may converge quickly, while others require deeper iterative refinement. This observation motivates a collaborative setting, where the device performs initial encoding and the server extends the reasoning depth when needed.
+In MORES, the prelude encoder 1.
+III-C Computation Model
+In this section, we present the computation model of the MORES
+framework. A sequence of
+Let each generation round be indexed by
+(4)
+and
+(5)
+In each round [38], given by
+(6)
+where
+III-D Communication Model
+Under the MORES framework, each request involves two communication stages, comprising the uplink transmission of both the latent representation
+The uplink and downlink data rates
+(7)
+(8)
+where
+(9)
+(10)
+To reduce uplink overhead, we introduce a pruning rate
+For request
+(11)
+The corresponding energy consumptions are
+(12)
+Summing across all
+(13)
+(14)
+These equations capture the total communication cost incurred when serving the
+III-E Problem Formulation
+In this section, we model the resource allocation problem that arises under the MORES framework, considering both computation and communication costs in wireless networks. Let
+(15)
+The total energy consumption on the device side for the
+(16)
+From an energy-efficient perspective, the device-side energy constraint is considered as
+(17)
+where
+Considering the reasoning capacity of the server, the total recurrence constraint is imposed to avoid system saturation and guarantee service stability, which is derived as
+(18)
+where
+For each request
+(19)
+where
+This formulation captures the trade-offs between reasoning quality, energy efficiency, and resource availability.
+In (P1),
+IV Semantic MoE-based DRL Algorithm
+In this section, we present our proposed semantic MoE-based DRL algorithm and explain the design of each key component, focusing on the semantic router for task-type classification and the MoE network for expert selection and adaptive reasoning.
+IV-A Deep Reinforcement Learning Solutions
+DRL formulates sequential decision-making as an agent interacting directly with an environment [39]. In response, the environment emits a reward
+State space
+(20)
+where
+Action space
+(21)
+where
+Environment reward
+Given the need to balance exploitation and exploration under hard constraints, we adopt the SAC algorithm to train the agent. SAC learns a stochastic policy that maximizes the expected cumulative reward while encouraging exploration via entropy regularization [40]. It is well-suited for dynamic wireless environments with uncertain channel conditions and variable resource budgets. After offline training, the learned policy can be deployed for real-time decision-making across reasoning tasks.
+The SAC algorithm mainly involves the updates of the actor and critic networks, which are described as follows. The actor is optimized by maximizing the entropy-regularized policy objective
+(22)
+where
+(23)
+with the soft Bellman target given by
+(24)
+where 24),
+IV-B Semantic Router
+To achieve high-fidelity task representation and precise task mapping, the MORES framework incorporates a semantic router [41], which adaptively directs each request by capturing its inherent semantic characteristics.
+Specifically, for each incoming request 4.
+Since different tasks exhibit heterogeneous characteristics in terms of energy usage and accuracy sensitivity, the task information introduced by the semantic router is essential for maximizing system throughput under constrained resources.
+By exploiting task-specific information, the semantic router enables the MORES system to allocate resources more effectively, thereby enhancing both energy efficiency and inference accuracy. In MORES, the semantic router is integrated into the DRL network architecture to differentiate processing strategies across heterogeneous tasks and scenarios.
+This design facilitates optimal resource allocation under varying task requirements and provides the foundation for the subsequent MoE network design.
+IV-C Mixture of Experts Architecture
+To better handle heterogeneous tasks and diverse scenarios, a single backbone network is often insufficient to adapt to these variations. Therefore, MORES adopts a design inspired by the MoE paradigm to enhance representational capacity and reduce negative transfer. Building on conventional MoE architectures [42], MORES introduces multiple expert branches and a shared backbone to capture both specialized and shared knowledge. Unlike conventional soft gating that probabilistically activates experts, our design employs a deterministic gating mechanism to select the experts for each task and scenario. The selected experts are then integrated with the shared expert to produce a fused representation, which is subsequently used to generate the final decision. In the following, we present the detailed formulation of this architecture and some analysis.
+The traditional actor and critic networks in SAC consist of the feature extraction layer
+(25)
+where 5.
+Let
+(26)
+where the weights are learned from the common shared features through the gating network as
+Compared with conventional MoE architectures, our design differs in three key aspects. (1) Expert selection mechanism. In conventional MoE, the expert is chosen dynamically based on the input features provided to the gating network. In contrast, our architecture deterministically selects the expert based on task and scenario information, which provides stable and consistent routing and adapts more effectively to heterogeneous conditions. (2) Incorporation of a shared expert. In conventional MoE, all experts are independent and parallel, without an explicit branch to capture common knowledge. To address this, our design introduces a shared expert that learns task-agnostic representations, which not only complements the task-specific experts but also enhances knowledge transfer across tasks and scenarios. (3) Fine-grained gating for feature fusion. In conventional MoE, gating primarily serves to select and weight experts at a coarse level. However, in our design, the expert is deterministically chosen in advance, so the gating mechanism no longer selects experts but instead operates at a finer granularity by balancing the shared and task-specific features element-wise. This fine-grained feature fusion enables the model to better integrate common knowledge with task-specific representations, thereby improving generalization across heterogeneous tasks and scenarios.
+This proposed architecture provides several key benefits. First, the deterministic task-dependent routing provides stable computational paths, which improves training stability and accelerates convergence in reinforcement learning. Second, by activating only the selected expert during both training and inference, the model reduces gradient interference across tasks and lowers computational overhead, leading to more efficient learning and decision-making. Third, by enabling effective integration of task-specific and shared knowledge, the architecture alleviates negative transfer and enhances generalization to heterogeneous tasks and scenarios. In addition, this modular design allows the architecture to scale flexibly by adding or removing experts as needed, enabling easy adaptation to new tasks and environments. Collectively, these benefits make our architecture particularly suitable for reinforcement learning across heterogeneous tasks and dynamic wireless environments.
+Next, we analyze the computational complexity of the proposed MoE-based architecture. Let
+(27)
+where
+(28)
+When the
+Beyond computational complexity, we further examine the parameter count of the proposed architecture. The feature extraction expert contains
+V Experiments
+In this section, we present empirical insights into the MORES system to demonstrate its necessity and efficiency. The performance of the proposed semantic MoE-based SAC algorithm is then comprehensively evaluated and compared with representative baselines.
+V-A Experimental Setup
+Experimental Dataset.
+The MORES framework is evaluated on the GSM8K [43], MBPP [44], and HellaSwag [45] benchmarks to address numerical, programmatic, and commonsense reasoning, respectively.
+GSM8K comprises 8,792 grade-school math word problems that require sequential arithmetic operations, and has become a standard benchmark for multi-step mathematical reasoning. MBPP consists of 974 Python programming tasks with reference implementations and unit tests, providing a clear measure of code generation accuracy and functional correctness. HellaSwag contains approximately 60K multiple-choice questions derived from everyday activity descriptions, offering a rigorous test of grounded commonsense reasoning. It is worth noting that GSM8K and MBPP are generative tasks, whereas HellaSwag is formulated as a multiple-choice classification task. We built a composite dataset by sampling equally from the three datasets, ensuring that each source was fairly represented.
+Experimental Platform. Our experiments were conducted on a workstation equipped with an NVIDIA A100 GPU (80 GB memory) and an Intel Xeon Platinum 8375C processor (32 cores). The system was running Ubuntu 20.04 LTS and employed PyTorch 2.6, together with CUDA 12.4 and cuDNN 9.1.
+Environment Details. We train a DRL agent to allocate computation and communication resources in the MORES system with the number of requests
+V-B Experimental Analysis
+Fig. 6 illustrates the token-length distributions of GSM8K, MBPP, and HellaSwag, demonstrating the heterogeneity of reasoning tasks in terms of sequence length. First, the three datasets exhibit different degrees of length variability. Specifically, MBPP exhibits the greatest dispersion in token length and GSM8K shows moderate dispersion, whereas HellaSwag is tightly concentrated within a narrow range. Intuitively, a narrower distribution implies more stable sequence lengths and thus simplifies scheduling decisions. In contrast, a wider distribution induces larger length fluctuations, making scheduling decisions more challenging. Second, the average token length also varies across datasets.
+GSM8K has the longest sequences on average, followed by MBPP and HellaSwag. Consequently, tasks with longer sequences generally incur higher computation and transmission energy costs during reasoning. Overall, these results confirm substantial sequence-length heterogeneity across tasks, suggesting that task-dependent scheduling is necessary to support efficient reasoning.
+Fig. 7 and Fig. 8 jointly compare the accuracy trends of GSM8K, MBPP, and HellaSwag under different pruning rates and recurrent steps. For the generative tasks GSM8K and MBPP, two consistent patterns can be observed. First, for fixed recurrent steps, accuracy decreases as the pruning rate increases. Second, for a fixed pruning rate, accuracy improves as the recurrent steps increase, but the gain gradually diminishes and eventually saturates, which is more clearly illustrated in Fig. 8. However, the sensitivity to these factors varies significantly across datasets. In particular, MBPP is more resilient to the pruning rate. At
+To provide an intuitive case-level perspective, Fig. 9 presents a representative GSM8K example evaluated under two pruning rates (7 and Fig. 8, showing that insufficient recurrent steps or aggressive pruning can compromise intermediate reasoning and thereby degrade final answer correctness. This further indicates that recurrent steps and pruning rate should be jointly selected to balance reasoning quality and resource efficiency.
+Fig. 10 and Fig. 11 compare the throughput of the proposed semantic MoE-based SAC and the conventional SAC under different resource constraints.
+Specifically, Fig. 10 evaluates performance with device energy budgets 11 considers 10, increasing the device energy budget results in higher throughput for the proposed method, and the performance gain over the baseline also increases. Specifically, as 11. In particular, as 12 further compares the two schemes across different edge recurrent steps
+Fig. 13 illustrates the expert decision distributions across distinct task and channel conditions.
+Each sub-figure corresponds to a specific task–channel scenario, and the heatmap shows the probability of selecting different combinations of the recurrent steps and the pruning rate. The results indicate that each expert learns a distinct strategy under different task and channel conditions, which can be explained as follows. As indicated in Fig. 7 and Fig. 8, different tasks exhibit distinct sensitivities to the pruning rate and the recurrent steps. Such task-dependent sensitivities are directly reflected in the expert strategies in Fig. 13. Specifically, since GSM8K is more sensitive to the pruning rate, the corresponding experts tend to choose a smaller pruning rate, whereas MBPP and HellaSwag tend to choose a larger pruning rate to reduce communication energy consumption. Meanwhile, GSM8K benefits more from larger recurrent steps, followed by MBPP and then HellaSwag. This is captured by the higher probabilities of selecting larger recurrent steps for GSM8K under the same channel conditions. In addition, for a fixed task, better channel conditions lead experts to prefer larger recurrent steps, allowing the system to exploit higher channel quality for improved throughput.
+Table II compares the average throughput under different routing strategies.
+We compare three settings, including an oracle baseline with ground-truth task types, the proposed semantic router scheme that predicts task types via classification, and a random assignment baseline without task information. The results show that the proposed semantic router achieves throughput close to the oracle baseline, indicating that it can accurately predict task types and effectively approximate oracle-level performance. In contrast, random assignment results in a 5% throughput reduction, demonstrating the importance of exploiting task semantics for expert selection. Moreover, this gain is expected to be more significant as task diversity increases.
+VI Conclusion
+We proposed MORES, an LLM reasoning framework that enables distributed inference-time scaling in wireless edge networks.
+By leveraging recursive latent reasoning, MORES supports natural computation partitioning between edge devices and edge servers, allowing devices to access on-demand reasoning depth under heterogeneous resource constraints.
+To ensure robust long-term performance under dynamic wireless conditions, we formulated a joint computation–communication scheduling problem and solved it through a semantic MoE-based DRL scheme.
+Experimental results demonstrate that the proposed DRL solution effectively handles the heterogeneity of the system, achieving consistent performance gains over representative baselines.
+In future work, we will extend MORES to incorporate multimodal reasoning capabilities and network-economic mechanisms in real-world wireless deployments.
+References
+[1]
+T. Brown, B. Mann, N. Ryder, et al. (2020)
+Language models are few-shot learners.
+In Proc. Adv. Neural Inf. Process. Syst.,
+Vol. 33, pp. 1877–1901.
+Cited by: §I.
+[2]
+A. Singh, A. Fry, A. Perelman, et al. (2026)
+OpenAI GPT-5 system card.
+arXiv preprint arXiv:2601.03267.
+Cited by: §I.
+[3]
+DeepSeek-AI (2026)
+DeepSeek-V4: Towards highly efficient million-token context intelligence.
+Note: [Online]. Available: https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro
+Cited by: §I.
+[4]
+Google (2025)
+A new era of intelligence with Gemini 3.
+Note: [Online]. Available: https://blog.google/products/gemini/gemini-3
+Cited by: §I.
+[5]
+H. Zhou, C. Hu, Y. Yuan, et al. (2024)
+Large language model (LLM) for telecommunications: A comprehensive survey on principles, key techniques, and opportunities.
+IEEE Commun. Surveys Tuts. 27 (3), pp. 1955–2005.
+Cited by: §I.
+[6]
+J. Hoffmann, S. Borgeaud, A. Mensch, et al. (2022)
+An empirical analysis of compute-optimal large language model training.
+In Proc. Adv. Neural Inf. Process. Syst.,
+Vol. 35, pp. 30016–30030.
+Cited by: §I.
+[7]
+C. Snell, J. Lee, K. Xu, and A. Kumar (2024)
+Scaling LLM test-time compute optimally can be more effective than scaling model parameters.
+arXiv preprint arXiv:2408.03314.
+Cited by: §I,
+§II-A.
+[8]
+D. Guo, D. Yang, H. Zhang, J. Song, P. Wang, Q. Zhu, R. Xu, R. Zhang, S. Ma, X. Bi, et al. (2025)
+DeepSeek-R1: Incentivizing reasoning capability in LLMs via reinforcement learning.
+arXiv preprint arXiv:2501.12948.
+Cited by: §I,
+§I.
+[9]
+Qwen Team (2025)
+QwQ-32B: embracing the power of reinforcement learning.
+Note: [Online]. Available: https://qwenlm.github.io/blog/qwq-32b
+Cited by: §I.
+[10]
+A. Jaech, A. Kalai, A. Lerer, et al. (2024)
+OpenAI o1 system card.
+arXiv preprint arXiv:2412.16720.
+Cited by: §I.
+[11]
+J. Geiping, S. McLeish, N. Jain, J. Kirchenbauer, S. Singh, B. Bartoldson, B. Kailkhura, A. Bhatele, and T. Goldstein (2026)
+Scaling up test-time compute with latent reasoning: A recurrent depth approach.
+In Proc. Adv. Neural Inf. Process. Syst.,
+Vol. 38, pp. 41340–41391.
+Cited by: §I,
+§II-A.
+[12]
+R. Zhu, T. Peng, T. Cheng, et al. (2025)
+A survey on latent reasoning.
+arXiv preprint arXiv:2507.06203.
+Cited by: §I.
+[13]
+C. Hsieh, C. Li, C. Yeh, H. Nakhost, Y. Fujii, A. Ratner, R. Krishna, C. Lee, and T. Pfister (2023)
+Distilling step-by-step! Outperforming larger language models with less training data and smaller model sizes.
+In Proc. Findings Assoc. Comput. Linguist.,
+pp. 8003–8017.
+Cited by: §I,
+§II-A.
+[14]
+J. Wei, X. Wang, D. Schuurmans, M. Bosma, F. Xia, E. Chi, Q. V. Le, D. Zhou, et al. (2022)
+Chain-of-thought prompting elicits reasoning in large language models.
+In Proc. Adv. Neural Inf. Process. Syst.,
+Vol. 35, pp. 24824–24837.
+Cited by: §II-A.
+[15]
+T. Kojima, S. S. Gu, M. Reid, Y. Matsuo, and Y. Iwasawa (2022)
+Large language models are zero-shot reasoners.
+In Proc. Adv. Neural Inf. Process. Syst.,
+Vol. 35, pp. 22199–22213.
+Cited by: §II-A.
+[16]
+K. Jin, Y. Wang, L. Santos, T. Fang, X. Yang, S. K. Im, and H. G. Oliveira (2025)
+Reasoning or not? A comprehensive evaluation of reasoning LLMs for dialogue summarization.
+Expert Syst. Appl., pp. 129831.
+Cited by: §II-A.
+[17]
+Y. Deng, K. Prasad, R. Fernandez, P. Smolensky, V. Chaudhary, and S. Shieber (2023)
+Implicit chain of thought reasoning via knowledge distillation.
+arXiv preprint arXiv:2311.01460.
+Cited by: §II-A.
+[18]
+S. Hao, S. Sukhbaatar, D. Su, X. Li, Z. Hu, J. Weston, and Y. Tian (2024)
+Training large language models to reason in a continuous latent space.
+arXiv preprint arXiv:2412.06769.
+Cited by: §II-A.
+[19]
+Y. Mao, C. You, J. Zhang, K. Huang, and K. B. Letaief (2017)
+A survey on mobile edge computing: The communication perspective.
+IEEE Commun. Surveys Tuts. 19 (4), pp. 2322–2358.
+Cited by: §II-B.
+[20]
+T. Che, J. Liu, Y. Zhou, J. Ren, J. Zhou, V. Sheng, H. Dai, and D. Dou (2023)
+Federated learning of large language models with parameter-efficient prompt tuning and adaptive optimization.
+In Proc. Conf. Empirical Methods Nat. Lang. Process.,
+pp. 7871–7888.
+Cited by: §II-B.
+[21]
+R. Ye, W. Wang, J. Chai, D. Li, Z. Li, Y. Xu, Y. Du, Y. Wang, and S. Chen (2024)
+OpenFedLLM: training large language models on decentralized private data via federated learning.
+In Proc. ACM SIGKDD Int. Conf. Knowl. Discovery Data Mining,
+pp. 6137–6147.
+Cited by: §II-B.
+[22]
+S. Zhang, G. Cheng, Z. Li, and W. Wu (2024)
+SplitLLM: Hierarchical split learning for large language models over wireless network.
+In Proc. IEEE Global Commun. Conf. Workshops,
+pp. 1–6.
+Cited by: §II-B.
+[23]
+Z. Lin, X. Hu, Y. Zhang, Z. Chen, Z. Fang, X. Chen, A. Li, P. Vepakomma, and Y. Gao (2024)
+SplitLoRA: A split parameter-efficient fine-tuning framework for large language models.
+arXiv preprint arXiv:2407.00952.
+Cited by: §II-B.
+[24]
+K. Zhao, Z. Yang, C. Huang, X. Chen, and Z. Zhang (2024)
+FedsLLM: Federated split learning for large language models over communication networks.
+In Proc. Int. Conf. Ubiquitous Commun.,
+pp. 438–443.
+Cited by: §II-B.
+[25]
+M. Zhang, X. Shen, J. Cao, Z. Cui, and S. Jiang (2024)
+EdgeShard: Efficient LLM inference via collaborative edge computing.
+IEEE Internet Things J. 12 (10), pp. 13119–13131.
+Cited by: §II-B.
+[26]
+H. Jin and Y. Wu (2025)
+CE-CoLLM: Efficient and adaptive large language models through cloud-edge collaboration.
+In Proc. IEEE Int. Conf. Web Services,
+pp. 316–323.
+Cited by: §II-B.
+[27]
+M. Hosseinzadeh and H. Khamfroush (2025)
+DILEMMA: Joint LLM quantization and distributed LLM inference over edge computing systems.
+arXiv preprint arXiv:2503.01704.
+Cited by: §II-B.
+[28]
+Z. Lyu, M. Xiao, J. Xu, M. Skoglund, and M. Di Renzo (2025)
+The larger the merrier? Efficient large AI model inference in wireless edge networks.
+IEEE J. Sel. Areas Commun..
+Cited by: §II-B.
+[29]
+Q. Song, S. Jing, S. Zhang, S. Zhang, and C. Huang (2025)
+Mixture-of-experts for distributed edge computing with channel-aware gating function.
+In Proc. IEEE Int. Conf. Commun. Workshops,
+pp. 1353–1358.
+Cited by: §II-C.
+[30]
+H. Li and L. Duan (2025)
+Theory of mixture-of-experts for mobile edge computing.
+In Proc. IEEE INFOCOM,
+pp. 1–10.
+Cited by: §II-C.
+[31]
+N. Xue, Y. Sun, Z. Chen, M. Tao, X. Xu, L. Qian, S. Cui, W. Zhang, and P. Zhang (2025)
+WDMoE: Wireless distributed mixture of experts for large language models.
+IEEE Trans. Wireless Commun..
+Cited by: §II-C.
+[32]
+S. Bi, L. Huang, H. Wang, and Y. A. Zhang (2021)
+Lyapunov-guided deep reinforcement learning for Stable online computation offloading in mobile-edge computing networks.
+IEEE Trans. Wireless Commun. 20 (11), pp. 7519–7537.
+Cited by: §II-C.
+[33]
+J. Yan, S. Bi, and Y. J. A. Zhang (2020)
+Offloading and resource allocation with general task graph in mobile edge computing: A deep reinforcement learning approach.
+IEEE Trans. Wireless Commun. 19 (8), pp. 5404–5419.
+Cited by: §II-C.
+[34]
+Z. Liu, X. Wang, C. Feng, X. Sun, W. Zhan, and X. Chen (2025)
+Meta-reinforcement learning with mixture of experts for generalizable multi access in heterogeneous wireless networks.
+IEEE Trans. Commun. 74, pp. 870–885.
+Cited by: §II-C.
+[35]
+H. Du, G. Liu, Y. Lin, D. Niyato, J. Kang, Z. Xiong, and D. I. Kim (2024)
+Mixture of experts for network optimization: A large language model-enabled approach.
+arXiv preprint arXiv:2402.09756.
+Cited by: §II-C.
+[36]
+T. Willi, J. Obando-Ceron, J. Foerster, K. Dziugaite, and P. S. Castro (2024)
+Mixture of experts in a mixture of RL settings.
+arXiv preprint arXiv:2406.18420.
+Cited by: §II-C.
+[37]
+J. Wang, H. Du, D. Niyato, J. Kang, Z. Xiong, D. I. Kim, and K. B. Letaief (2024)
+Toward scalable generative AI via mixture of experts in mobile edge networks.
+IEEE Wireless Commun..
+Cited by: §II-C.
+[38]
+G. Yu, J. S. Jeong, G. Kim, S. Kim, and B. Chun (2022)
+Orca: A distributed serving system for Transformer-based generative models.
+In Proc. USENIX OSDI,
+pp. 521–538.
+Cited by: §III-C.
+[39]
+R. S. Sutton and A. G. Barto (1998)
+Reinforcement learning: an introduction.
+MIT press Cambridge.
+Cited by: §IV-A.
+[40]
+T. Haarnoja, A. Zhou, P. Abbeel, and S. Levine (2018)
+Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor.
+In Proc. Int. Conf. Mach. Learn. (ICML),
+pp. 1861–1870.
+Cited by: §IV-A.
+[41]
+D. M. Manias, A. Chouman, and A. Shami (2024)
+Semantic routing for enhanced performance of LLM-assisted intent-based 5G core network management and orchestration.
+In Proc. IEEE Global Commun. Conf. (GLOBECOM),
+pp. 2924–2929.
+Cited by: §IV-B.
+[42]
+N. Shazeer, A. Mirhoseini, K. Maziarz, A. Davis, Q. Le, G. Hinton, and J. Dean (2017)
+Outrageously large neural networks: the sparsely-gated mixture-of-experts layer.
+arXiv preprint arXiv:1701.06538.
+Cited by: §IV-C.
+[43]
+K. Cobbe, V. Kosaraju, M. Bavarian, M. Chen, H. Jun, L. Kaiser, M. Plappert, J. Tworek, J. Hilton, R. Nakano, C. Hesse, and J. Schulman (2021)
+Training verifiers to solve math word problems.
+arXiv preprint arXiv:2110.14168.
+Cited by: §V-A.
+[44]
+J. Austin, A. Odena, M. Nye, M. Bosma, H. Michalewski, D. Dohan, E. Jiang, C. Cai, M. Terry, Q. Le, et al. (2021)
+Program synthesis with large language models.
+arXiv preprint arXiv:2108.07732.
+Cited by: §V-A.
+[45]
+R. Zellers, A. Holtzman, Y. Bisk, A. Farhadi, and Y. Choi (2019)
+HellaSwag: Can a machine really finish your sentence?.
+In Proc. ACL,
+pp. 4791–4800.
+Cited by: §V-A.

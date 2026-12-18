@@ -1,0 +1,1470 @@
+PACE: Perceived-Latency-Aware Cascading Service Routing and Filler Control for QoE-Efficient Retrieval-Augmented Dialogue Serving
+Lin Huang1,6,7,
+Yujuan Tan21,
+Weisheng Li3,
+Lixiang Zeng4,
+Kun Yang5,
+Yongzong Wang6,
+Suihan Xiao7
+Affiliation:
+Affiliation: 1Chongqing University. No. 55, University Town South Road, Gaoxin District, Chongqing, 401331, China
+Affiliation:
+Affiliation: 2National University of Defense Technology. No.1, Fuyuan Road, Kaifu District, Changsha, Hunan, 410073, China
+Affiliation:
+Affiliation: 3Chongqing University of Posts and Telecommunications. No.2, Chongwen Road, Nan’an District, Chongqing, 400065, China
+Affiliation:
+Affiliation: 4University of Toronto Mississauga. 3359 Mississauga Road, Mississauga, Ontario, L5L 1C6, Canada.
+Affiliation:
+Affiliation: 5Chongqing Huayuan Zhixin Technology Co., Ltd. No.216 Xinhua Road, Jiefangbei Subdistrict, Yuzhong District, Chongqing, 400010‌, China.
+Affiliation:
+Affiliation: 6Inspur Yunzhou Industrial Internet Co., Ltd. No.1036 Langchao Road, Lixia District, Jinan, Shandong, 250101, China.
+Affiliation:
+Affiliation: 7Guoqi Zhimo (Chongqing) Technology Co., Ltd. 5th Floor, Building B15, Xiantao Data Valley, Yubei District, Chongqing, 401122, China.
+Affiliation:
+Affiliation: 1Corresponding Author: Yujuan Tan. Email: tanyujuan@gmail.com
+Affiliation:
+Affiliation: Contributing authors: h72001346@163.com, liws@cqupt.edu.cn, lixiangz777@gmail.com, yangkun@huayuanzhihe.com, wangyongzong@inspur.com, xiaosuihan@inspur.com
+Affiliation:
+Abstract
+As large language model (LLM) dialogue applications are delivered as networked services, quality of experience (QoE) becomes the binding
+service-level concern, ahead of raw throughput: the delay before the user sees the first substantive reply, not the total generation time, largely determines whether the conversation continues. Existing serving optimizations address this setting piecemeal. Cascaded routing targets cost, semantic caching targets hit rate, and adaptive retrieval targets quality; no prior system jointly controls which answer source composes the response and what occupies the user’s waiting window. We present PACE, a framework for retrieval-augmented dialogue serving that formalizes Perceived Time-to-First-Response (PTFR) as an explicit QoE objective and minimizes it under quality and cost constraints. PACE is deployed on a humanoid-robot sales service in automotive retail and combines three coordinated mechanisms: a load-adaptive cascading router that modulates semantic-cache and retrieval direct-return thresholds from an online load index; a joint path–filler controller that decides whether to launch a small filler model and sets a latency-aware waiting budget;
+and volatility-aware cache admission with short time-to-live bounds on time-sensitive queries. Across 75,000 instrumented requests on three
+CarQA benchmarks, the cascade halves the pure-LLM PTFR at the 95th percentile (P95) under static thresholds (0.29 vs. 0.53 s at never worse than the hand-tuned production baseline it replaces: exactly equal to it in stationary regimes, with exposure after a regime change bounded by one hold period. To our knowledge this is the first quantification of filler–answer conflict risk in deployed dialogue services.
+Index Terms: Services computing; quality of experience; QoS-aware service routing; LLM serving; service composition; semantic caching; perceived latency; retrieval-augmented generation
+I Introduction
+Large language model (LLM) dialogue applications are increasingly
+consumed as networked services: chat endpoints, messaging-platform
+assistants, embodied agent interfaces. This delivery model changes what
+“performance” means. Classical service computing composes service
+components under end-to-end QoS constraints
+[41, 40]; the corresponding management problem
+for LLM serving has only begun to be posed
+[38, 23]. What distinguishes conversational
+services is that the binding service-level quantity is quality of
+experience (QoE): the delay before the user sees the first substantive
+reply, not the total generation time, largely determines whether the
+conversation continues. Yet the LLM serving literature has overwhelmingly
+optimized other objectives: tokens per second, throughput, dollar cost,
+or cache hit rate.
+The service we study is deployed and makes the QoE stakes concrete: a
+humanoid sales robot on an automotive showroom floor handles dozens of
+customer conversations per hour, and each unanswered second is a second
+in which the customer faces a physically present agent that appears to
+have frozen. On a showroom floor, that reads as a malfunction. Human
+sales practice reflects the underlying psychology:
+agents open replies with a short acknowledgment precisely because
+customers tolerate a short wait for a substantive answer far better than
+silence. Human–robot interaction (HRI) research confirms the same
+effect for embodied agents, where preference for response time peaks
+near one second and fillers are an effective delaying strategy
+[31, 6, 1]. The
+same one-second regime governs any interactive dialogue service on a
+messaging channel, robot or otherwise, so the mechanisms we develop are
+properties of the serving stack, not of the embodiment.
+We study that serving stack as a service-composition problem. The
+deployed system is a retrieval-augmented generation (RAG) service:
+knowledge retrieval plus a cloud-hosted LLM, orchestrated under tight
+compute and network budgets, rendering replies as discrete messages.
+Every property we measure (first-token times, cache behavior, routing
+decisions) is a property of this serving stack, so the results
+transfer to any channel the service exposes. We ask: how should
+the system decide which answer source composes the response and what
+the user sees while waiting, such that the perceived time to the first
+substantive response (PTFR) is minimized subject to quality and cost
+constraints? PTFR is the QoE counterpart, at the dialogue-service
+level, of the QoE metrics Andes defines for LLM text streaming
+[24] and of the service-level objective (SLO)-style bounds that distributed LLM
+serving enforces at cluster level [23].
+The natural architecture for low PTFR is a cascade: a semantic cache
+(L0) answers in near-zero time but risks stale or near-miss answers; a
+high-confidence retrieval direct return (L1) answers in 0.2–0.5 s but
+inherits retrieval noise; full LLM generation (L2) yields the highest
+quality at 1–4 s first-token latency and the highest cost. A second,
+orthogonal lever exists: while L2 computes, a small filler model can
+emit a short social acknowledgment that occupies the dialogue panel, so
+the perceived first response arrives at a few hundred
+milliseconds. Each lever has been studied in isolation; not jointly,
+and not with perceived latency as the objective.
+Five research communities have converged on the components of this problem
+without covering its intersection (Table I). QoS-aware
+service composition selects components under end-to-end constraints
+[41, 40]; its LLM-era instantiations optimize
+cloud-edge routing [38] or SLO-constrained cluster
+scheduling [23]. Both manage objective
+latency, not the user-perceived first-response experience. Cascade-routing
+systems [8, 2] reduce cost, not
+perceived latency. Semantic caching
+[4, 30, 18] raises hit
+rates but is oblivious to user-facing delay; freshness-aware caches
+[9, 25] react to
+knowledge-base changes, not query volatility. Adaptive RAG
+[16, 3, 36] decides
+whether and how to retrieve, but only within a single LLM path.
+Closest to our filler mechanism, ConvFill [33]
+hides a frontier reasoner’s latency behind a small speech model in
+voice, and human–AI interaction (HAI) studies show fillers improve perceived response time
+[6]. ConvFill, however, fuses filler speech
+with the answer, does not consider routing, and does not quantify the
+filler–answer conflict risk.
+This paper presents PACE (Perceived-lAtency-aware Cascading sErvice
+routing and filler control), a serving framework for RAG-based dialogue
+services, with four contributions:
+•
+C1. PTFR formalization and full-path instrumentation. We
+define PTFR as the time to the first informative token, separate
+it from the filler first-frame time, and give the decomposition
+•
+C2. Load-adaptive cascading router. An online controller
+combines an exponentially weighted moving average (EWMA) of LLM
+time-to-first-token (TTFT) and the arrival rate into a
+load index [30] or
+queueing-model cache adjustment [18], PACE coordinates
+two thresholds across heterogeneous answer sources,
+requires no training data, and shares its load state with the filler
+controller. A steady-state gate (the adaptive kill switch) pins
+the thresholds at the deployed operating point whenever load is
+stationary, so the controller coincides with the hand-tuned
+configuration it replaces in stationary regimes and trails it for at
+most one hold period after a regime change
+(Proposition 7).
+•
+C3. Joint path–filler controller. Whether to emit a
+filler and how long to wait is decided jointly with the predicted path:
+when the recent fraction of instant paths implies
+filler–answer conflict rate as a new
+safety metric for filler deployment.
+•
+C4. Volatility-aware cache admission. A lightweight
+lexical prior classifies queries as volatile (price, promotion,
+inventory) or stable; volatile entries carry a short time-to-live (TTL) or are
+denied. The contribution is not the TTL knob but the first explicit
+treatment of the freshness–hit trade-off in cascaded LLM serving, tied
+to C3: a stale volatile hit paired with a filler is the user-visible
+failure mode that motivates the admission rule. Unlike
+change-triggered invalidation
+[9, 25], the query-side prior
+needs no change-detection infrastructure and composes with it.
+PACE runs in a real humanoid-robot sales deployment (automotive retail)
+behind an OpenAI-compatible streaming endpoint, with ablation switches
+exposed at the environment and per-request level, so every experimental
+arm runs on the same code path.
+II Related Work
+II-A QoS-aware service composition and LLM service management
+Services computing has a long tradition of managing composed services
+under QoS constraints [41, 40]. PACE inherits
+this framing at a new layer: the “components” are heterogeneous
+answer sources, composition is decided per request under an explicit
+QoE objective, and the constraint pair is answer quality and token
+cost. The closest published systems manage the objective latency
+of LLM serving: VELO caches LLM request results at the network edge
+and formulates the cloud-versus-edge decision as a Markov decision process (MDP) solved with
+multi-agent reinforcement learning [38]; Planck optimizes
+distributed LLM serving in GPU clusters with progressive SLO
+allocation, cutting 99th-percentile tail latency [23]; Andes defines
+quality-of-experience for LLM text streaming and schedules GPU time to
+shape token-delivery timelines [24]. PACE differs along
+one axis: its objective is the user-perceived first substantive
+response, its composition spans heterogeneous answer sources rather
+than replicas or stages of one engine, and it jointly controls what the
+user sees while waiting. Our contribution to this line is the
+demonstration that perceived-latency-oriented, load-coupled threshold
+control composes naturally with this machinery: VELO-style edge caching
+could sit behind our L0, and Planck-style SLO scheduling beneath our
+L2.
+II-B LLM serving and cascaded routing
+Serving research has attacked generation latency through kernel- and
+scheduler-level means: IO-aware attention [10],
+paged key–value (KV) cache management [19], iteration-level
+scheduling [39], disaggregated prefill/decoding
+[44], streaming attention
+[35], and speculative decoding
+[21]. These reduce first-token and generation
+times but do not decide which generation mechanism a request
+uses. Cascaded routing does: FrugalGPT chains small model, retrieval,
+and large model and stops at the cheapest passing stage
+[8]; AutoMix routes via few-shot
+self-verification [2]; RouteLLM learns a
+router from preference data [28]; HybridLLM frames
+routing as quality-aware query assignment [12]. All
+four optimize monetary cost at a target quality; none models
+user-perceived delay, arrival-rate dynamics, or the conversational
+waiting window. In PACE the cascade is three heterogeneous answer
+sources and the router’s objective is PTFR under quality and cost
+constraints, with thresholds that adapt to measured load.
+II-C Semantic caching
+GPTCache demonstrated embedding-similarity caching for near-duplicate
+queries [4], but its static threshold forces a
+single operating point. vCache learns embedding-specific thresholds
+online and attaches user-defined error-rate guarantees
+[30], and SISO adds centroid-based caching
+with load-dependent threshold adjustment [18]. Both
+target answer correctness. Latency enters only indirectly,
+through hit rates.
+Our router differs in objective (PTFR), in signal (TTFT and arrival
+rate, not correctness posteriors), and in coupling: the same
+load index moves both thresholds and feeds the filler controller. On
+freshness, CacheSense invalidates entries by detecting document-level
+knowledge-base changes [9] and FreshCache models
+staleness risk of open-web evidence [25];
+both assume the data source can be monitored. PACE’s
+volatility prior is query-side, training-free, and composes with
+source-side invalidation; time-aware QA
+[42, 34] addresses what a model
+should know as facts change, whereas PACE addresses when a previously
+correct cached answer may still be served.
+II-D Adaptive retrieval-augmented generation
+RAG grounds generation in retrieved documents
+[22, 17, 5, 29, 13].
+Adaptive-RAG routes queries to no-, single-, or multi-step retrieval by
+predicted complexity [16]; Self-RAG learns to
+reflect on retrieval necessity [3]; CRAG triggers
+corrective retrieval [36]. This line optimizes quality
+and retrieval cost within a pipeline whose final stage is always an
+LLM. PACE instead admits an instant answer source (retrieval
+direct return) and a zeroth (semantic cache), and treats the retrieval
+score threshold as a load-dependent control variable, so the quality
+and latency mechanisms interact: loosening
+II-E Perceived latency and conversational fillers
+Human–computer interaction (HCI) research has long treated sub-second response as the boundary of
+conversational flow
+[26, 27, 32].
+In HRI, Shiwa et al. [31] found preference for a
+communication robot’s response time peaks near one second and proposed
+fillers as a delaying strategy; ERICA and attentive-listening
+humanoids rely on backchannels and fillers to smooth turn-switches
+[15, 20]. For virtual agents,
+Boukaram et al. [6] showed on 360 participants that
+contextualized fillers improve perceived response time, with analogous
+effects in crowd-powered systems [1]. ConvFill is
+the nearest system work: a small on-device Talker starts speaking
+immediately and weaves in knowledge from a frontier Reasoner,
+sustaining millisecond first response in voice at a 6.3% accuracy gap
+[33]. Three differences motivate our work. In modality, a dialogue
+panel renders each reply as a discrete message, so a filler is a
+separate visible utterance whose adjacency to the answer is
+conspicuous. In control, ConvFill’s talker always speaks,
+whereas PACE decides whether to speak and how long to wait, jointly
+with routing. And in risk, a text filler that leaks a fact can
+conflict with the eventual answer; we formalize and measure this rate,
+which prior work does not report. No prior system co-designs routing
+and fillers for deployed dialogue services; a pre-registered
+user-study protocol is future work
+(§V).
+III The PACE Framework
+III-A Problem formulation
+Requests arrive as a stream informative first response time is
+(1)
+where
+When the L2 path is taken, a filler may occupy the dialogue panel first. Let
+(2)
+and we say the filler covers the waiting window when
+(3)
+with the filler’s launch time bounded by its waiting budget,
+The serving objective is the constrained program
+(4)
+where quality–delay–cost trade-off, not pure
+latency minimization: setting online sequential
+policy rather than an offline-tuned static configuration. This is precisely the failure mode we
+observed in the original production system: thresholds fixed at deployment
+time were appropriate for one traffic regime only.
+The objective is also not separable across the two decision
+families, which is why we treat routing and filling as one controller.
+Because and the filler opportunity. As a worked example:
+with III-D
+switches the filler off in the second regime, consuming routing state
+(the instant-path prior) as its input. The two mechanisms thus form a
+feedback loop through shared state, which the ablations of
+Section IV-E decompose.
+We do not claim a closed-form solution to (4). PACE
+instantiates a deployable heuristic policy with explicit structure:
+Section III-F shows each rule is the first-order optimal
+policy of a stated stylized model, together with stability guarantees
+for the online estimates; the remaining approximation error is
+characterized empirically through load sweeps and switch-level
+ablations. This engineering-first stance follows the serving
+literature [19, 18].
+III-B System architecture
+Figure 1 shows the request pipeline and
+Figure 2 the per-path timing anatomy of a single
+request. On arrival, the router
+observes the event (arrival timestamp) and produces the current thresholds
+III-E) is replayed in small chunks that mimic
+streaming. The filler, if launched, is cancelled. A retrieval passage
+whose top score meets III-G).
+The execution model has two properties worth highlighting. The filler
+is speculative: launched before the routing outcome is known and
+cancelled if an instant path answers, so it never delays an instant
+answer. And the pipeline is single-embed: one embedding shared by cache
+lookup and retrieval search (skipped entirely on L0 hits), so
+A complete notation table with deployed default values is provided in
+Section S1 of the supplementary material.
+III-C Load-adaptive cascading router
+The router maintains two online signals. After every L2 completion, the
+observed TTFT updates an exponentially weighted moving average,
+(5)
+with
+(6)
+The 0.7/0.3 weighting reflects that TTFT degradation is the dominant
+perceived-latency signal (it rises with queueing and upstream
+contention before the router observes arrival spikes), whereas the
+rate is a leading indicator of bursts. The thresholds then follow the
+affine adjustment law
+(7)
+(8)
+with
+Three properties are worth stating. The thresholds stay within
+operator-chosen intervals, so the controller cannot push the system
+outside its certified quality envelope. With [30], no
+parameters are fitted offline, so it transfers to a new domain or
+embedding model without a calibration corpus;
+Section III-F shows the affine law is first-order optimal
+under a stylized quality–latency model.
+One endogeneity deserves explicit treatment: the TTFT signal is
+updated only by L2 completions, so if loosened thresholds shift traffic
+onto L0/L1, the EWMA stops receiving samples. Three features blunt
+this effect. The arrival-rate component counts every request
+regardless of path. Even under loose thresholds, misses still fall
+through to L2, so the EWMA keeps a floor of observations. And if
+starvation does occur, the index errs toward the last observed regime:
+a freeze, not a limit cycle. We treat this coupling as a known
+property of the signal design, and the load-index and per-path-count
+trajectories are logged in full, so each sweep can be audited for
+starvation-induced freezes (Section IV-D).
+Steady-state gating: the adaptive kill switch
+The affine law and the static operating point invite a simple
+composition: run adaptively while the regime is changing, and sit on
+the static point while it is not. PACE realizes this as a gate
+static): both thresholds pin at the deployed operating point
+(IV-B, while the filler controller and
+volatility admission are unaffected. Cold start begins in
+adaptive mode. The trigger thresholds sit far above measured
+stationary jitter (trailing-window rate CV IV-F), so the gate does not chatter.
+Thread-safety is a single lock; threshold computation is O(1) per
+request, adding no measurable overhead relative to the embedding call
+that dominates
+III-D Joint path–filler controller
+The filler controller decides (a) whether to launch the small filler model
+at all, and (b) the waiting budget
+Launch decision
+The router maintains the fraction of instant
+paths (L0 or L1) among the last
+(9)
+This is deliberately a memoryless prior over recent traffic, not a
+per-query classifier: it captures the burst structure of sales
+conversations, costs nothing to compute, and stays valid under query
+drift.
+Budget
+The original production system waited a fixed
+(10)
+with
+Filler–answer conflict risk
+A text filler is a visible
+message, and a risky one: if it asserts a fact the subsequent answer
+contradicts (an anticipation), the agent appears unreliable in
+a sales context. We constrain the generator on two sides. Prompt-side
+rules forbid facts of any kind and “let me check” phrasings; an
+output filter rejects candidates longer than 30 characters or
+containing search-announcing tokens. The conflict rate, i.e., the
+fraction of filler-showing turns in which the filler and final answer
+disagree on any fact (judged blinded; Section IV-C), is
+reported alongside latency and quality. Prior filler studies do not
+report this anticipation-risk quantity.
+III-E Volatility-aware cache admission
+Semantic caches answer from history, but a subset of sales queries is
+time-sensitive by nature: prices, promotions, inventory, and
+“today”-type questions whose ground truth changes on hourly-to-daily
+scales. A similarity threshold cannot distinguish “what is the warranty
+policy” (stable) from “what discounts are available today”
+(volatile), so a cache tuned for latency will happily serve yesterday’s
+discount.
+PACE classifies each query at write time with a lexical prior (a
+regular expression over volatility-indicative tokens) assigning
+(11)
+with the default volatile TTL [9] and decay-model freshness gates
+[25] offer none of these properties; our
+price is coarser granularity. The mechanisms compose: when
+source-change events are available, they invalidate; when they are
+not, the query-side prior bounds the damage of serving stale answers.
+Two generality notes. The lexicon is one instantiation
+of a narrow interface: any classifier
+11), so the mechanism is domain-independent and only the
+classifier is domain-specific. The bound of
+Proposition 6 also degrades gracefully under misclassification:
+stable queries mislabeled volatile pay only extra regeneration, so
+classifiers should be tuned for high recall on the volatile class;
+Section IV-H stress-tests exactly this property by
+running the automotive lexicon unchanged on open-domain queries.
+III-F Formal properties of the heuristic rules
+Each PACE rule is heuristic in parameterization but not arbitrary: it
+is the first-order optimal policy of an explicit stylized model, and
+each online estimator admits a stability statement. Throughout, let
+Proposition 1 (Monotone loosening is optimal).
+If
+Proposition 2 (The affine law is first-order
+optimal).
+Under the assumptions of Proposition 1, the optimal
+schedule around a calibrated operating point 7)–(8) is exactly this first-order
+policy, with endpoints calibrated in the two limiting regimes
+(
+Proposition 3 (Load-index weights).
+If 1 are preserved; only the transient mapping
+shifts.
+Proposition 4 (Stability of the online
+estimates).
+(i) The EWMA (5) is a contraction: initialization error
+decays as 6) is bounded-input bounded-output, so
+threshold chatter is bounded and the clipped memoryless law cannot
+oscillate autonomously.
+Proposition 5 (Filler launch is a Bayes threshold
+rule).
+With loss 9) is Bayes-optimal for the cost ratio
+IV-E) is its predicted behavior in an
+instant-path-dominated stream.
+Proposition 6 (TTL admission gives a controllable staleness
+bound).
+If knowledge-change events for a volatile class arrive at rate
+Proposition 7 (Gate equivalence in stationary
+regimes).
+If the arrival process is stationary over a stretch longer than the
+hold period and no trigger fires, the gated router is
+path-identical to the PACE-static: the stationary-regime latency
+distribution of gated PACE equals that of the static operating
+point, its steady-state regret relative to any hand-tuned static
+configuration is zero, and the residual exposure to a regime change is
+bounded by the detection-plus-hold lag of at most
+Two remarks bound the scope. These are local (first-order) and
+finite-sample statements, not global regret bounds; replacing the
+affine law with a learned controller admitting such bounds is future
+work. The calibrated constants (threshold intervals, the
+III-G Implementation
+PACE is implemented as a FastAPI service exposing an
+OpenAI-compatible /v1/chat/completions endpoint, so the
+dialogue manager needs only a base-URL change. The L2 model is a
+DeepSeek chat model [11] with
+chain-of-thought disabled (a measured 2[37] capped at 20 output tokens. Retrieval runs on
+Qdrant with cosine similarity over a 1024-dimensional embedding model
+[7], wrapped in a 2.5 s timeout and a 60 s circuit
+breaker failing over to L2. The semantic cache (2,000 entries,
+frequency-aware eviction) is persisted atomically by a background
+writer. Instrumentation writes one JSON object per request (path,
+per-stage latencies, routing and filler decisions, PTFR, volatility
+class, arm labels), with live /metrics and
+/controller/state endpoints. The arm selectors can be set
+per request in the payload, letting state-local contrasts interleave
+in one process while state-bearing arms run in dedicated passes; the
+static-threshold arm reproduces the original production system
+exactly, serving as the deployed-baseline arm. All keys are read
+from environment variables.
+IV Experimental Design
+All quantitative entries below are computed from the logged
+trajectories of a single measurement campaign (75,000 instrumented
+requests across ten arms), with every protocol decision fixed
+independently of its outcomes; a separate 6,000-request DuReader
+campaign reuses the same harness and frozen configuration.
+IV-A Datasets
+We construct three CarQA benchmarks from the production conversation
+corpus of the deployed robot, extended and rewritten with a
+GPT-4-class model and human-checked on a 10% sample, plus
+one cross-domain transfer check (Table II):
+CarQA-3k (1,810 QA pairs; vehicle parameters, purchase
+process, financing, after-sales; 905 seeds plus 905
+paraphrase-derived variants), CarQA-Para ([30]), CarQA-Volatile
+(price/promotion/inventory subset with scripted price-change events at
+controlled intervals, isolating stale-answer behavior), and
+DuReader-3k (3,000 dev questions
+[14] re-embedded into the same store, nothing
+re-tuned). Construction follows a fixed pipeline: seeds are expanded
+into self-contained questions with verifiable reference answers,
+deduplicated at 0.95 cosine, paraphrases are filtered to preserve
+answer equivalence, and the volatile subset’s scripted events alter
+only the time-sensitive fact. No personally identifiable information
+appears in any released artifact.
+IV-B Baselines and ablation arms
+Five systems are compared end-to-end (Table III):
+Pure LLM (direct DeepSeek answers; quality reference and
+latency upper bound), Standard RAG (retrieval + LLM for every
+query; isolates the value of the cascade), GPTCache
+[4] (static 0.95 threshold ahead of standard
+RAG, deployed with the same embedding model, capacity, and eviction
+as PACE’s L0, so the contrast isolates threshold adaptivity),
+PACE-static (the deployed operating point: gate permanently
+closed, fixed PACE-full (adaptive router + adaptive
+filler + volatility admission). Ablations switch one mechanism at a
+time, mapping one-to-one onto code switches: A1 static vs. adaptive thresholds; A2 filler off / fixed / adaptive;
+A3 volatility on / off; A4 L1 removal (cascade
+depth). State-local contrasts (A2) run interleaved in one process on
+identical traffic; state-bearing arms run as sequential passes with
+cache and router state reset to a fixed snapshot, preventing
+cross-contamination of hit rates and load indices. One family is
+discussed rather than run: FrugalGPT-style model-tier cascades
+[8, 2] select among
+homogeneous LLM tiers rather than heterogeneous answer sources, so
+running them would conflate two orthogonal axes; the pure-LLM and
+standard-RAG arms already bracket their achievable latency range.
+IV-C Metrics
+Latency
+We report PTFR (Eq. (1)) at
+P50/P95/P99 (the 50th, 95th, and 99th percentiles), filler
+first-frame time, perceived latency PL
+(Eq. (2)) at P50/P95, and total completion time.
+All of these come from the per-request trajectories; none requires
+offline reconstruction. PTFR is assumption-free. PL’s IV recomputes every headline comparison under
+[31, 6]; what they do not pin
+down is the magnitude, which is what
+Quality
+Answer quality is scored by an LLM-as-judge
+protocol [43] on a fixed rubric. Three hundred
+items were double-blind human-scored for calibration. Three controls
+target known judge biases: a judge drawn from a different model family
+than any system under test, system-blind inputs with randomized
+presentation order, and a rubric anchored with worked examples. Cache
+error rate is the fraction of cache-served answers judged incorrect,
+and filler–answer conflict rate the fraction of filler-showing turns
+in which the filler and final answer disagree on any fact.
+Cost and system
+LLM tokens and filler-model calls per
+request (from API counters), path shares (L0/L1/L2), stale rejects,
+and the load-index trajectory. Because every arm consumes an identical
+query stream, per-request token cost is a deterministic function of
+the L2 share and the filler-launch rate, which we report directly.
+IV-D Load-sweep protocol
+The central experiment varies offered concurrency
+Interpreting the main results
+Figure 3 sweeps PTFR P95 across the offered load,
+and Figure 4 shows the full distributions at V and the sweep, is
+architectural, not algorithmic. Both cascades outperform standard
+blocking RAG by more than IV-F).
+At 5a), and PACE’s tightened idle thresholds
+keep it ahead of the static arm (0.80 vs. 0.87 s). Even so, no
+cascade pays off until the cache warms
+(Section V).
+IV-E Ablations
+Ablation results are reported as one table (Table VI)
+at reference
+concurrency 5 and 6. A waterfall decomposition of the
+PACE-full gain into each mechanism’s marginal contribution is given
+in Fig. S1 of the supplementary material.
+Figure 5 audits the router’s online behavior directly
+from the logged trajectories. The load index 7)–(8)),
+confirming that the deployed controller realizes the designed law;
+under PACE the L2 share shrinks as load rises, whereas the
+PACE-static’s mix is essentially load-invariant. This is the mechanism
+behind the regime-dependent ordering of
+Figure 3.
+IV-F Non-stationary ramp stress test
+The load sweep holds concurrency fixed within each level, so it
+cannot answer the deployment question that motivates adaptation: what
+happens when the load moves? We subject the two state-bearing
+arms (PACE-full and PACE-static) to a non-stationary ramp
+Figure 7 reports per-phase PTFR and PL P95. Three
+findings. First, the load index tracks the ramp with the lag the
+theory predicts: one phase later (P4), the
+contraction lag bounded in Proposition 4; the cache
+share grows monotonically from 2.7% (P1) to 17.3% (P4). Second,
+PACE-full is never worse than the static operating point during any
+transition phase, and descriptively better in each: P95 1.05 vs. 1.25 s (P1), 1.04 vs. 1.15 s (P2), 1.17 vs. 1.38 s (P3), 0.93
+vs. 1.33 s (P4), a 30% margin during ramp-down; PL P95 is
+0.25–0.41 s lower in P1/P2/P4 with parity at the peak.
+Third, the P5 return to  the static arm’s frozen thresholds keep 91% of P5
+traffic on L1-direct (0.38 s), whereas PACE’s decayed 7).
+This experiment also delimits what we can claim. Nothing collapses
+under the tested loads (the remote LLM backend absorbs tracking
+without tuning: the adaptive arm matches or beats
+the hand-tuned point during every load transition we could induce,
+while removing the assumption that deployment load stays where the
+thresholds were tuned.
+Gate replay on logged traces
+Replaying the gate state machine offline on the logged traces
+validates the kill switch’s decision sequence: under continuously
+non-stationary load the gated system is the adaptive arm, and
+under stationary load it is the static arm (75% of requests
+in static mode on the fifteen stationary sweep segments, tending to
+100% as stretches lengthen). The composite policy is therefore never
+worse than the hand-tuned configuration, with residual exposure
+bounded by the
+IV-G Volatility evaluation
+On CarQA-Volatile, the stream replays volatile queries before and after
+scripted price-change events. We report the stale-answer rate (fraction of
+volatile-query answers that disagree with post-event ground truth) and the
+cache hit rate on the volatile subset, for volatility-aware admission on
+versus off, and TTL VII). The pattern is as designed: with
+admission off, nearly every volatile hit is stale (an
+86.0% stale rate against a 96.6% hit rate); a 1 h TTL bounds
+staleness by the event-to-expiry window; denial trades a moderate
+latency increase for zero staleness.
+The per-bucket resolution in Fig. S3 of the supplementary material
+shows the mechanism directly: with
+admission off, the per-bucket stale rate tracks the per-bucket hit rate
+(
+IV-H Cross-domain transfer (DuReader)
+To probe whether the measured behavior is an artifact of the
+automotive domain, we replay the central comparison on DuReader-3k
+(§IV-A) with the entire deployed configuration
+frozen: same thresholds, controllers, volatility lexicon, persona
+prompt, harness, arms, and seeds (6,000 instrumented requests;
+quality judged on 1,200 sampled answers). Three findings
+(Table VIII). (i) The latency ordering and
+tracking relationship reproduce without any tuning: at (ii) The automotive lexicon fires on only 3.2% of
+open-domain requests with zero stale rejects and zero latency
+penalty: the prior gates only cache admission, never retrieval
+service, so it degrades gracefully. (iii) The quality column
+locates the domain specificity: the frozen automotive persona
+penalizes the L2-only systems (RAG
+V Discussion
+Limitations
+Six boundaries should temper the claims.
+The evaluation centers on a single vertical: the DuReader
+transfer check is retrieval-friendly by construction, and the
+volatility prior and filler prompt are Chinese-language
+sales-register artifacts (the prior is a replaceable plug-in, so
+transfer requires swapping the classifier, not the mechanism); a
+multilingual replication remains open. Model-tier cascades
+[8, 2] are discussed but not
+run as baselines, since their levels are homogeneous LLM tiers whereas
+PACE’s are heterogeneous answer sources (§IV-B). The
+controllers are intentionally heuristic: the propositions are
+first-order statements, not regret bounds, and the TTFT signal
+depends on L2 completions, so the load index can starve exactly when
+thresholds shift traffic onto instant paths; we audit this through
+logged trajectories instead of eliminating it. The datasets
+are self-constructed, and the LLM-as-judge protocol inherits
+judge-bias concerns, mitigated with blinded human calibration.
+Perceived latency is proxied by IV bounds the impact (at
+From absolute performance to operational economics
+The static operating point is not free: every backend-model upgrade,
+prompt revision, or corpus refresh invalidates it and forces a
+retune, meaning days of operator time plus a fresh measurement
+campaign (a single campaign here is 75,000 requests). A stale
+operating point fails silently as a slow drift off the
+latency–quality frontier. With the gate engaged, PACE delivers the
+static point’s performance in every stationary regime and tracks or
+beats it through every transition, with zero human intervention.
+Zero-tuning cost is the property an industrial deployment
+actually buys.
+PTFR as a service-level management metric
+Read through a
+services-computing lens, PACE’s artifacts translate into
+service-level instruments: PTFR P95 is a service-level agreement (SLA)-style indicator
+contractable exactly as classical services contract on response-time
+percentiles [41, 40]; the threshold
+intervals play the role of a certified quality envelope; the kill
+switch is a compliance mechanism, making the delivered service
+provably coincide with the certified operating point under stationary
+load; and the load index is a free service health signal that could
+drive admission control or tenant-indexed scheduling in a
+multi-tenant platform. We see the dispatch decision as the
+dialogue-service analogue of QoS-aware service selection, and the
+filler controller as the first treatment of experience shaping
+as a first-class management variable in LLM serving.
+Deployment guidance
+The components are independently
+adoptable in order of effort: the PTFR instrumentation is a pure
+logging change; volatility-aware admission needs a query-side rule
+and a TTL column; the router and filler controller presuppose the
+instrumentation plus two tunable choices: threshold intervals
+bracketing the operator’s tolerable false-hit rate, and load anchors
+re-anchored to the target deployment so 2) and (10), not
+from the specific models used here.
+Embodiment beyond the dialogue channel
+The evaluation
+targets the dialogue serving stack; full embodiment adds channels
+(audible phoneme, gaze, gesture onset) that the formulation
+accommodates naturally: the PTFR instrumentation generalizes to the
+first perceivable response per modality, the cascade matches
+the robot’s edge–cloud split, and the filler controller extends an
+established HRI strategy [31] with a
+routing-coupled launch decision and an explicit conflict metric. The
+full discussion is in Section S3 of the supplementary material.
+Future work
+Seven directions follow naturally: replacing
+the affine law with a constrained bandit or model-predictive control (MPC) controller admitting
+formal quality–delay guarantees (the released trajectories make this
+offline-evaluable); extending the filler controller to content
+selection under an explicit anticipation-risk model
+[33]; learning the volatility prior from
+stale-reject outcomes [9, 25];
+porting to a humanoid platform with multimodal fillers and re-anchored
+budgets; composing a homogeneous model-tier cascade
+[8, 2] behind L2 as an
+orthogonal axis; extending the single-service perspective to
+multi-tenant platforms (per-tenant PTFR SLA terms, tenant-indexed
+threshold schedules, load-index-driven admission control); and human
+validation of the perceptual claim. For the last, we have
+pre-registered a [33]), replaying production trajectories with
+controlled onset timing and perceived-speed ratings as the primary
+endpoint under a linear mixed-effects model. We claim no
+human-subject data in this paper; all quantitative results derive
+from instrumented system measurement.
+VI Conclusion
+With the adaptive kill switch engaged, PACE coincides with
+the hand-tuned production baseline it replaces in every stationary
+regime, matches or beats it through every load transition we could
+induce, and never trails it for longer than one hold
+period—provably, and at zero tuning cost.
+We presented PACE, a serving framework that treats perceived
+time-to-first-response as the primary QoE objective of
+retrieval-augmented dialogue services. Running inside a deployed
+humanoid-robot sales service, it minimizes that objective under
+quality and cost constraints through three coordinated mechanisms: a
+load-adaptive cascade router, a joint path–filler controller with an
+explicit conflict-risk metric, and volatility-aware cache
+admission. The measurements quantify what
+prior systems work leaves implicit: how to jointly control
+what answer source composes a service response and what
+the user sees while waiting in deployed conversational services.
+Reproducibility
+The service, benchmark scripts, load
+generator, analysis pipeline, and the pre-registered user-study
+protocol will be released with the paper; all experiments execute
+against the same OpenAI-compatible endpoint with per-request arm
+labels.
+References
+[1]
+T. Abbas, U. Gadiraju, V. Khan, and P. Markopoulos (2021)
+Making time fly: using fillers to improve perceived latency in crowd-powered conversational systems.
+In Proceedings of the AAAI Conference on Human Computation and Crowdsourcing (HCOMP),
+Vol. 9, pp. 2–14.
+Cited by: §I,
+§II-E,
+Fig. 4.
+[2]
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and Mausam (2023)
+AutoMix: automatically mixing language models.
+arXiv preprint arXiv:2310.12963.
+Cited by: TABLE I,
+§I,
+§II-B,
+§IV-B,
+§V,
+§V.
+[3]
+A. Asai, Z. Wu, Y. Wang, A. Sil, and H. Hajishirzi (2024)
+Self-RAG: learning to retrieve, generate, and critique through self-reflection.
+In The Twelfth International Conference on Learning Representations (ICLR),
+Cited by: TABLE I,
+§I,
+§II-D.
+[4]
+F. Bang (2023)
+GPTCache: an open-source semantic cache for LLM applications enabling faster answers and cost savings.
+In Proceedings of the 3rd Workshop for Natural Language Processing Open Source Software (NLP-OSS),
+pp. 212–218.
+Cited by: TABLE I,
+§I,
+§II-C,
+§IV-B.
+[5]
+S. Borgeaud, A. Mensch, J. Hoffmann, T. Cai, E. Rutherford, K. Millican, G. van den Driessche, J. Lespiau, B. Damoc, A. Clark, D. de Las Casas, A. Guy, J. Menick, R. Ring, T. Hennigan, S. Huang, L. Maggiore, C. Jones, A. Cassirer, A. Brock, M. Paganini, G. Irving, O. Vinyals, S. Osindero, K. Simonyan, J. W. Rae, E. Elsen, and L. Sifre (2022)
+Improving language models by retrieving from trillions of tokens.
+In Proceedings of the 39th International Conference on Machine Learning (ICML),
+pp. 2206–2240.
+Cited by: §II-D.
+[6]
+H. Boukaram, M. Ziadee, and M. Sakr (2021)
+Mitigating the effects of delayed virtual agent response time using conversational fillers.
+In HAI ’21: Proceedings of the 9th International Conference on Human-Agent Interaction,
+pp. 130–138.
+Cited by: TABLE I,
+§I,
+§I,
+§II-E,
+§IV-C.
+[7]
+J. Chen, S. Xiao, P. Zhang, K. Luo, D. Lian, and Z. Liu (2024)
+BGE M3-Embedding: multi-lingual, multi-functionality, multi-granularity text embeddings through self-knowledge distillation.
+In Findings of the Association for Computational Linguistics (ACL),
+pp. 2318–2335.
+Cited by: §III-G.
+[8]
+L. Chen, M. Zaharia, and J. Zou (2023)
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: TABLE I,
+§I,
+§II-B,
+§IV-B,
+§V,
+§V.
+[9]
+S. Dang, C. Chen, K. Wu, Z. Liu, and Y. Yang (2025)
+CacheSense: freshness-aware semantic caching with selective invalidation for LLM-serving backends.
+IEEE (early access).
+Cited by: 4th item,
+TABLE I,
+§I,
+§II-C,
+§III-E,
+§V.
+[10]
+T. Dao, D. Y. Fu, S. Ermon, A. Rudra, and C. Ré (2022)
+FlashAttention: fast and memory-efficient exact attention with IO-awareness.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 35, pp. 16344–16359.
+Cited by: §II-B.
+[11]
+DeepSeek-AI (2024)
+DeepSeek-V3 technical report.
+arXiv preprint arXiv:2412.19437.
+Cited by: §III-G.
+[12]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah (2024)
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations (ICLR),
+Cited by: §II-B.
+[13]
+L. Gao, X. Ma, J. Lin, and J. Callan (2023)
+Precise zero-shot dense retrieval without relevance labels.
+In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (ACL),
+pp. 1762–1777.
+Cited by: §II-D.
+[14]
+W. He, K. Liu, J. Liu, Y. Lyu, S. Zhao, X. Xiao, Y. Liu, Y. Wang, H. Wu, H. Wang, J. Wu, Z. Li, S. She, X. Liu, T. Wu, H. Li, Y. Feng, F. Cheng, Y. Chen, N. Zhang, A. Zheng, and B. Wang (2018)
+DuReader: a chinese machine reading comprehension dataset from real-world applications.
+In Proceedings of the Workshop on Machine Reading for Question Answering (MRQA),
+pp. 37–46.
+Cited by: §IV-A.
+[15]
+K. Inoue, P. Milhorat, D. Lala, T. Zhao, and T. Kawahara (2016)
+Talking with ERICA, an autonomous android.
+In Proceedings of the 17th Annual Meeting of the Special Interest Group on Discourse and Dialogue (SIGDIAL),
+pp. 212–215.
+Cited by: §II-E,
+§III.
+[16]
+S. Jeong, J. Baek, S. Cho, S. J. Hwang, and J. C. Park (2024)
+Adaptive-RAG: learning to adapt retrieval-augmented large language models through question complexity.
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics (NAACL),
+pp. 7036–7050.
+Cited by: TABLE I,
+§I,
+§II-D.
+[17]
+V. Karpukhin, B. Oğuz, S. Min, P. Lewis, L. Wu, S. Edunov, D. Chen, and W. Yih (2020)
+Dense passage retrieval for open-domain question answering.
+In Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP),
+pp. 6769–6781.
+Cited by: §II-D.
+[18]
+J. Kim, M. Kim, J. Lee, C. Moon, H. Kim, T. Hwang, W. Chung, Y. Kim, and S. Lee (2025)
+Rethinking caching for LLM serving systems: beyond traditional heuristics.
+arXiv preprint arXiv:2508.18736.
+Cited by: 2nd item,
+TABLE I,
+§I,
+§II-C,
+§III-A.
+[19]
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica (2023)
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP),
+pp. 611–626.
+Cited by: §II-B,
+§III-A.
+[20]
+D. Lala, P. Milhorat, K. Inoue, M. Ishida, K. Takanashi, and T. Kawahara (2017)
+Attentive listening system with backchanneling, response generation and flexible turn-taking.
+In Proceedings of the 18th Annual SIGdial Meeting on Discourse and Dialogue,
+pp. 127–137.
+Cited by: §II-E,
+§III.
+[21]
+Y. Leviathan, M. Kalman, and Y. Matias (2023)
+Fast inference from transformers via speculative decoding.
+In Proceedings of the 40th International Conference on Machine Learning (ICML),
+pp. 19274–19286.
+Cited by: §II-B.
+[22]
+P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, H. Küttler, M. Lewis, W. Yih, T. Rocktäschel, S. Riedel, and D. Kiela (2020)
+Retrieval-augmented generation for knowledge-intensive NLP tasks.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 33, pp. 9459–9474.
+Cited by: §II-D.
+[23]
+Y. Lin, S. Peng, S. Wu, Y. Li, C. Lu, K. Ye, and C. Xu (2025)
+Serving LLM in distributed GPU cluster with fine-grain pipeline constraints.
+IEEE Transactions on Services Computing 18 (5), pp. 3164–3176.
+External Links: Document
+Cited by: TABLE I,
+§I,
+§I,
+§I,
+§II-A.
+[24]
+J. Liu, Z. Wu, J. Chung, F. Lai, M. Lee, and M. Chowdhury (2024)
+Andes: defining and enhancing quality-of-experience in LLM-based text streaming services.
+In Proceedings of the 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 23–44.
+Cited by: §I,
+§II-A.
+[25]
+M. Mansoor, T. Ahmad, and Y. Yoon (2026)
+FreshCache: risk-constrained freshness-aware semantic caching for open-web retrieval-augmented LLMs.
+arXiv preprint arXiv:2607.04281.
+Cited by: 4th item,
+TABLE I,
+§I,
+§II-C,
+§III-E,
+§V.
+[26]
+R. B. Miller (1968)
+Response time in man-computer conversational transactions.
+In Proceedings of the AFIPS Fall Joint Computer Conference,
+pp. 267–277.
+Cited by: §II-E.
+[27]
+J. Nielsen (1993)
+Usability engineering.
+Morgan Kaufmann.
+Cited by: §II-E.
+[28]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica (2025)
+RouteLLM: learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning Representations (ICLR),
+Cited by: §II-B.
+[29]
+O. Ram, Y. Levine, I. Dalmedigos, D. Muhlgay, A. Shashua, K. Leyton-Brown, and Y. Shoham (2023)
+In-context retrieval-augmented language modeling.
+Transactions of the Association for Computational Linguistics (TACL) 11, pp. 1316–1331.
+Cited by: §II-D.
+[30]
+L. G. Schroeder, A. Desai, A. Cuadron, K. Chu, S. Liu, M. Zhao, S. Krusche, A. Kemper, M. Zaharia, and J. E. Gonzalez (2026)
+vCache: verified semantic prompt caching.
+In The Thirteenth International Conference on Learning Representations (ICLR),
+Cited by: 2nd item,
+TABLE I,
+§I,
+§II-C,
+§III-C,
+§IV-A.
+[31]
+T. Shiwa, T. Kanda, M. Imai, H. Ishiguro, and N. Hagita (2009)
+How quickly should a communication robot respond? delaying strategies and habituation effects.
+International Journal of Social Robotics 1 (2), pp. 141–155.
+External Links: Document
+Cited by: §I,
+§II-E,
+§IV-C,
+§V,
+§III.
+[32]
+G. Skantze (2021)
+Turn-taking in conversational systems and human-robot interaction: a review.
+Computer Speech & Language 67, pp. 101178.
+Cited by: §II-E,
+§III.
+[33]
+V. Srinivas, Z. Englhardt, V. Iyer, and S. Patel (2025)
+Thinking while speaking: inference-time knowledge transfer for responsive and intelligent conversational voice agents.
+arXiv preprint arXiv:2511.07397.
+Cited by: TABLE I,
+§I,
+§II-E,
+§V.
+[34]
+T. Vu, M. Iyyer, X. Wang, N. Constant, J. Wei, H. W. Chung, C. Tao, H. Z. Denny, Q. V. Le, and M. Dehghani (2024)
+FreshLLMs: refreshing large language models with search engine augmentation.
+arXiv preprint arXiv:2310.03214.
+Cited by: §II-C.
+[35]
+G. Xiao, Y. Tian, B. Chen, S. Han, and M. Lewis (2024)
+Efficient streaming language models with attention sinks.
+In The Twelfth International Conference on Learning Representations (ICLR),
+Cited by: §II-B.
+[36]
+S. Yan, J. Gu, Y. Zhu, R. Wang, and J. Yang (2024)
+Corrective retrieval augmented generation.
+arXiv preprint arXiv:2401.15884.
+Cited by: TABLE I,
+§I,
+§II-D.
+[37]
+A. Yang, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Li, D. Liu, F. Huang, H. Wei, H. Lin, J. Yang, J. Tu, J. Zhang, J. Yang, J. Yang, J. Zhou, J. Lin, K. Dang, K. Lu, K. Bao, K. Yang, L. Yu, M. Li, M. Xue, P. Zhang, Q. Zhu, R. Men, R. Lin, T. Li, T. Xia, X. Ren, X. Ren, Y. Fan, Y. Su, Y. Zhang, Y. Wan, Y. Liu, Z. Cui, Z. Zhang, and Z. Qiu (2024)
+Qwen2.5 technical report.
+arXiv preprint arXiv:2412.15115.
+Cited by: §III-G.
+[38]
+Z. Yao, Z. Tang, W. Yang, and W. Jia (2025)
+Enhancing LLM QoS through cloud-edge collaboration: a diffusion-based multi-agent reinforcement learning approach.
+IEEE Transactions on Services Computing.
+External Links: Document
+Cited by: TABLE I,
+§I,
+§I,
+§II-A.
+[39]
+G. Yu, J. S. Jeong, G. Kim, S. Kim, and B. Chun (2022)
+Orca: a distributed serving system for transformer-based generative models.
+In Proceedings of the 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 521–538.
+Cited by: §II-B.
+[40]
+T. Yu and K. Lin (2005)
+Service selection algorithms for composing complex services with multiple QoS constraints.
+In Proceedings of the 3rd International Conference on Service Oriented Computing (ICSOC),
+pp. 130–143.
+Cited by: TABLE I,
+§I,
+§I,
+§II-A,
+§V.
+[41]
+L. Zeng, B. Benatallah, A. H. H. Ngu, M. Dumas, J. Kalagnanam, and H. Chang (2004)
+QoS-aware middleware for web services composition.
+IEEE Transactions on Parallel and Distributed Systems 15 (11), pp. 958–970.
+Cited by: TABLE I,
+§I,
+§I,
+§II-A,
+§V.
+[42]
+M. J. Q. Zhang and E. Choi (2021)
+SituatedQA: incorporating extra-linguistic contexts into QA.
+In Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing (EMNLP),
+pp. 7371–7387.
+Cited by: §II-C.
+[43]
+L. Zheng, W. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez, and I. Stoica (2023)
+Judging LLM-as-a-judge with MT-Bench and Chatbot Arena.
+In Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track,
+Vol. 36.
+Cited by: §IV-C.
+[44]
+Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, and H. Zhang (2024)
+DistServe: disaggregating prefill and decoding for goodput-optimized large language model serving.
+In Proceedings of the 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 193–210.
+Cited by: §II-B.
+Supplementary Material for
+“PACE: Perceived-Latency-Aware Cascading Service Routing and Filler Control for QoE-Efficient Retrieval-Augmented Dialogue Serving”
+I Notation
+Table I lists the symbols used throughout the main
+paper and their deployed default values.
+II Gate Replay on Logged Traces
+To validate the kill switch’s decision sequence we replayed the gate
+state machine offline on the logged traces, using 50-request windows in
+place of 60 s windows (request-count windows are concurrency-invariant
+on logged data; the trigger thresholds are unchanged and sit far above
+the measured stationary jitter: trailing-window rate CV stays
+First, under continuously non-stationary load the gated system is
+the adaptive arm. On the ramp trace the gate opens at cold start and
+stays open through every transition, with P2–P5 seeing 100%
+adaptive-mode traffic, so the burst figure of the main text
+(Fig. 7 there) doubles as the gated system’s transition behavior. The
+gate first closes on the final window of the initial
+Second, under stationary load the gated system is the static
+arm. On the fifteen stationary load-sweep segments the gate closes
+after the cold-start hold and routes a mean of 75% of requests (range
+40–80%) in static mode, a share that tends to 100% as
+stationary stretches lengthen from benchmark minutes to production
+hours; there the gated system’s performance is the static
+operating point’s row in every table of the main text, by
+Proposition 7 of the main text, including at
+III Embodiment Beyond the Dialogue Channel
+The evaluation in the main paper targets the robot’s dialogue serving
+stack; full embodiment adds channels that our formulation accommodates
+naturally. The PTFR instrumentation (C1 of the main text) generalizes
+from first-token time to the onset of the first perceivable
+response across channels (first audible phoneme, gaze shift, or
+gesture onset), with the same [31] and humanoids already
+use backchannels and fillers to manage turn-switches
+[15, 20]; PACE adds what that literature
+lacks: a launch decision coupled to routing and an explicit
+filler–answer conflict metric, which matters more in embodied settings
+because a contradicted statement is delivered by a physically present,
+ostensibly authoritative agent. Volatility-aware admission (C4) is
+query-side and transfers unchanged. Two boundaries are real: embodiment
+shifts tolerance thresholds (HRI preference peaks near one second and
+habituates [31], so the budget law’s anchors must
+be re-calibrated), and rich face-to-face turn-taking
+[32] offers nonverbal backchannels that a
+text-rendered dialogue panel lacks. Our measurements cover the dialogue
+stack only; whole-robot validation with multimodal fillers, extending
+the planned human study to an embodied condition, is future work.
+IV Full Analysis of the DuReader Cross-Domain Transfer
+The main text reports the DuReader-3k transfer check with the entire
+deployed configuration frozen (same thresholds and controllers, same
+automotive volatility lexicon, same persona system prompt, same
+harness, arms, and seeded streams: 5 arms
+IV-A Latency ordering and load adaptation reproduce
+The latency ordering and the tracking relationship reproduce without
+any tuning (Table VIII of the main text): at
+IV-B The volatility prior degrades gracefully
+The automotive lexicon, applied unchanged to open-domain
+queries, fires on only 3.2% of requests (38/1,200 per arm, on
+open-domain questions containing today/latest/price cues); every fired
+query is still served by the instant direct path (100%
+rag-direct; PTFR P50 admission, never
+retrieval service. The measured collateral cost of shipping the wrong
+domain’s lexicon is therefore zero stale-rejects and zero latency
+penalty—misclassification costs at most a bounded TTL difference on
+3% of traffic.
+IV-C Where the domain specificity actually lives
+The quality column of the transfer table exposes the location of domain
+specificity. The L1-direct level returns corpus answers verbatim and is
+persona-free, so the PACE-static scores
+V Proofs of the Propositions in the Main Text
+We restate the seven propositions of the main text’s Section III-F
+(“Formal properties of the heuristic rules”) and give their proofs
+(Prop. 7 follows directly from the gate’s construction and is argued
+at the end of this section).
+Throughout,
+Proposition 1 (Monotone loosening is optimal; Prop. 1 of main text).
+The interior optimum of
+Proof.
+The KKT condition is
+Proposition 2 (Affine law is first-order optimal; Prop. 2 of main
+text).
+The optimal schedule around a calibrated operating point
+Proof.
+Differentiate the KKT identity
+Proposition 3 (Load-index weights; Prop. 3 of main text).
+The minimum-variance linear combination of two independent unbiased
+load estimates with noise variances
+Proof.
+Minimize
+Proposition 4 (Stability of the online estimates; Prop. 4 of
+main text).
+The EWMA is a contraction with initialization error
+Proof.
+(i) Unroll the recurrence
+Proposition 5 (Filler launch is a Bayes threshold rule; Prop. 5
+of main text).
+With loss
+Proof.
+Expected loss of launching is
+Proposition 6 (TTL staleness bound; Prop. 6 of main text).
+If knowledge-change events arrive at rate
+Proof.
+An entry served at age
+The gate-equivalence proposition (Prop. 7 of the main text) is
+immediate from the construction: with no trigger fired for
+VI Waterfall Decomposition of the Main Gain
+Figure 1 decomposes the PTFR P95 gain of
+PACE-full over pure LLM at
+VII Quality–Latency Trade-off at the Reference Operating
+Point
+Figure 2 reports the quality–latency trade-off
+across systems at the reference concurrency
+VIII Event-Age Resolution of the Volatility Experiment
+Figure 3 resolves the volatility evaluation of
+the main text (Table VII there) along the event-age axis. With
+admission off, the per-bucket stale rate stays at the per-bucket hit
+rate (
+References
+[1]
+T. Abbas, U. Gadiraju, V. Khan, and P. Markopoulos (2021)
+Making time fly: using fillers to improve perceived latency in crowd-powered conversational systems.
+In Proceedings of the AAAI Conference on Human Computation and Crowdsourcing (HCOMP),
+Vol. 9, pp. 2–14.
+Cited by: §I,
+§II-E,
+Fig. 4.
+[2]
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and Mausam (2023)
+AutoMix: automatically mixing language models.
+arXiv preprint arXiv:2310.12963.
+Cited by: TABLE I,
+§I,
+§II-B,
+§IV-B,
+§V,
+§V.
+[3]
+A. Asai, Z. Wu, Y. Wang, A. Sil, and H. Hajishirzi (2024)
+Self-RAG: learning to retrieve, generate, and critique through self-reflection.
+In The Twelfth International Conference on Learning Representations (ICLR),
+Cited by: TABLE I,
+§I,
+§II-D.
+[4]
+F. Bang (2023)
+GPTCache: an open-source semantic cache for LLM applications enabling faster answers and cost savings.
+In Proceedings of the 3rd Workshop for Natural Language Processing Open Source Software (NLP-OSS),
+pp. 212–218.
+Cited by: TABLE I,
+§I,
+§II-C,
+§IV-B.
+[5]
+S. Borgeaud, A. Mensch, J. Hoffmann, T. Cai, E. Rutherford, K. Millican, G. van den Driessche, J. Lespiau, B. Damoc, A. Clark, D. de Las Casas, A. Guy, J. Menick, R. Ring, T. Hennigan, S. Huang, L. Maggiore, C. Jones, A. Cassirer, A. Brock, M. Paganini, G. Irving, O. Vinyals, S. Osindero, K. Simonyan, J. W. Rae, E. Elsen, and L. Sifre (2022)
+Improving language models by retrieving from trillions of tokens.
+In Proceedings of the 39th International Conference on Machine Learning (ICML),
+pp. 2206–2240.
+Cited by: §II-D.
+[6]
+H. Boukaram, M. Ziadee, and M. Sakr (2021)
+Mitigating the effects of delayed virtual agent response time using conversational fillers.
+In HAI ’21: Proceedings of the 9th International Conference on Human-Agent Interaction,
+pp. 130–138.
+Cited by: TABLE I,
+§I,
+§I,
+§II-E,
+§IV-C.
+[7]
+J. Chen, S. Xiao, P. Zhang, K. Luo, D. Lian, and Z. Liu (2024)
+BGE M3-Embedding: multi-lingual, multi-functionality, multi-granularity text embeddings through self-knowledge distillation.
+In Findings of the Association for Computational Linguistics (ACL),
+pp. 2318–2335.
+Cited by: §III-G.
+[8]
+L. Chen, M. Zaharia, and J. Zou (2023)
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: TABLE I,
+§I,
+§II-B,
+§IV-B,
+§V,
+§V.
+[9]
+S. Dang, C. Chen, K. Wu, Z. Liu, and Y. Yang (2025)
+CacheSense: freshness-aware semantic caching with selective invalidation for LLM-serving backends.
+IEEE (early access).
+Cited by: 4th item,
+TABLE I,
+§I,
+§II-C,
+§III-E,
+§V.
+[10]
+T. Dao, D. Y. Fu, S. Ermon, A. Rudra, and C. Ré (2022)
+FlashAttention: fast and memory-efficient exact attention with IO-awareness.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 35, pp. 16344–16359.
+Cited by: §II-B.
+[11]
+DeepSeek-AI (2024)
+DeepSeek-V3 technical report.
+arXiv preprint arXiv:2412.19437.
+Cited by: §III-G.
+[12]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah (2024)
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations (ICLR),
+Cited by: §II-B.
+[13]
+L. Gao, X. Ma, J. Lin, and J. Callan (2023)
+Precise zero-shot dense retrieval without relevance labels.
+In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (ACL),
+pp. 1762–1777.
+Cited by: §II-D.
+[14]
+W. He, K. Liu, J. Liu, Y. Lyu, S. Zhao, X. Xiao, Y. Liu, Y. Wang, H. Wu, H. Wang, J. Wu, Z. Li, S. She, X. Liu, T. Wu, H. Li, Y. Feng, F. Cheng, Y. Chen, N. Zhang, A. Zheng, and B. Wang (2018)
+DuReader: a chinese machine reading comprehension dataset from real-world applications.
+In Proceedings of the Workshop on Machine Reading for Question Answering (MRQA),
+pp. 37–46.
+Cited by: §IV-A.
+[15]
+K. Inoue, P. Milhorat, D. Lala, T. Zhao, and T. Kawahara (2016)
+Talking with ERICA, an autonomous android.
+In Proceedings of the 17th Annual Meeting of the Special Interest Group on Discourse and Dialogue (SIGDIAL),
+pp. 212–215.
+Cited by: §II-E,
+§III.
+[16]
+S. Jeong, J. Baek, S. Cho, S. J. Hwang, and J. C. Park (2024)
+Adaptive-RAG: learning to adapt retrieval-augmented large language models through question complexity.
+In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics (NAACL),
+pp. 7036–7050.
+Cited by: TABLE I,
+§I,
+§II-D.
+[17]
+V. Karpukhin, B. Oğuz, S. Min, P. Lewis, L. Wu, S. Edunov, D. Chen, and W. Yih (2020)
+Dense passage retrieval for open-domain question answering.
+In Proceedings of the 2020 Conference on Empirical Methods in Natural Language Processing (EMNLP),
+pp. 6769–6781.
+Cited by: §II-D.
+[18]
+J. Kim, M. Kim, J. Lee, C. Moon, H. Kim, T. Hwang, W. Chung, Y. Kim, and S. Lee (2025)
+Rethinking caching for LLM serving systems: beyond traditional heuristics.
+arXiv preprint arXiv:2508.18736.
+Cited by: 2nd item,
+TABLE I,
+§I,
+§II-C,
+§III-A.
+[19]
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica (2023)
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP),
+pp. 611–626.
+Cited by: §II-B,
+§III-A.
+[20]
+D. Lala, P. Milhorat, K. Inoue, M. Ishida, K. Takanashi, and T. Kawahara (2017)
+Attentive listening system with backchanneling, response generation and flexible turn-taking.
+In Proceedings of the 18th Annual SIGdial Meeting on Discourse and Dialogue,
+pp. 127–137.
+Cited by: §II-E,
+§III.
+[21]
+Y. Leviathan, M. Kalman, and Y. Matias (2023)
+Fast inference from transformers via speculative decoding.
+In Proceedings of the 40th International Conference on Machine Learning (ICML),
+pp. 19274–19286.
+Cited by: §II-B.
+[22]
+P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, H. Küttler, M. Lewis, W. Yih, T. Rocktäschel, S. Riedel, and D. Kiela (2020)
+Retrieval-augmented generation for knowledge-intensive NLP tasks.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 33, pp. 9459–9474.
+Cited by: §II-D.
+[23]
+Y. Lin, S. Peng, S. Wu, Y. Li, C. Lu, K. Ye, and C. Xu (2025)
+Serving LLM in distributed GPU cluster with fine-grain pipeline constraints.
+IEEE Transactions on Services Computing 18 (5), pp. 3164–3176.
+External Links: Document
+Cited by: TABLE I,
+§I,
+§I,
+§I,
+§II-A.
+[24]
+J. Liu, Z. Wu, J. Chung, F. Lai, M. Lee, and M. Chowdhury (2024)
+Andes: defining and enhancing quality-of-experience in LLM-based text streaming services.
+In Proceedings of the 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 23–44.
+Cited by: §I,
+§II-A.
+[25]
+M. Mansoor, T. Ahmad, and Y. Yoon (2026)
+FreshCache: risk-constrained freshness-aware semantic caching for open-web retrieval-augmented LLMs.
+arXiv preprint arXiv:2607.04281.
+Cited by: 4th item,
+TABLE I,
+§I,
+§II-C,
+§III-E,
+§V.
+[26]
+R. B. Miller (1968)
+Response time in man-computer conversational transactions.
+In Proceedings of the AFIPS Fall Joint Computer Conference,
+pp. 267–277.
+Cited by: §II-E.
+[27]
+J. Nielsen (1993)
+Usability engineering.
+Morgan Kaufmann.
+Cited by: §II-E.
+[28]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica (2025)
+RouteLLM: learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning Representations (ICLR),
+Cited by: §II-B.
+[29]
+O. Ram, Y. Levine, I. Dalmedigos, D. Muhlgay, A. Shashua, K. Leyton-Brown, and Y. Shoham (2023)
+In-context retrieval-augmented language modeling.
+Transactions of the Association for Computational Linguistics (TACL) 11, pp. 1316–1331.
+Cited by: §II-D.
+[30]
+L. G. Schroeder, A. Desai, A. Cuadron, K. Chu, S. Liu, M. Zhao, S. Krusche, A. Kemper, M. Zaharia, and J. E. Gonzalez (2026)
+vCache: verified semantic prompt caching.
+In The Thirteenth International Conference on Learning Representations (ICLR),
+Cited by: 2nd item,
+TABLE I,
+§I,
+§II-C,
+§III-C,
+§IV-A.
+[31]
+T. Shiwa, T. Kanda, M. Imai, H. Ishiguro, and N. Hagita (2009)
+How quickly should a communication robot respond? delaying strategies and habituation effects.
+International Journal of Social Robotics 1 (2), pp. 141–155.
+External Links: Document
+Cited by: §I,
+§II-E,
+§IV-C,
+§V,
+§III.
+[32]
+G. Skantze (2021)
+Turn-taking in conversational systems and human-robot interaction: a review.
+Computer Speech & Language 67, pp. 101178.
+Cited by: §II-E,
+§III.
+[33]
+V. Srinivas, Z. Englhardt, V. Iyer, and S. Patel (2025)
+Thinking while speaking: inference-time knowledge transfer for responsive and intelligent conversational voice agents.
+arXiv preprint arXiv:2511.07397.
+Cited by: TABLE I,
+§I,
+§II-E,
+§V.
+[34]
+T. Vu, M. Iyyer, X. Wang, N. Constant, J. Wei, H. W. Chung, C. Tao, H. Z. Denny, Q. V. Le, and M. Dehghani (2024)
+FreshLLMs: refreshing large language models with search engine augmentation.
+arXiv preprint arXiv:2310.03214.
+Cited by: §II-C.
+[35]
+G. Xiao, Y. Tian, B. Chen, S. Han, and M. Lewis (2024)
+Efficient streaming language models with attention sinks.
+In The Twelfth International Conference on Learning Representations (ICLR),
+Cited by: §II-B.
+[36]
+S. Yan, J. Gu, Y. Zhu, R. Wang, and J. Yang (2024)
+Corrective retrieval augmented generation.
+arXiv preprint arXiv:2401.15884.
+Cited by: TABLE I,
+§I,
+§II-D.
+[37]
+A. Yang, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Li, D. Liu, F. Huang, H. Wei, H. Lin, J. Yang, J. Tu, J. Zhang, J. Yang, J. Yang, J. Zhou, J. Lin, K. Dang, K. Lu, K. Bao, K. Yang, L. Yu, M. Li, M. Xue, P. Zhang, Q. Zhu, R. Men, R. Lin, T. Li, T. Xia, X. Ren, X. Ren, Y. Fan, Y. Su, Y. Zhang, Y. Wan, Y. Liu, Z. Cui, Z. Zhang, and Z. Qiu (2024)
+Qwen2.5 technical report.
+arXiv preprint arXiv:2412.15115.
+Cited by: §III-G.
+[38]
+Z. Yao, Z. Tang, W. Yang, and W. Jia (2025)
+Enhancing LLM QoS through cloud-edge collaboration: a diffusion-based multi-agent reinforcement learning approach.
+IEEE Transactions on Services Computing.
+External Links: Document
+Cited by: TABLE I,
+§I,
+§I,
+§II-A.
+[39]
+G. Yu, J. S. Jeong, G. Kim, S. Kim, and B. Chun (2022)
+Orca: a distributed serving system for transformer-based generative models.
+In Proceedings of the 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 521–538.
+Cited by: §II-B.
+[40]
+T. Yu and K. Lin (2005)
+Service selection algorithms for composing complex services with multiple QoS constraints.
+In Proceedings of the 3rd International Conference on Service Oriented Computing (ICSOC),
+pp. 130–143.
+Cited by: TABLE I,
+§I,
+§I,
+§II-A,
+§V.
+[41]
+L. Zeng, B. Benatallah, A. H. H. Ngu, M. Dumas, J. Kalagnanam, and H. Chang (2004)
+QoS-aware middleware for web services composition.
+IEEE Transactions on Parallel and Distributed Systems 15 (11), pp. 958–970.
+Cited by: TABLE I,
+§I,
+§I,
+§II-A,
+§V.
+[42]
+M. J. Q. Zhang and E. Choi (2021)
+SituatedQA: incorporating extra-linguistic contexts into QA.
+In Proceedings of the 2021 Conference on Empirical Methods in Natural Language Processing (EMNLP),
+pp. 7371–7387.
+Cited by: §II-C.
+[43]
+L. Zheng, W. Chiang, Y. Sheng, S. Zhuang, Z. Wu, Y. Zhuang, Z. Lin, Z. Li, D. Li, E. P. Xing, H. Zhang, J. E. Gonzalez, and I. Stoica (2023)
+Judging LLM-as-a-judge with MT-Bench and Chatbot Arena.
+In Advances in Neural Information Processing Systems (NeurIPS), Datasets and Benchmarks Track,
+Vol. 36.
+Cited by: §IV-C.
+[44]
+Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, and H. Zhang (2024)
+DistServe: disaggregating prefill and decoding for goodput-optimized large language model serving.
+In Proceedings of the 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 193–210.
+Cited by: §II-B.
