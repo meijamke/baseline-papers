@@ -1,0 +1,599 @@
+Skip to main content
+Report GitHub Issue
+×
+Title:
+Content selection saved. Describe the issue below:
+Description:
+Submit without GitHub Submit in GitHub
+Why HTML? Report Issue Back to Abstract Download PDF Contents Reading mode Colour theme
+Abstract
+1 Introduction
+2 Preliminaries
+External LLM routing.
+Internal MoE routing.
+3 Why Internal MoE Routers Route External LLMs
+Observation 1: Query routing patterns capture fine-grained capability signals.
+Observation 2: Correct responses exhibit higher deep-layer routing alignment across models.
+Observation 3: Raw response routing patterns encode model-specific stylistic bias.
+4 The MoER Framework
+Offline Routing Bank.
+4.1 MoE-Router Plug-In
+4.2 Standalone MoER Cascade
+Step 1: Training-free query retrieval (Obs. 1).
+Step 2: Kernel-based answer verification (Obs. 2 and 3).
+Step 3: Progressive 3-hop cascade ().
+4.3 Onboarding of New Models
+5 Experiments
+5.1 Experimental Setup
+Benchmarks and protocol.
+Baselines.
+Cost ledger.
+Metrics.
+5.2 MoE-Router Plug-In: Upgrading Existing Routers
+MoE routing as a plug-in.
+5.3 MoER Framework: Selective Cascading and Ablations
+Selective cascading.
+Ablations.
+Held-out performance and cost.
+5.4 Zero-Label Onboarding, Readout Controls, and Scaling
+Onboarding unseen models.
+Readout, latency, and scaling.
+5.5 Positioning Against Related Work
+Static MoE embeddings and intra-model probes.
+Dense prefill routers and post-generation cascades.
+6 Conclusion and Limitations
+Limitations.
+Code and benchmark availability.
+References
+A Related Work
+A.1 LLM Routing
+A.2 Mechanisms under Mixture-of-Experts
+A.3 Verification and Internal Probing
+B Implementation Details and Workloads
+B.1 Benchmarks, Candidate Pools, Grade Rules, and Fold Hygiene
+B.2 Timing Workloads, Step 1 , and Cost Conversion
+B.3 Multi-Hop Scaling, Plug-In Details, and Hyperparameters
+Section plug-in query features and calibrated heads.
+C Extended Experimental Results
+D Backbone Model Scaling: Frozen Sparse MoEs vs. Dense Embeddings
+E Standalone Internal-Signal Comparison on Qwen3-30B-A3B
+License: arXiv.org perpetual non-exclusive license
+arXiv:2612.18311v1 [cs.CL] 11 Dec 2026
+Routers Route Routers: Your MoE’s Internal Router Is Secretly an External LLM Router
+Jia Tang Email: tangjia@pjlab.org.cn
+Abstract
+Model routing selects a model from a pool of candidates for each query to balance answer quality and inference cost. Current routers rely on training-free priors from pretrained models (e.g., text embeddings) or predictors trained on limited labeled routing data. Yet recent benchmarks show that even advanced routers can underperform the best single model. Prior studies have shown that mixture-of-experts (MoE) models activate different experts across tasks and domains. This observation motivates our central hypothesis: a MoE’s internal router can itself serve as an external LLM router. Our experiments reveal three findings: (1) at the query level, routing patterns capture the capabilities a task requires, (2) at the response level, correct answers from different models elicit similar patterns of expert activation in deep MoE layers, and (3) at the model level, response routing patterns also reflect each model’s writing style. More importantly, replacing text embeddings with MoE query routing patterns improves cost efficiency across all twelve advanced routers we evaluate. Building on these observations, we introduce MoE-as-a-Router (MoER), a model cascade that uses query routing patterns to select an initial model and response routing patterns to decide whether to call another. MoER outperforms all baselines at the best single model’s cost on all four benchmarks, with average gains of 2.6–4.9 pp on the four ID splits and 1.7–3.4 pp on the three OOD splits. At 95% of the best single model’s score, MoER saves 79.8% in generation and verification costs on average, exceeding their savings by 4.6–45.1 pp.
+†† †Corresponding author.
+1 Introduction
+Large language models (LLMs) vary widely in both capability and serving cost. To balance quality against expense, LLM routing dynamically selects the most suitable model from a candidate pool for each query [1, 2]. Existing methods fall into three paradigms [3, 4]. Predictive routers estimate each candidate’s quality and cost from the query alone to dispatch one model before generation [5, 6]. Model cascades invoke cheaper models first and escalate when uncertain [7, 8], while generative routers run an LLM judge to decode routing decisions or evaluate completed answers [9, 10].
+Figure 1: Motivation of the MoER paradigm. Rather than relying on text embeddings or autoregressive judges, MoER reads only the frozen mlp.gate routing patterns of a local sparse MoE to route queries across external LLMs and verify returned answers in a single decode-free pass.
+Figure 2: Architecture of MoER illustrated with a held-out OpenSpec-940 example. All stages query one offline routing bank (bottom). (a) Step 1: prompt and short-draft routing patterns dispatch cheap LFM2-24B (, Eqs. 3, 4a–4b), which answers “$3” (). (b) Steps 2–3: one decode-free prefill extracts style-debiased vectors (Eq. 5) for kernel verification (Eq. 6), flagging “$3” (), escalating to GLM-4.7-Flash (Eq. 7), and accepting “$12” () without calling -costlier Gemma-3-27B.
+Despite their architectural diversity, current advanced routers rely on two sources of signal. Training-free priors draw zero-shot signals from pretrained models—such as text embeddings [1, 11] or LLM judgments [10]—to retrieve past outcomes or score candidates. Learned predictors train auxiliary models on limited labeled routing logs [6, 12, 9, 13]. However, training-free priors suffer from spurious correlations [14, 15] or costly judge decoding, while learned predictors easily overfit under distribution shift. Indeed, recent benchmarks [16, 17] observe that many routers still fail to beat the best single model (Best-Single) even with stronger backbones or additional logs. This suggests that existing methods do not capture the capability signals genuinely required for model routing.
+Prior work has shown that the internal routers of Mixture-of-Experts (MoE) LLMs naturally specialize experts across tasks, domains, and fine-grained computational patterns [18, 19, 20]. More importantly, these internal routers expose compact per-layer distributions grounded in trillions of pretraining tokens—far beyond the training scale of auxiliary routing predictors. This motivates our central hypothesis:
+Your MoE’s internal router can serve as a compact signal for external LLM routing.
+To test this hypothesis, we probe only the frozen mlp.gate distributions of off-the-shelf MoE models over queries and candidate responses (Figure 1) and observe three key properties:
+(1)
+At the query level, MoE routing patterns distinguish fine-grained task requirements and match queries to models more effectively than text embeddings.
+(2)
+At the response level, correct answers to the same query elicit similar patterns of expert activation in deep MoE layers.
+(3)
+At the model level, raw response routing patterns also reflect the answering model’s writing style, introducing a confounding bias that can be removed via simple centering.
+Building on these observations, we first design a simple MoE-router plug-in for twelve recent predictive routers spanning 2024–2026, including RouteLLM [6], GraphRouter [21], and UniRoute [22]. Simply replacing their text-embedding module with frozen MoE routing patterns consistently lifts cost–score area by to pp and increases cost savings at Best-Single performance by to pp. We further introduce MoER (MoE-as-a-Router), a standalone cascading router built solely on frozen MoE routing patterns. Inspired by unified routing-and-cascading frameworks [7, 2] and directly guided by our three observations above, MoER operates as a three-step cascade (Figure 2): (1) Training-free query retrieval: retrieving similar historical queries by routing pattern to dispatch a cost-effective initial model; (2) Style-debiased, decode-free verification: running one decode-free pass over the answer, centering out model style bias, and scoring correctness via bank similarity; and (3) Progressive 3-hop escalation: accepting confident answers or escalating () when uncertain.
+Our main contributions are as follows:
+(C1) Empirical analysis of MoE internal routers for external routing. Across four benchmarks and two MoE families, we study frozen MoE routing patterns at the query and response levels, exposing capability-aligned query separation, cross-model deep correctness alignment, and removable stylistic bias.
+(C2) A lightweight MoE-router plug-in for advanced routers. Replacing text embeddings with frozen MoE routing patterns consistently improves cost–score trade-offs and cost savings across all twelve 2024–2026 baselines.
+(C3) A standalone cascading router. Built solely on frozen MoE routing patterns, MoER advances cost–score frontiers across four benchmarks and beats Best-Single on all splits.
+2 Preliminaries
+External LLM routing.
+We consider a pool of black-box LLMs. Given a query , invoking model returns a response with quality score and serving cost . A routing policy sequentially decides which model(s) to invoke (and whether to verify returned answers) and returns a final answer to maximize cost-adjusted utility [2]:
+(1)
+where controls the cost–score trade-off. The end-to-end cost sums external calls plus local answer verification () and query-side overhead (, Appendix B); primary frontiers evaluate , while §5.3 audits .
+Internal MoE routing.
+Consider a sparse MoE model with routed layers and experts per layer. At layer , its internal router (mlp.gate) maps each token to a full (pre-top-) normalized routing distribution via [23, 24, 25] or -normalized sigmoid [26, 27]. For any text span , we average its token distributions at each layer: . Here denotes the input prompt (), the first draft tokens generated by the MoE itself (), or the response span () when prefilling a query–response pair . To compare distributions under Euclidean or cosine geometry, we apply the elementwise Hellinger map , projecting onto the unit sphere. We also measure routing concentration via normalized Shannon entropy:
+(2)
+where lower values indicate sharper specialization, and track the token-averaged entropy across layers (Figure 4a).
+3 Why Internal MoE Routers Route External LLMs
+Figure 3: Empirical analysis of frozen Qwen3-30B-A3B routing patterns across four benchmarks (OS/RB/xRB/SP: OpenSpec-940, RouterBench, xRouteBench, SPROUT-H). (a–b) OpenSpec-940 query t-SNE vs. Emb-4B (Obs. 1). (c–d) Zero-parameter cross-query (, fixed ) Top-5/Bot-5 agreement and 15NN-AUC for query (Q-) and layer-averaged 128d response (R-) features (Obs. 1–2; dashed in (c): chance; green: R-MoER-Emb). (e–f) Model-identity accuracy (; red: uncentered quality–style cosine) and OpenSpec-940 gains of centering () over Hellinger (Obs. 3; (1,1) vs (1,0): pair-cosine AUROC; W>S, OOD Acc., OOD W=1: linear-probe selection accuracy on weak-beats-strong ID, OOD, and lone-winner OOD).
+In this section, we study how frozen MoE internal routers organize queries and candidate responses, and why their routing patterns transfer to external LLM routing. We primarily analyze frozen Qwen3-30B-A3B [24] across all four benchmarks and verify cross-family generality on Gemma-4-26B-A4B [28] (Figures 3–4).
+Benchmarks: OpenSpec-940 (ours, 5 domains, 940 queries, 5 LLMs), RouterBench [1] (2,000 queries, 6 LLMs), xRouteBench [29] (8,217 queries, 6 LLMs), and SPROUT-Hard [30] (3,451 queries, 6 LLMs; details in Appendix B).
+Probing protocol: We compare frozen routing patterns over queries (prompt , or with the MoE’s own -token opening draft ) and candidate responses (an external model’s answer ) against Qwen3-Embedding-4B (Emb-4B). We evaluate cross-query retrieval for a fixed model (Figure 3c–d, ), same-query comparison across models (Figure 4b), and cross-query, cross-model transfer (Figure 4c, ).
+Evaluation metrics: We assess representation quality with four probes:
+•
+Silhouette score (): within-domain sub-task separation (higher means cleaner capability clusters).
+•
+Zero-parameter NN ( Top-5/15NN-AUC, Bot-5): cosine retrieval on binarized correctness measuring outcome agreement with the 5 nearest (Top-5) or 5 farthest (Bot-5) neighbors and 15NN mean-correctness AUROC.
+•
+Correctness alignment (, ): same-query cosine gap between (1,1) (both models correct) and (1,0) (one correct, one wrong) pairs (higher means tighter clustering of correct answers).
+•
+Model-identity accuracy ( to chance): 5-fold ridge accuracy predicting the author model (closer to chance means weaker stylistic bias).
+Observation 1: Query routing patterns capture fine-grained capability signals.
+Text embeddings group queries mainly by surface topic and coarse domain. In contrast, frozen MoE internal routers dispatch sub-tasks with distinct reasoning demands to different experts. Within Code on OpenSpec-940, prefill routing patterns separate MBPP from HumanEval at silhouette, compared to for 2,560d Emb-4B (Figure 3a–b). On each of the four benchmarks, we retrieve the other queries with the highest cosine similarity to the target query in feature space and check, for each candidate model, whether its correct/incorrect outcome on each neighbor matches its outcome on the target (Figure 3c–d). Prefill-only routing (Q-MoE ) outperforms Emb-4B (Q-Emb) in Top-5 agreement on every suite ( vs. average; 15NN-AUC vs. ) and strengthens further on average with a 4-token draft (Q-MoE : Top-5, 15NN-AUC).
+Takeaway: Prompt and short-draft routing patterns offer a compact basis for pre-generation routing (§4.1–4.2).
+Observation 2: Correct responses exhibit higher deep-layer routing alignment across models.
+When a frozen MoE reads external answers in one prefill pass, token-averaged routing entropy drops sharply in deep layers (around 70%–84% depth; Figure 4a), indicating specialized execution. Within this band, after per-model centering (Obs. 3), Resp. Emb. barely separates same-query correct from incorrect answers, whereas MoE routing aligns (1,1) pairs clearly above (1,0) and (0,0) on both backbones (Figure 4b). Cross-query, cross-model transfer (; Figure 4c) stays well above Resp. Emb. across mid-to-deep layers (50%–95%, motivating §4.2). Independently, in fixed-model cross-query retrieval (), layer-averaged 128d R-MoE surpasses R-Emb by pp 15NN-AUC across all four benchmarks (Figure 3d).
+Takeaway: Deep MoE layers capture the execution capabilities exhibited by each response—with correct answers sharing similar capability patterns—enabling single-pass, decode-free verification across external models (§4.2).
+Observation 3: Raw response routing patterns encode model-specific stylistic bias.
+We finally test whether deep response routing patterns reveal which external LLM authored an answer. Linear probes readily identify the author model from raw deep routing patterns, and Z-scoring amplifies this signal (Figure 3e)—where uncentered quality aligns strongly with model-style offsets (–; red badges), creating a shortcut favoring stronger models. Stacking deep Hellinger vectors into raises model-identity accuracy, whereas subtracting each model’s training-fold mean, , returns it near chance across all four benchmarks (Figure 3e). On OpenSpec-940, centering lifts both zero-parameter (1,1) vs. (1,0) cosine AUROC ( pp) and linear-probe selection accuracy on W>S ID ( pp), OOD ( pp), and lone-winner OOD W=1 ( pp) (Figure 3f).
+Takeaway: Per-model centering makes model identity harder to recover while preserving signals of answer correctness (Eq. 5).
+Figure 4: Deep-layer specialization and cross-model correctness alignment on OpenSpec-940 (Obs. 2). (a) Token-averaged routing entropy drops sharply at 70%–84% depth (shaded) on Qwen3-30B-A3B and Gemma-4-26B-A4B. (b) Same-query cosine similarity over balanced queries ( with correct and wrong answers, mean ): per-model centered MoE routing widens the (1,1)–(1,0) gap far beyond Resp. Emb. (c) Cross-query, cross-model 15NN AUROC () stays well above Resp. Text Emb (dashed) across mid-to-deep layers.
+Having made these observations, we build directly on these three properties in Section 4 to design a drop-in plug-in and a standalone verification cascade.
+4 The MoER Framework
+MoER uses a frozen sparse MoE as a local routing backbone and extracts only its mlp.gate routing patterns (Figure 2).
+Offline Routing Bank.
+Before online routing, both our plug-in (§4.1) and standalone cascade (§4.2) share a one-time offline preparation stage over training-fold logs . We pass each training query (prompt and short local draft) and each logged candidate response through the frozen MoE in a single decode-free pass to index their routing patterns alongside , and precompute fold-internal statistics (feature centering/scaling, per-model mean patterns and grades , whitening projections, and expected verification costs ). This produces a shared Offline Routing Bank , on top of which we build the MoE-router plug-in (§4.1), the standalone MoER cascade (§4.2), and zero-label new-model onboarding (§4.3); full implementation constants appear in Appendix Table 6.
+4.1 MoE-Router Plug-In
+To upgrade an existing predictive router without modifying its architecture, we replace its text-embedding input with a compact query encoding extracted from the frozen MoE. Specifically, the frozen MoE prefills prompt () and decodes a short local draft (), capturing per-layer Hellinger routing patterns while reading (), while drafting (), and across their read-to-solve shift (). Aggregating and compressing these routing patterns across layers yields a compact MoE query representation (exact weighting and compression details in Appendix B.3). After refitting the base router on to estimate candidate quality , it selects
+(3)
+where denotes the estimated cost for candidate and controls the cost penalty (Appendix B.3 also reports an auxiliary 4-token opening check, Prefix-4).
+4.2 Standalone MoER Cascade
+Algorithm 1 Standalone MoER 3-Hop Cascade
+0: Query , pool , routing bank , thresholds .
+0: Selected response .
+1: Estimate via query retrieval (Eq. 4b)
+2: Select (Eq. 3) and call
+3: if then return
+4: Verify (Eqs. 5–6);
+5: for to do
+6: if then break
+7: Select backup (Eq. 7) and call
+8: Verify (Eqs. 5–6);
+9: end for
+10: return where
+Overview. Drawing on model cascades [7] and unified routing and cascading [2], MoER incorporates Observations 1–3 into a three-step cascade. Step 1 selects an initial external model and calls it to answer the query. Step 2 assesses whether the returned answer is reliable. Step 3 uses the verification score to decide whether to stop or call another model and verify its answer. Each query requires at most external calls in total: the initial call and up to two backup calls. After verification, MoER returns the highest-scoring answer among those obtained (Algorithm 1).
+Step 1: Training-free query retrieval (Obs. 1).
+We concatenate the prompt and short-draft Hellinger routing vectors from the deeper half (50%–100%) of the frozen MoE:
+To compare fine-grained routing patterns across queries (Obs. 1), we center and scale each coordinate of [31], then normalize the resulting vector to unit length:
+(4a)
+Here and are the coordinatewise training-fold mean and standard deviation, denotes elementwise multiplication, and . Using the normalized query vectors from Eq. (4a), we estimate each candidate’s quality and cost by Nadaraya–Watson retrieval [32, 33] over with temperature :
+(4b)
+Plugging and into Eq. (3), MoER dispatches to for the initial answer .
+Step 2: Kernel-based answer verification (Obs. 2 and 3).
+Each frozen verifier MoE reads the query and returned answer in one decode-free prefill, pooling deep-layer routing patterns over the answer body and ending into . To reduce model-specific style offsets, we subtract the answering model’s mean , whiten with , and normalize:
+(5)
+We estimate and from unlabeled training responses. Single-MoE reuses the query backbone (omitting the superscript so ); Multi-MoE combines two MoE families by replacing with the two-backbone mean cosine similarity inside the unit-vector distance . For and , the verifier compares the answer with all historical answers across models in , giving greater weight to those from similar queries:
+(6)
+Here indexes logged query–answer pairs across all models in , with query encoding and debiased answer encoding . The verifier adjusts model ’s mean score using weights fitted to historical score residuals, and sets the query and answer kernel scales and from training-fold distances (implementation details in Appendix Table 6).
+Step 3: Progressive 3-hop cascade ().
+After calling via Eq. (3), MoER returns its answer directly if . Otherwise, writing , it verifies the answer and initializes the called-model set . At hop , the cascade stops if the best verified score reaches . If it falls short, we select and verify a backup from outside :
+(7)
+where is the estimated verification cost. A more expensive backup outranks a cheaper one only if its expected quality gain outweighs the weighted difference in generation and verification costs. As decreases across hops, expected quality carries more weight in the choice. The cascade returns the highest-scoring verified answer after at most calls and charges for all generation and verification performed.
+4.3 Onboarding of New Models
+Figure 5: Retrospective cost–score frontiers () on four representative settings. Mean selected score versus cost normalized to Best-Single (dashed) on two OOD and two ID splits (all 7 splits in Table 1). Badges compare Single-MoE () Sav95% against query-only Emb-4B; MoER lifts both low- and matched-budget frontiers and surpasses Best-Single across all panels.
+When a model joins the pool, we have no historical grades for its answers. We can, however, ask it to answer queries for which other models have already been graded. Using pairs of graded answers to the same query, we learn a predictor that maps a difference in standardized answer routing vectors to a difference in grades. For each such query , let be the set of graded peers, the grade of peer , and the new model’s standardized answer routing vector minus that peer’s vector. Each peer then supplies an estimate of the new model’s grade. We average these estimates:
+(8)
+We train the query router on these estimated grades alongside the observed grades of existing models. It can then select the new model for future queries before any answer is generated. We evaluate this procedure by holding out Gemma-3-27B on OpenSpec-940 and GPT-4 on RouterBench (Figure 6a, Appendix Table 11).
+5 Experiments
+In this section, we validate both the MoE-router plug-in (§5.2) and the standalone MoER cascade (§5.3), followed by zero-label onboarding, readout controls, and scaling (§5.4).
+5.1 Experimental Setup
+Benchmarks and protocol.
+Our main evaluation spans 7 settings across the four benchmarks from Section 3. The four in-distribution (ID) settings use 5-fold CV on OpenSpec-940, RouterBench-2K, and SPROUT-Hard, plus the xRouteBench test split. The three out-of-distribution (OOD) settings use leave-one-domain-out (LODO) evaluation: we hold out each domain in turn for testing and fit the router on the remaining domains. The held-out unit is a domain on OpenSpec-940, a task family on RouterBench, and a task on xRouteBench. All training means, ZCA matrices, similarity weights, and ex-ante verification costs are computed strictly inside training folds (Appendix B).
+Baselines.
+We benchmark twelve 2024–2026 predictive routers: ten core routers plus UniRoute [22] and our cost-aware pairwise adaptation of EquiRouter [34] (Appendix Tables 6 and 7). We also include seven strong comparators: Query-Only (Emb-4B), Draft-4 Dense (10,240d white-box hidden states from Qwen3-30B-A3B, inspired by Varshney et al. [13]), FrugalGPT [7] (cost-ordered cascade with a learned Emb-4B query–response scoring head and greedy threshold stopping), AutoMix [35] (cost-ordered cascade with an OOF-calibrated Bayesian POMDP meta-verifier and Bellman escalation/skipping), Cheap-First (MoER Ver.; starting from the cheapest model under MoER’s Single-MoE verifier, up to ), and Cascade Routing (Emb-4B) [2] evaluated under both and the identical progressive cascade policy (plus a matched 0-HP Emb-4B kernel control).
+Cost ledger.
+Primary frontiers bill (provider USD prices on public suites, active FLOPs on OpenSpec-940, plus realized Step 2 prefill charges ), while Section 5.3 separately audits end-to-end cost (adding query overhead ) and prospective validation-selected policies.
+Metrics.
+Against Best-Single (score , cost ), let denote the Pareto-frontier score at cost budget and the cheapest model’s cost; we report AIQ (normalized area under on ), Score@BS (), and Sav95% (cost saved at ). We also track within-model ranking AUROC before and after verification (ML-AUROC / VerAUC; Appendix B).
+5.2 MoE-Router Plug-In: Upgrading Existing Routers
+Table 1: Retrospective cost–score frontiers () across four benchmarks (4 ID + 3 OOD; SPROUT-H: SPROUT-Hard). We report AIQ (%), Score@BS (S@BS, %), and unweighted 7-split means including Sav95%. Standalone MoER () uses Qwen3-30B-A3B (Single-MoE) or adds Gemma-4-26B-A4B (Multi-MoE, billing both). Full 12-router plug-in, prospective, and results appear in Tables 7, 9, and 10.
+OpenSpec-940 (ours) RouterBench xRouteBench SPROUT-H 7-Split Mean
+ID OOD ID OOD ID OOD ID All (4 ID + 3 OOD)
+Method AIQ S@BS AIQ S@BS AIQ S@BS AIQ S@BS AIQ S@BS AIQ S@BS AIQ S@BS AIQ S@BS Sav95%
+Best-Single (Fixed Reference) – 70.5 – 70.5 – 74.2 – 74.2 – 80.5 – 77.4 – 79.4 – 75.23 0.0
+Query-Only MoE-Router Plug-In (0-Emb Replacement, denoted MoE Plug-In): 10-Router Mean & Representative 2024–2026 Routers
+10-Router Mean (Base, Emb-4B) 65.6 69.5 64.3 69.1 69.4 74.1 62.6 73.5 72.3 78.3 71.0 74.8 80.0 81.5 69.32 74.40 39.0
+Jensen Cost Control (Ctrl) 66.2 69.4 65.0 69.1 72.4 74.1 69.1 73.5 72.4 78.3 70.7 74.8 80.5 81.8 70.91 74.42 50.1
+MoE Plug-In 67.9 69.9 65.8 70.5 72.1 73.7 70.3 73.5 73.3 78.4 71.5 75.5 80.7 82.0 71.66 74.78 57.7
+RouterDC (NeurIPS’24) 66.9 71.3 65.4 69.8 65.8 73.9 61.8 74.2 71.6 80.6 70.2 74.5 78.4 79.9 68.58 74.88 34.8
+MoE Plug-In 67.6 70.5 63.9 69.8 72.2 74.2 71.2 74.2 72.2 80.0 71.5 77.3 80.1 81.1 71.24 75.31 54.3
+RouteLLM (ICLR’25) 66.8 71.4 62.9 68.1 67.5 74.9 61.0 74.2 71.3 78.6 73.0 76.5 80.1 81.5 68.95 75.02 40.0
+MoE Plug-In 69.4 71.4 66.2 71.3 72.0 74.3 68.2 71.6 71.3 78.7 71.7 75.6 78.6 79.7 71.05 74.65 56.4
+GraphRouter (ICLR’25) 64.4 68.0 63.6 69.6 69.6 74.3 63.8 73.9 72.7 77.3 71.1 74.7 80.3 81.8 69.36 74.24 34.7
+MoE Plug-In 66.7 68.4 66.4 70.0 72.4 74.1 71.0 74.1 73.9 77.7 70.9 74.9 81.3 82.5 71.80 74.52 56.0
+IRT-Router (ACL’25) 65.8 69.9 64.4 69.8 70.8 74.1 64.0 73.8 72.7 78.5 71.2 75.8 80.7 82.4 69.93 74.89 42.2
+MoE Plug-In 69.0 71.2 65.6 70.3 72.8 74.1 70.7 73.6 74.3 78.8 71.4 75.9 81.5 82.9 72.18 75.26 61.0
+JiSi-Retrieval (2026) 67.4 69.9 64.3 69.9 68.8 73.0 63.6 73.4 72.6 77.3 70.7 74.1 80.1 81.5 69.64 74.16 37.0
+MoE Plug-In 67.5 69.5 66.6 70.4 72.1 73.7 70.2 73.9 73.3 77.1 70.8 74.0 80.9 82.2 71.61 74.42 53.0
+UniRoute (ICLR’26) 68.8 70.4 66.4 71.2 69.3 74.3 63.4 74.2 72.5 80.2 71.5 74.8 80.4 82.0 70.32 75.28 45.9
+MoE Plug-In 70.3 71.3 66.3 69.3 72.5 74.0 71.4 74.2 74.2 79.0 70.5 74.0 81.5 82.9 72.39 74.94 62.1
+EquiRouter (NeurIPS’26, local) 70.7 71.5 68.1 71.7 71.3 74.1 64.2 73.9 72.6 78.3 72.0 76.2 80.7 82.4 71.38 75.44 54.4
+MoE Plug-In 69.5 70.1 67.4 70.2 73.0 74.5 70.9 73.8 74.1 78.5 71.0 75.1 81.6 83.0 72.51 75.03 64.5
+Upgraded Query-Only, Draft-4 Dense, and Cascading Baselines
+Query-Only (Emb-4B) 71.7 73.0 68.1 70.3 73.1 74.7 69.2 74.1 73.3 78.0 70.2 73.6 80.7 81.8 72.32 75.07 62.3
+Draft-4 Dense 72.2 73.2 68.1 69.5 73.1 74.3 72.1 74.0 75.1 79.5 72.1 74.6 81.2 82.3 73.41 75.34 75.2
+FrugalGPT (Emb-4B, ) 67.6 71.0 66.6 70.8 68.0 74.2 67.2 74.2 71.3 80.5 71.5 77.4 78.5 79.9 70.10 75.41 44.5
+AutoMix (POMDP, Emb-4B, ) 67.3 70.9 66.8 70.5 67.6 74.2 66.1 74.2 71.1 80.5 71.3 77.4 78.5 79.7 69.81 75.32 42.4
+Cheap-First (MoER Ver., ) 72.2 76.5 69.9 74.4 71.3 74.5 69.3 73.5 73.3 81.2 73.3 78.7 80.2 83.8 72.77 77.53 67.6
+Cascade Routing (Emb-4B, ) 72.2 73.4 68.1 70.3 73.1 74.8 69.3 74.1 73.5 79.2 70.4 74.6 81.1 82.5 72.51 75.56 61.9
+Cascade Routing (Emb-4B, ) 71.8 73.4 68.3 70.4 73.2 74.8 69.4 74.1 73.6 79.9 70.8 75.0 81.2 82.8 72.60 75.78 63.5
+Standalone MoER Framework (Zero Text Embeddings, 0-Train Step 1, 0-HP Step 2 Kernel)
+MoER (Single-MoE, ) 74.5 77.0 71.2 74.7 74.3 75.4 72.2 74.1 75.5 81.8 74.0 78.1 82.4 84.4 74.87 77.94 79.7
+MoER (Multi-MoE, ) 74.4 78.0 70.5 74.5 74.4 75.5 72.5 74.5 75.8 82.4 74.2 78.6 83.2 85.2 75.01 78.38 79.8
+MoE routing as a plug-in.
+Replacing text embeddings with frozen MoE routing improves cost efficiency across all twelve routers—even beyond the calibrated cost-control baseline (Ctrl, which adds only Jensen-calibrated cost prediction on Emb-4B)—with modest gains at the Best-Single budget (Table 1; Appendix Table 7). An offline shortlist check finds that answer prefixes improve selection, motivating answer verification.
+5.3 MoER Framework: Selective Cascading and Ablations
+Figure 6: Zero-label onboarding, same-forward internal signals, and verification latency. (a) LOMO onboarding of unseen Gemma-3-27B and GPT-4 with zero newcomer grades (dashed: supervised full-pool router; No New: pool without newcomer; Table 11). (b) Standalone Qwen3-30B-A3B readouts across four splits (solid: 4-split VerAUC; hatched: OOD VerAUC; Table 15). (c) Single-pass latency (log scale, 32 OpenSpec-940 cases; Table 5).
+Selective cascading.
+Under the same progressive policy, moving from one to three calls improves AIQ more with MoER than with Emb-4B, while fixed-order Emb-4B cascades (FrugalGPT: AIQ / Sav95%; AutoMix POMDP: / ) trail both query-routed Cascade Routing () and MoER (–) because every query enters a fixed cheap tier under a weaker semantic verifier (– vs. – VerAUC). Multi-MoE exceeds Best-Single at the same budget on all seven retrospective splits (Table 1; Appendix Figure 7).
+Table 2: Key cascade ablations. Values average seven splits, with costs including external calls and verification. All variants use three hops unless indicated. Appendix Table 8 reports the full ablation and verifier comparison.
+Variant VerAUC AIQ OOD S@BS Sav95% BS
+Cheap-First + Single-MoE Ver. () 83.70 72.77 70.82 77.53 67.6 6/7
+Multi-MoE w/o ending tokens (body only) 83.62 74.55 71.94 77.82 80.2 7/7
+Multi-MoE w/o ZCA Whitening 84.38 74.67 72.00 78.19 78.9 6/7
+MoER (Single-MoE / Multi-MoE, ) 83.70/84.95 74.72/74.83 72.24/72.15 77.67/78.00 79.6/79.1 6/7 / 7/7
+MoER (Single-MoE, 0-HP, ) 83.70 74.87 72.47 77.94 79.7 6/7
+MoER (Multi-MoE, 0-HP, ) 84.95 75.01 72.40 78.38 79.8 7/7
+Ablations.
+Query-based dispatch improves AIQ over Cheap-First with the same verifier. Conclusion tokens account for the largest AUROC gain among the feature ablations (Table 2; Appendix Table 8).
+Held-out performance and cost.
+With thresholds fixed inside training folds, Single-MoE exceeds Best-Single on average at of its cost when capping training-fold budget at of Best-Single (50%-BS target; Appendix Table 9). MoE routing also improves verification under matched costs. Including measured query overhead, the retrospective Multi-MoE frontier saves at 95% of Best-Single score (Appendix Table 10).
+5.4 Zero-Label Onboarding, Readout Controls, and Scaling
+Onboarding unseen models.
+With unlabeled newcomer responses and graded peers, MoER recovers of the pooled supervised routing gain on held-out Gemma-3-27B and GPT-4 (Figure 6a; Appendix Table 11).
+Readout, latency, and scaling.
+On the same forward pass, gate patterns verify answers better than dense or output-head (lm_head NLL/entropy) features. Decode-free verification takes – ms per answer at batch 1 (Figure 6b–c). The backbone sweep shows stronger verification with finer-grained MoEs and limited benefit from larger text embeddings for OOD query ranking (Appendix Table 14).
+5.5 Positioning Against Related Work
+Recent work explores adjacent parts of internal-state routing and MoE probing, differing in what the local model reads, whose answer it scores, and what external decision changes (full taxonomy in Appendix A, Table 3).
+Static MoE embeddings and intra-model probes.
+MoEE [18] extracts frozen MoE router weights as general text embeddings without selecting or verifying external LLMs. Concurrent studies read internal MoE routing entropy or logits to detect a model’s own hallucinations (InnerExpert [36]) or intervene on its own reasoning steps (RouteVerify [37]). In contrast, MoER reads a frozen MoE backbone’s style-debiased routing patterns to evaluate competing external black-box models and drive costed 3-hop escalation.
+Dense prefill routers and post-generation cascades.
+SharedTrunkNet [13] and ScoutRoute [38] predict external model competence before generation from wide dense hidden states or logits. MoER instead carries – narrower per-layer sparse routing patterns into zero-hyperparameter post-generation verification and zero-label onboarding. On the verification side, Lookahead [39] predicts latent responses before generation, LLM-Blender [9] trains a pairwise cross-encoder, and Dekoninck et al. [2] unify routing with cascading; MoER supplies a compact, style-debiased frozen-routing verifier tailored to online single-answer progressive escalation.
+6 Conclusion and Limitations
+Frozen MoE routing patterns help select external models from queries and verify their answers in a single forward pass. Across four benchmarks, these features improved all twelve plug-in routers, and our standalone MoER 3-hop cascade—combining training-free query retrieval with a zero-hyperparameter single-kernel verifier—reached verification AUROC and surpassed Best-Single on all seven splits.
+Limitations.
+Query-only routing did not consistently beat Best-Single. Under domain shift, frozen policies can slightly miss budget or quality targets without validation buffers, and gains at higher budgets often require two or three external calls (Appendix Table 9). Local MoE backbones require memory and add latency (though Single-MoE reuses one 3B-active model and Multi-MoE loads only two). Building the routing bank requires logged answers, and onboarding a new model still needs unlabeled responses and graded peers. Our main cascade uses softmax-gated MoEs on single-turn, graded tasks; equal-width dense projections and multi-turn or subjective tasks remain open.
+Code and benchmark availability.
+We will publicly release the code upon acceptance of the paper. The release will include the MoER implementation, experiment scripts, and OpenSpec-940 manifest.
+Impact Statement
+MoER lowers serving cost when external decoding savings exceed local MoE overhead. Because providers differ in refusal and privacy policies, deployments should apply uniform safety and privacy checks across candidates.
+References
+[1] Qitian Jason Hu, Jacob Bieker, Xiuyu Li, Nan Jiang, Benjamin Keigwin, Gaurav Ranganath, Kurt Keutzer, and Shriyash Kaustubh Upadhyay. RouterBench: A benchmark for multi-LLM routing system. arXiv preprint arXiv:2403.12031, 2024.
+[2] Jasper Dekoninck, Maximilian Baader, and Martin Vechev. A unified approach to routing and cascading for LLMs. In International Conference on Machine Learning (ICML), 2025.
+[3] Jiangeng Chang, Xingyu Wu, KC Tan, and Mengling Feng. A systematic survey of large language model routing. In Findings of the Association for Computational Linguistics: EMNLP, pages 44102–44134, 2026.
+[4] Yasmin Moslem and John D. Kelleher. Dynamic model routing and cascading for efficient LLM inference: A survey. Transactions on Machine Learning Research (TMLR), 2026.
+[5] Dujian Ding, Ankur Mallick, Chi Wang, Robert Sim, Subhabrata Mukherjee, Victor Rühle, Laks V. S. Lakshmanan, and Ahmed Hassan Awadallah. Hybrid LLM: Cost-efficient and quality-aware query routing. In International Conference on Learning Representations (ICLR), 2024.
+[6] Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E. Gonzalez, M. Waleed Kadous, and Ion Stoica. RouteLLM: Learning to route LLMs from preference data. In International Conference on Learning Representations (ICLR), 2025.
+[7] Lingjiao Chen, Matei Zaharia, and James Zou. FrugalGPT: How to use large language models while reducing cost and improving performance. Transactions on Machine Learning Research (TMLR), 2024a.
+[8] Neha Gupta, Harikrishna Narasimhan, Wittawat Jitkrittum, Ankit Singh Rawat, Aditya Krishna Menon, and Sanjiv Kumar. Language model cascades: Token-level uncertainty and beyond. In International Conference on Learning Representations (ICLR), 2024.
+[9] Dongfu Jiang, Xiang Ren, and Bill Yuchen Lin. LLM-Blender: Ensembling large language models with pairwise ranking and generative fusion. In Proceedings of the 61st Annual Meeting of the Association for Computational Linguistics (ACL), pages 14165–14178, 2023.
+[10] Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, Siyuan Zhuang, Zhanghao Wu, Yonghao Zhuang, Zi Lin, Zhuohan Li, Dacheng Li, Eric P. Xing, Hao Zhang, Joseph E. Gonzalez, and Ion Stoica. Judging LLM-as-a-judge with MT-Bench and Chatbot Arena. In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+[11] Yanzhao Zhang, Mingxin Li, Dingkun Long, Xin Zhang, Huan Lin, Baosong Yang, Pengjun Xie, An Yang, Dayiheng Liu, Junyang Lin, Fei Huang, and Jingren Zhou. Qwen3 embedding: Advancing text embedding and reranking through foundation models. arXiv preprint arXiv:2506.05176, 2025a.
+[12] Shuhao Chen, Weisen Jiang, Baijiong Lin, James T. Kwok, and Yu Zhang. RouterDC: Query-based router by dual contrastive learning for assembling large language models. In Advances in Neural Information Processing Systems (NeurIPS), 2024b.
+[13] Tanay Varshney, Annie Prasanna Surla, Michelle Xu, Gomathy Venkata Krishnan, Maximilian Jeblick, David Austin, Neal Vaidya, and Davide Onofrio. LLM router: Rethinking routing with prefill activations. arXiv preprint arXiv:2603.20895, 2026.
+[14] Leonardo Torti, Emanuele Rimoldi, Tomer Galanti, Tomaso Poggio, and Pierfrancesco Beneventano. Embedding geometry shapes LLM routing: Tracing failure modes and improving generalization. arXiv preprint arXiv:2610.19198, 2026.
+[15] Sam Wang, Julia White, Sahibzada Allahyar, Dhruv Atreja, Urchade Zaratiana, and Kelton Zhang. Dynamic LLM routers are often misguided. arXiv preprint arXiv:2610.02762, 2026.
+[16] Hao Li, Yiqun Zhang, Zhaoyan Guo, Chenxu Wang, Shengji Tang, Qiaosheng Zhang, Yang Chen, Biqing Qi, Peng Ye, Lei Bai, Zhen Wang, and Shuyue Hu. LLMRouterBench: A massive benchmark and unified framework for LLM routing. In Findings of the Association for Computational Linguistics (ACL), 2026.
+[17] Yifan Lu, Qiyue Zhang, Shenrun Zhang, Zhibo Yu, Zhuang Wang, Hanjie Chen, and Jiarong Xing. The routing plateau: Understanding and breaking the accuracy limits of LLM routers. arXiv preprint arXiv:2606.07587, 2026.
+[18] Ziyue Li and Tianyi Zhou. Your mixture-of-experts LLM is secretly an embedding model for free. In International Conference on Learning Representations (ICLR), 2025.
+[19] Niklas Muennighoff, Luca Soldaini, Dirk Groeneveld, Kyle Lo, Jacob Morrison, Sewon Min, Weijia Shi, Evan Pete Walsh, Oyvind Tafjord, Nathan Lambert, Yuling Gu, Shane Arora, Akshita Bhagia, Dustin Schwenk, David Wadden, Alexander Wettig, Binyuan Hui, Tim Dettmers, Douwe Kiela, Ali Farhadi, Noah A. Smith, Pang Wei Koh, Amanpreet Singh, and Hannaneh Hajishirzi. OLMoE: Open mixture-of-experts language models. In International Conference on Learning Representations (ICLR), 2025.
+[20] Matthew Lyle Olson, Neale Ratzlaff, Musashi Hinck, Man Luo, Sungduk Yu, Chendi Xue, and Vasudev Lal. Probing semantic routing in large mixture-of-expert models. In Findings of the Association for Computational Linguistics: EMNLP, 2025.
+[21] Tao Feng, Yanzhen Shen, and Jiaxuan You. GraphRouter: A graph-based router for LLM selections. In International Conference on Learning Representations (ICLR), 2025.
+[22] Wittawat Jitkrittum, Harikrishna Narasimhan, Ankit Singh Rawat, Jeevesh Juneja, Congchao Wang, Zifeng Wang, Alec Go, Chen-Yu Lee, Pradeep Shenoy, Rina Panigrahy, Aditya Krishna Menon, and Sanjiv Kumar. UniRoute: Universal model routing for efficient LLM inference. In International Conference on Learning Representations (ICLR), 2026.
+[23] Noam Shazeer, Azalia Mirhoseini, Krzysztof Maziarz, Andy Davis, Quoc Le, Geoffrey Hinton, and Jeff Dean. Outrageously large neural networks: The sparsely-gated mixture-of-experts layer. In International Conference on Learning Representations (ICLR), 2017.
+[24] Qwen Team. Qwen3 technical report. arXiv preprint arXiv:2505.09388, 2025.
+[25] Qwen Team. Qwen3.6-35B-A3B: Agentic coding power, now open to all. Qwen Official Blog, https://qwen.ai/blog?id=qwen3.6-35b-a3b, 2026.
+[26] DeepSeek-AI. DeepSeek-V3 technical report. arXiv preprint arXiv:2412.19437, 2024.
+[27] Jingyuan Liu, Jianlin Su, Xingcheng Yao, Zhejun Jiang, Guokun Lai, Yulun Du, Yidao Qin, Weixin Xu, Enzhe Lu, Junjie Yan, Yanru Chen, Huabin Zheng, Yibo Liu, Shaowei Liu, Bohong Yin, Weiran He, Han Zhu, Yuzhi Wang, Jianzhou Wang, Mengnan Dong, Zheng Zhang, Yongsheng Kang, Hao Zhang, Xinran Xu, Yutao Zhang, Yuxin Wu, Xinyu Zhou, and Zhilin Yang. Muon is scalable for LLM training. arXiv preprint arXiv:2502.16982, 2025.
+[28] Gemma Team. Gemma 4 technical report. arXiv preprint arXiv:2607.02770, 2026.
+[29] Tao Feng, Fangxu Yu, Haozhen Zhang, Zhongjie Dai, Liangqi Yuan, Zijie Lei, Weizhi Zhang, Kunlun Zhu, Haodong Yue, Keyang Xuan, Ge Liu, and Jiaxuan You. LLMRouter: Unified infrastructure for developing, evaluating, and deploying LLM routers. arXiv preprint arXiv:2608.06867, 2026.
+[30] Seamus Somerstep, Felipe Maia Polo, Allysson Flavio Melo de Oliveira, Prattyush Mangal, Mírian Silva, Onkar Bhardwaj, Mikhail Yurochkin, and Subha Maity. CARROT: A cost aware rate optimal router. arXiv preprint arXiv:2502.03261, 2025.
+[31] Robert A. van den Berg, Huub C. J. Hoefsloot, Johan A. Westerhuis, Age K. Smilde, and Mariët J. van der Werf. Centering, scaling, and transformations: improving the biological information content of metabolomics data. BMC Genomics, 7:142, 2006. doi: 10.1186/1471-2164-7-142.
+[32] E. A. Nadaraya. On estimating regression. Theory of Probability and Its Applications, 9(1):141–142, 1964. doi: 10.1137/1109020.
+[33] Geoffrey S. Watson. Smooth regression analysis. Sankhyā: The Indian Journal of Statistics, Series A, 26(4):359–372, 1964. URL https://www.jstor.org/stable/25049340.
+[34] Guannan Lai, Long Chen, and Han-Jia Ye. When LLM routers overpay: The cost of strong-model preference. In Advances in Neural Information Processing Systems (NeurIPS), 2026.
+[35] Pranjal Aggarwal, Aman Madaan, Ankit Anand, Srividya Pranavi Potharaju, Swaroop Mishra, Pei Zhou, Aditya Gupta, Dheeraj Rajagopal, Karthik Kappaganthu, Yiming Yang, Shyam Upadhyay, Manaal Faruqui, and Mausam. AutoMix: Automatically mixing language models. In Advances in Neural Information Processing Systems (NeurIPS), 2024.
+[36] João Fonseca, Rodrigo Rodrigues, and Paolo Romano. Mixture-of-expert blocks contain strong hallucination detection signals. arXiv preprint arXiv:2608.17687, 2026.
+[37] Yucheng Du, Ryan A. Rossi, and Xiyang Hu. RouteVerify: Routing interventions for step-level verification in mixture-of-experts models. arXiv preprint arXiv:2611.25780, 2026.
+[38] Rajdeep Pandhare and Delzaan Bharucha. ScoutRoute: Efficient mixture-of-experts routing using internal language model signals. arXiv preprint arXiv:2610.23443, 2026.
+[39] Canbin Huang, Tianyuan Shi, Yuhua Zhu, Ruijun Chen, and Xiaojun Quan. Lookahead routing for large language models. In Advances in Neural Information Processing Systems (NeurIPS), 2025.
+[40] Richard Zhuang, Tianhao Wu, Zhaojin Wen, Andrew Li, Jiantao Jiao, and Kannan Ramchandran. EmbedLLM: Learning compact representations of large language models. In International Conference on Learning Representations (ICLR), 2025.
+[41] Wei Song, Zhenya Huang, Cheng Cheng, Weibo Gao, Bihan Xu, Guanhao Zhao, Fei Wang, and Runze Wu. IRT-Router: Effective and interpretable multi-LLM routing via item response theory. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL), 2025.
+[42] Yiqun Zhang, Hao Li, Jianhao Chen, Hangfan Zhang, Peng Ye, Lei Bai, and Shuyue Hu. Beyond GPT-5: Making LLMs cheaper and better via performance–efficiency optimized routing. arXiv preprint arXiv:2508.12631, 2025b.
+[43] Shengji Tang, Weihao Lin, Peng Ye, Jingqi Ye, Hao Li, Yiqun Zhang, Xiaosong Wang, Bo Zhang, Shuyue Hu, Tao Chen, Lei Bai, and Wanli Ouyang. Beyond Gemini-3-Pro: Revisiting LLM routing and aggregation at scale. In International Conference on Machine Learning (ICML), 2026.
+[44] Wittawat Jitkrittum, Neha Gupta, Aditya Krishna Menon, Harikrishna Narasimhan, Ankit Singh Rawat, and Sanjiv Kumar. When does confidence-based cascade deferral suffice? In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+[45] Tuo Zhang, Asal Mehradfar, Dimitrios Dimitriadis, and Salman Avestimehr. Leveraging uncertainty estimation for efficient LLM routing. arXiv preprint arXiv:2502.11021, 2025c.
+[46] Wenhao Zheng, Yixiao Chen, Weitong Zhang, Souvik Kundu, Yun Li, Zhengzhong Liu, Eric P. Xing, Hongyi Wang, and Huaxiu Yao. CITER: Collaborative inference for efficient large language model decoding with token-level routing. arXiv preprint arXiv:2502.01976, 2025.
+[47] Fuzhao Xue, Zian Zheng, Yao Fu, Jinjie Ni, Zangwei Zheng, Wangchunshu Zhou, and Yang You. OpenMoE: An early effort on open mixture-of-experts language models. In International Conference on Machine Learning (ICML), 2024.
+[48] Ka Man Lo, Zeyu Huang, Zihan Qiu, Zili Wang, and Jie Fu. A closer look into mixture-of-experts in large language models. In Findings of the Association for Computational Linguistics: NAACL, 2025.
+[49] William Fedus, Barret Zoph, and Noam Shazeer. Switch transformers: Scaling to trillion parameter models with simple and efficient sparsity. Journal of Machine Learning Research, 23(120):1–39, 2022.
+[50] Albert Q. Jiang, Alexandre Sablayrolles, Antoine Roux, Arthur Mensch, Blanche Savary, Chris Bamford, Devendra Singh Chaplot, Diego de las Casas, Emma Bou Hanna, Florian Bressand, Gianna Lengyel, Guillaume Bour, Guillaume Lample, Lélio Renard Lavaud, Lucile Saulnier, Marie-Anne Lachaux, Pierre Stock, Sandeep Subramanian, Sophia Yang, Szymon Antoniak, Teven Le Scao, Théophile Gervet, Thibaut Lavril, Thomas Wang, Timothée Lacroix, and William El Sayed. Mixtral of experts. arXiv preprint arXiv:2401.04088, 2024.
+[51] Zixiang Chen, Yihe Deng, Yue Wu, Quanquan Gu, and Yuanzhi Li. Towards understanding the mixture-of-experts layer in deep learning. In Advances in Neural Information Processing Systems (NeurIPS), 2022.
+[52] Katherine Tian, Eric Mitchell, Allan Zhou, Archit Sharma, Rafael Rafailov, Huaxiu Yao, Chelsea Finn, and Christopher D. Manning. Just ask for calibration: Strategies for eliciting calibrated confidence scores from language models fine-tuned with human feedback. In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP), 2023.
+[53] Miao Xiong, Zhiyuan Hu, Xinyang Lu, Yifei Li, Jie Fu, Junxian He, and Bryan Hooi. Can LLMs express their uncertainty? an empirical evaluation of confidence elicitation in LLMs. In International Conference on Learning Representations (ICLR), 2024.
+[54] Ralph Allan Bradley and Milton E. Terry. Rank analysis of incomplete block designs: I. the method of paired comparisons. Biometrika, 39(3/4):324–345, 1952.
+[55] Llama Team, AI @ Meta. The Llama 3 herd of models. arXiv preprint arXiv:2407.21783, 2024.
+[56] Gemma Team. Gemma 3 technical report. arXiv preprint arXiv:2503.19786, 2025.
+[57] Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, et al. Training verifiers to solve math word problems. arXiv preprint arXiv:2110.14168, 2021.
+[58] Dan Hendrycks, Collin Burns, Saurav Kadavath, et al. Measuring mathematical problem solving with the MATH dataset. In NeurIPS Datasets and Benchmarks Track, 2021a.
+[59] Jacob Austin, Augustus Odena, Maxwell Nye, et al. Program synthesis with large language models. arXiv preprint arXiv:2108.07732, 2021.
+[60] Mark Chen, Jerry Tworek, Heewoo Jun, et al. Evaluating large language models trained on code. arXiv preprint arXiv:2107.03374, 2021.
+[61] Dan Hendrycks, Collin Burns, Steven Basart, et al. Measuring massive multitask language understanding. In International Conference on Learning Representations (ICLR), 2021b.
+[62] Peter Clark, Isaac Cowhey, Oren Etzioni, et al. Think you have solved question answering? try ARC, the AI2 reasoning challenge. arXiv preprint arXiv:1803.05457, 2018.
+[63] Yuzhen Huang, Yuzhuo Bai, Zhihao Zhu, et al. C-Eval: A multi-level multi-discipline chinese evaluation suite for foundation models. In Advances in Neural Information Processing Systems (NeurIPS), 2023.
+Appendix A Related Work
+Table 3 positions MoER against prior LLM routing, verification, and MoE-probing paradigms by decision-time input, answer-verification mechanism, style debiasing, and new-model onboarding requirements.
+Table 3: Positioning MoER against existing LLM routing, verification, and MoE-probing paradigms. Comparison across decision-time signals, zero-embedding operation, target actions, style debiasing, and unseen-model onboarding.
+Paradigm & Representative Works Decision-Time Input / Signal 0-Emb Target & Action Style Debias Unseen New LLM
+Predictive Routers [5, 12, 6, 40, 21, 41, 30, 42, 43, 22, 34] Prompt text embeddings + head External choice (query only) Labeled probes
+Model Cascades [7, 44, 8, 35, 45, 2] Cheap-model logits / resp. emb. External stop / escalate
+Latent Lookahead [39] Predicted latent response (1 pass) External choice (pre-gen.) Trained latent head
+Pairwise Cross-Encoders [9] Joint encoder over answer pairs External rerank (decode-free) Scores supplied ans.
+Generative Judges [10, 46] Autoregressive judge decoding External critique / select (slow) Scores supplied ans.
+Dense Prefill / Logit Routers [13, 38] Dense states / logits (2048–2816d) External choice (query only)
+MoE Embedding & Intra-Model Probes [47, 48, 20, 18, 36, 37] Intra-model routing / router logits Text emb. / self halluc. & step check –
+MoER (Ours: Plug-In & Standalone) Frozen sparse mlp.gate (128–256d/L) * External select + 1-prefill verify (Eq. 5) Unlabeled probes + peers
+*Zero external text embeddings in the plug-in replacement and Standalone Cascade; only the test-time LOMO query head retains Emb-4B query embeddings. UniRoute onboards unseen models using labeled error profiles on representative prompts. MoER LOMO requires zero target grades for the newcomer, using unlabeled newcomer probe outputs and graded seen peers.
+A.1 LLM Routing
+Dynamic LLM routing coordinates heterogeneous candidate pools across three classes distinguished by decision-time signals [1, 3, 4]:
+•
+Query-only predictive routers: Score candidates prior to generation from prompt embeddings via preference factorization, contrastive learning, graph networks, item-response models, cluster maps, or cost-aware bilinear ranking [5, 12, 6, 40, 21, 41, 30, 42, 43, 22, 34].
+•
+Model cascades: Invoke a cheaper model first and escalate using confidence, token uncertainty, POMDP meta-verification, or unified routing–cascading objectives [7, 44, 8, 35, 45, 2].
+•
+Collaborative, lookahead, and generative routers: Predict latent response representations in one forward pass before generation [39], or inspect generated answers via pairwise rankers, generative judges, or token-level routing [9, 10, 46].
+•
+Observed bottlenecks: Recent empirical audits expose narrow accuracy plateaus, OOD degradation, and topic-dominated embedding artifacts in query-only routers [16, 17, 14, 15]—motivations that MoER addresses via frozen sparse MoE routing patterns.
+A.2 Mechanisms under Mixture-of-Experts
+Sparsely-gated MoE LLMs decouple total parameter capacity from active compute by dispatching each token to a small subset of FFN experts [23, 49, 50, 26, 19, 27, 24]:
+•
+Theory and layer dynamics: Chen et al. [51] analyze how MoE gating partitions latent cluster structure; Xue et al. [47] document context-independent shallow routing and early lock-in; Lo et al. [48] observe deepening functional diversity across layers with final-layer distributional outliers.
+•
+Router probing vs. external routing: Probing studies reveal semantic specialization in router weights [20], extract them as training-free text embeddings [18], and read intra-model MoE routing states to detect hallucinations (InnerExpert [36]) or verify reasoning steps (RouteVerify [37]). MoER instead repurposes frozen MoE routing patterns for external black-box LLM selection, style-debiased answer verification, and costed 3-hop escalation across four benchmarks.
+A.3 Verification and Internal Probing
+Post-generation verification and internal-state routing span four families with distinct decision-time inputs and latency trade-offs:
+•
+Pairwise cross-encoders: Learned encoder rankers such as PairRM in LLM-Blender [9] score completed answer pairs in a single forward pass without autoregressive judge decoding, though they train dedicated ranker backbones over full text rather than reusing frozen MoE routing patterns.
+•
+Generative judges and confidence verbalization: LLM-as-a-Judge models [10] decode free-form critiques and verdicts, suffering multi-token decoding latency, truncation failures, and order sensitivity; verbalized confidence degrades under distribution shift [52, 53].
+•
+White-box dense prefill and logit routers: Varshney et al. [13] and Pandhare and Bharucha [38] probe prompt-side dense residual hidden states or logits from a local model to predict external model competence prior to generation.
+•
+Sparse routing verification (MoER): Our standalone verifier reads native sparse FFN routing distributions (mlp.gate) over deep answer body and conclusion tokens in one decode-free prefill pass per frozen MoE backbone—avoiding wide dense-state extraction, autoregressive judge decoding, and hyperparameter tuning. An optional high-budget dual-order 1-vs-1 extension (Appendix C) applies swap-antisymmetric scoring [54].
+Appendix B Implementation Details and Workloads
+B.1 Benchmarks, Candidate Pools, Grade Rules, and Fold Hygiene
+Table 4 specifies all four evaluation benchmarks, exact candidate pools, split protocols, and cost metrics.
+Table 4: Benchmark specifications, candidate pools, split protocols, and cost metrics. All four benchmarks provide full -model coverage; the 45,638-query Prefix-4 union spans OpenSpec-940, full RouterBench (5 non-GPT-4 models), and xRouteBench.
+Benchmark Queries (Main / Pref.-4) Complete Candidate Pool ( models) ID & OOD Split Protocol Cost Metric
+OpenSpec-940 940 / 940 5: Llama-3.1-8B [55], Mistral-Nemo-12B, Gemma-3-27B [56], non-think GLM-4.7-Flash, LFM2-24B-A2B ID: stratified 5-fold CV; OOD: 5-domain LODO (188/dom.) Active FLOPs
+RouterBench 2,000 / 36,481 6 (first 5 in Pref.-4): claude-v2, gpt-3.5-turbo-1106, Yi-34B-Chat, mixtral-8x7b-chat, code-llama-instruct-34b, gpt-4-1106-preview ID: 5-fold CV (5,472 test in Pref.-4); OOD: 8-family LODO Provider USD
+xRouteBench 8,217 / 8,217 6: cogito-v2-1-671b, llama-3.3-70b-instruct-turbo, deepseek-v3.1, mistral-small-3-24b-instruct, gemma-2-9b-it, llama-3-8b-instruct-lite ID: 3,729 official test; OOD: 13-task LODO Provider USD
+SPROUT-Hard 3,451 / – 6: openai-gpt-4o, aws-claude-3-5-sonnet-v1, wxai-llama-3-3-70b-instruct, openai-gpt-4o-mini, wxai-granite-3-8b-instruct, wxai-mixtral-8x7b-instruct ID: stratified 5-fold CV (4 hard datasets) Provider USD
+•
+OpenSpec-940 construction and grading: Built with seed 42 across 5 equal domains (200 tasks each; 60 tasks—12 per domain—are reserved as a separate pilot probe and excluded from evaluation, leaving , 188 per domain): Math (100 GSM8K [57] + 100 MATH-500 [58], symbolic math verifier), Code (100 MBPP [59] + 100 HumanEval [60], unit-test execution verifier), Science (152 MMLU [61] STEM/medicine + 48 ARC-Challenge [62], exact multiple-choice verifier), Chinese (200 C-Eval [63] across 17 subjects, exact multiple-choice verifier), and Logic/Constraint (100 deterministic logic puzzles + 100 programmatic constraint-following tasks). All 1,000 reference answers pass verification and 3,000 negative controls yield 0 passes; grades are strictly binary . OpenSpec-940 reuses only publicly released evaluation splits under their upstream open licenses and distributes a reproducibility manifest rather than redistributing restricted third-party test items.
+•
+RouterBench-2K sampling and SPROUT-Hard subset: The 2,000-query RouterBench subset draws a family-balanced sample from the 36,481-query release (all 80 MT-Bench queries plus 274–275 queries from each of ARC-Challenge, GSM8K, HellaSwag, MBPP, MMLU, OpenAI Evals, and WinoGrande) aligned 1-to-1 with the 6-model order in Table 4; Prefix-4 evaluates the first 5 non-GPT-4 models on all 36,481 queries. SPROUT-Hard retains the 3,451 queries from SPROUT’s four hard reasoning subsets (MMLU-Pro, GPQA-Extended, MuSR, and MATH; no separate LODO split is defined across these four heterogeneous datasets).
+•
+Fractional grades and threshold alignment: Across all 86,708 evaluated entries, OpenSpec-940 has 0 fractional grades; RouterBench-2K has 2,041 fractional grades (310 equal to , 2.58%); xRouteBench has 2,512 fractional grades (52 equal to , 0.11%); and SPROUT-Hard has 697 fractional grades (6 equal to , 0.03%). All routing metrics (AIQ, Score@BS, Sav95%, and prospective selected score) evaluate exact continuous mean grades . Training-fold positive centroids () use strict to exclude exact half-credit ties from the plug-in success prototype, whereas binary AUROC diagnostics use the standard split.
+•
+Zero held-out leakage & fold-internal fitting: Query-grouped folds prevent responses to the same query identifier from crossing train and test partitions; all training means, IDF weights, ZCA matrices, kernel weights, SVD bases, CKA weights, prototypes, calibrators, and ex-ante verification costs are fit strictly inside training folds. Plug-in disagreement weights normalize strictly inside each training fold.
+•
+Figure 3c–f probing spans and normalization ablations: In panels c–d, Query-MoE averages untuned Qwen3-30B-A3B routing distributions across 50%–100% depth on prompt ( raises 4-benchmark Top-5 / 15NN-AUC to ); Resp-MoE averages 55%–90% depth (128d, per-model mean-centered) over up to 1,024 answer tokens, versus 64-token prefixes for 2,560d Resp Emb-4B; Rand reports chance agreement on . In panel e, across OpenSpec-940 / RouterBench / xRouteBench / SPROUT-Hard (chance ), 5-fold ridge model-identity accuracy is on raw probabilities , on uncentered , and rises to under global Z-scoring, whereas per-model centering reduces all four to chance ().
+•
+Visual asset attribution: Model and provider icons in Figures 1–2 are adapted from @lobehub/icons (MIT License) for illustrative identification only; all trademarks and logos remain the property of their respective owners.
+B.2 Timing Workloads, Step 1 , and Cost Conversion
+Table 5 documents measured query-side (Step 1) and answer-verification (Step 2 and dual-order) timings alongside billing rates:
+•
+USD benchmarks (RouterBench, xRouteBench, SPROUT-Hard): Batched (, including readback; CPU kernel/NW head scoring is ms/query) throughput is billed at $3.50/hr (/s): ms/answer () for Qwen3-30B-A3B (Single-MoE), ms/answer () for Multi-MoE (Qwen3-30B-A3B + Gemma-4-26B-A4B, billing both), and ms/answer () for 64-token Emb-4B.
+•
+Active-FLOPs benchmark (OpenSpec-940): Realized verification FLOPs follow ( nominal for Single-MoE Qwen3-30B-A3B, for Multi-MoE, mean prompt tokens); online escalation uses training-fold per-model means while billing realized .
+•
+Query-side Step 1 overhead () and : On 64 real RouterBench prompts (, end-to-end including tokenization and FP16 readback), Step 1 Qwen3-30B-A3B takes ms ( prefill, ), ms (, ), and ms (, ; active FLOP-units on OpenSpec-940, of Best-Single’s units), compared with ms () for Emb-4B. Primary Table 1 reports (excluding ); Appendix Tables 9–10 audit frozen prospective policies, end-to-end , and matched-span controls.
+Table 5: Measured query-side (Step 1) and verification (Step 2 / pairwise) workloads. Top: 64 RouterBench prompts billed at $3.50/hr (). Middle: batched Step 2 verifier rates on USD pools. Bottom: 32 OpenSpec-940 traces (greedy judges capped at 256 tokens).
+Checkpoint / Mode Batch Cap / Span Time / Call Billing / Role
+Emb-4B Query () 16 / 1 Prompt 9.8 / 22.5 ms ()
+Qwen3-30B-A3B Step 1 () 16 / 1 15.3 / 43.4 ms ()
+Qwen3-30B-A3B Step 1 () 16 / 1 25.3 / 184.1 ms ()
+Qwen3-30B-A3B Step 1 () 16 / 1 35.2 / 328.4 ms ()
+Emb-4B Verifier (solo) 64 tok 6.0 ms ()
+Qwen3-30B-A3B (Single-MoE solo) 1024 tok 10.3 ms ()
+Qwen3-30B + Gemma-4 (Multi-MoE solo) 1024 tok 10.3+10.8 ms ()
+Qwen3.6 / Gemma-4 (solo) 16 1024 tok 20.9 / 29.8 ms Fig. 6c
+Qwen3.6 / Gemma-4 (solo) 1 1024 tok 99.6 / 68.4 ms Fig. 6c
+Qwen3.6 / Gemma-4 (1-vs-1 pair) 1 pair 299.5 / 231.9 ms Table 13
+Qwen3.6 / Gemma-4 (Judge pair) 1 228/234 tok 10.5 / 9.6 s Fig. 6c ()
+B.3 Multi-Hop Scaling, Plug-In Details, and Hyperparameters
+Figure 7 illustrates the asymmetric multi-hop scaling law () and the verifier comparison from Section 5.3; Algorithm 2 and Eqs. (9)–(11) document the Section 4.1 MoE-router plug-in (0-Emb replacement and auxiliary Prefix-4); Table 6 lists every reproducibility constant for standalone MoER, the plug-in, and all baselines.
+Section 4.1 plug-in query features and calibrated heads.
+For the 0-Emb plug-in (§4.1), the frozen MoE prefills prompt () and decodes a short -token local draft (). At each layer , we map span-averaged routing distributions onto the Hellinger sphere: , , and . On , we blend raw grades with fold-internal out-of-fold (OOF) response-routing predictions into a denoised quality target . We then fit channel-specific centered kernel alignment (CKA) weights against (for quality) and log cost (for cost). Concatenating all weighted blocks with prompt and draft summary statistics yields:
+(9)
+To produce leave-one-query-out auxiliary scores for the 0-Emb plug-in (note that standalone MoER in §4.2 replaces these entirely with training-free Eq. 4b), we combine three direct predictors on —RBF kernel, multi-label logistic, and disagreement-weighted ridge—with two response-anchored heads fit on : a prototype head and a ridge target head :
+(10)
+From cost-aligned routing features (or embeddings in the Ctrl baselines), we predict scaled log cost and invert via a log-normal residual correction using OOF variance and calibration factor :
+(11)
+clipped below at zero. For 0-Emb, we concatenate the SVD projection of with leave-one-query-out quality scores when refitting each base router (Table 6).
+Algorithm 2 MoE-Router Plug-In (0-Emb) and Auxiliary Prefix-4 Check
+0: Query , pool , base router , frozen MoE, bank , cost weight , mode .
+0: Selected candidate response .
+1: Offline: Fit plug-in (Eqs. 9–10), (Eq. 11), and Prefix-4 scalars () on .
+2: Prefill + draft () (Eq. 9) 0 ext. calls
+3: Predict plug-in scores and (Eq. 11) for all
+4: if mode 0-Emb then Refit without embeddings
+5: Refitted scores
+6:
+7: else Prefix-4 early-execution
+8: top-2 of frozen with base scores
+9: Read first 4 MoE tokens from openings; prefill
+10: ,
+11: if (prefixes usable and ) else
+12: end if
+13: return complete response from candidate
+Figure 7: Asymmetric multi-hop scaling () and verifier comparisons across 7 settings (). (a)–(b) Under the same Eq. (7) progressive policy, Emb-4B verifiers plateau early whereas MoER keeps gaining through . (c) On identical (Eq. 5), all simple MoER verifier families substantially exceed matched 0-HP Emb-4B (Table 8).
+Table 6: Complete hyperparameter and reproducibility specification across standalone MoER, the Section 4.1 plug-in, extensions, and 2026 baselines.
+Module / Stage Exact Configuration, Dimensions, and Hyperparameters
+Standalone MoER Framework (§4.2: 0-Train Step 1, 0-HP Step 2, 3-Hop Cascade)
+Frozen MoE Backbones Single-MoE: Qwen3-30B-A3B (, bias-free softmax, 3.3B active; reused across Steps 1 and 2). Multi-MoE: adds Gemma-4-26B-A4B (, 4.0B active; two models total, billing both prefills). Short draft uses on RouterBench/xRouteBench/SPROUT-Hard and on OpenSpec-940 (stopping early on EOS; empty drafts fall back to ).
+Step 1 Query Retrieval (Eq. 4b) Deep-half (–) Hellinger prompt+draft vector ; training-fold mean centering, 0-label IDF scaling (removing it shifts Multi-MoE AIQ by pp), unit norm . Full-bank Nadaraya–Watson retrieval over with temperature yields both and with zero training.
+Step 2 Style Debiasing (Eq. 5) Single decode-free prefill per verifier MoE over deep layers (20 layers on Qwen3-30B-A3B, 12 layers on Gemma-4-26B-A4B; excluding shallow lexical layers and final-layer outliers), concatenating per-layer equal-weight body_mean and end_16 (final 16 tokens) Hellinger vectors into (d / d). Zero-label per-model training-fold mean centering , followed by top- regularized PCA/ZCA whitening fit on up to subsampled unlabeled training responses (, zero tuned HPs) and unit norm .
+Step 2 0-HP Kernel (Eq. 6) with canonical median Euclidean bandwidths , and ridge weight (zero tuned HPs; unit bandwidth trails by pp AIQ). Solved in closed form via Cholesky over up to stratified training anchors (all entries if ), predicting residual and clipping . Multi-MoE averages the per-backbone response cosine similarities inside with zero extra parameters.
+Verifier Family Spectrum Evaluated on the exact same : MoER-NW (100% training-free, 1 HP: 50/50 average of same-model and all-bank nearest-response voting with Zelnik-Manor–Perona local scale and 0-parameter Bayes logit prior shift ), MoER-NCA (single linear projection , , 220 Adam steps, ), and MoER-Linear (default logistic regression , 0 HP, on ).
+Step 3 Cascade Grid (Eq. 7) progressive confidence-threshold sweep: (13 pts), (, ), , (), , unioned with query-only policies ( retrospective; 71 pts on for prospective selection).
+Prospective Selector Strictly inside each training fold using query-grouped 5-fold block-Gram OOF verification scores (zero test leakage) and training-fold Best-Single : for budget cap (), pick (infeasible fallback: min-cost policy); for Target-95%, pick (infeasible fallback: max-score policy). Analytical rate-matched random stopping matches the split’s realized hop-2 and hop-3 escalation rates over the exact same ladder and verifier winner rule; 2,000 query-level bootstrap resamples hold predictions and policies fixed.
+Section 4.1 MoE-Router Plug-In (0-Emb), Auxiliary Prefix-4, & 2026 Baselines
+Plug-In Features & Heads Eq. (9) stacks CKA-weighted routing features (vs. OOF-denoised targets and scaled log costs) + summary stats . Five plug-in heads (RBF 1,200 landmarks, multi-label logistic, disagreement ridge, prototype Eq. 10, target ridge) supply LOO scores concatenated with 160d SVD of for 0-Emb; cost head Eq. (11) uses , , .
+Auxiliary Prefix-4 Offline replay over first 4 Qwen3-30B-A3B tokens per top-2 candidate ( ID / OOD OpenSpec, ID / OOD RouterBench-36.5K, ID / OOD xRouteBench); within-query centered ridge scorer over IDF-weighted 4-token routing patterns; empty/invalid openings abstain ().
+Base Routers & 2026 Models CARROT / HybridLLM: per-model logistic regression (; 128d SVD if ) paired with Eq. (3). Same 7-setting query-only protocol on 32d SVD unit embeddings (, 2-fold inner Platt) for UniRoute [22] (-cluster softmax, ) and EquiRouter (local adaptation) [34] (rank-8 bilinear net, calibrated BCE cost-aware pairwise logistic loss over ).
+Cascading Baselines Strictly fold-internal on frozen Emb-4B (PCA-64 per channel on unit query , 64-tok response , and , plus , , , per-model length z-score, and one-hot ; 2-layer MLP with 128 hidden units, LayerNorm, ReLU, dropout , AdamW , 18 epochs, BCE; billed at exact Emb-4B , ms/ on USD pools and proportional active FLOPs on OpenSpec-940, zero verifier fee on terminal unconditional hops). FrugalGPT [7]: training-fold ascending-cost chains up to with greedy threshold stopping ( VerAUC; -logistic control yields AIQ; full-chain yields AIQ). AutoMix [35]: query-grouped 5-fold OOF scores calibrate 16-bin PAVA-monotone POMDP likelihoods (, VerAUC, Brier vs. raw MLP) and conditional transitions strictly inside , solving backward-induction Bellman VOI (accept, escalate with/without verification, or direct-skip to tier 3) across 120 values over ascending-cost tiers (-logistic control: AIQ).
+Zero-Label Onboarding (§4.3) & High-Budget Extension (Appendix C)
+LOMO Onboarding (Eq. 8) Seen-pooled standardization over clip unit norm; zero-intercept ridge selects via 3-fold CV with slope clipped to ; PeerBlend averages .
+Dual-Order 1-vs-1 & Judge Top-2 shortlist scored by odd-RBF kernel ridge over both orders and (5 splits: 4 ID + OpenSpec OOD). Greedy generative judge (max_new_tokens) requests Final Verdict: [[A]]/[[B]]; both orders parse on (Qwen3.6 ID/OOD) and (Gemma-4) due to cap truncation (order consistency and among both-parsed pairs; lenient regex matches within pp). Unparsed, single-order, or conflicting pairs fall back to Step 1 candidate .
+Table 7: Per-router MoE-router plug-in audit across twelve 2024–2026 router configurations. Left: 7-split mean query-only AIQ, ML-AUROC, and Sav95% under zero-embedding replacement (0-Emb). Right: offline Prefix-4 replay grade gain (Score, pp) over each router’s first choice across 60 evaluations ( queries; 58/60 wins).
+Query-Only AIQ (%) ML-AUROC (%) Sav95% Prefix-4 Score (pp)
+Base Router Configuration Base Ctrl 0-Emb Base 0-Emb Base 0-Emb Emb-4B Dense-7B MoE-4
+Avengers-Pro (minmax) 69.36 70.91 71.81 49.62 54.74 37.5 59.9 +0.61 +1.98 +2.31
+Avengers-Pro (raw) 69.53 71.17 72.03 56.88 64.70 39.9 58.7 +0.42 +1.78 +2.55
+JiSi-Retrieval (2026) 69.64 70.98 71.61 59.45 66.33 37.0 53.0 +0.30 +1.82 +2.69
+RouteLLM (Pairwise) 68.95 70.98 71.05 48.53 51.04 40.0 56.4 +0.40 +1.60 +1.89
+RouterDC (Contrast.) 68.58 70.97 71.24 47.72 58.03 34.8 54.3 +0.19 +0.91 +1.88
+IRT-Router (ACL’25) 69.93 71.32 72.18 59.36 69.69 42.2 61.0 +0.57 +1.94 +2.41
+EmbedLLM (ICLR’25) 69.51 70.87 71.88 60.00 69.21 42.5 59.1 +0.54 +2.06 +2.44
+GraphRouter (ICLR’25) 69.36 71.08 71.80 58.99 65.72 34.7 56.0 +0.25 +1.94 +2.69
+CARROT / HybridLLM 69.48 70.72 72.26 61.10 69.55 41.5 61.8 +0.35 +1.88 +2.30
+RouterBench MLP 68.83 70.06 70.77 60.61 66.63 40.5 55.8 +0.86 +2.03 +2.83
+10-Router Macro Mean 69.32 70.91 71.66 56.23 63.56 39.0 57.7 +0.45 +1.79 +2.40
+UniRoute (ICLR’26) 70.32 72.03 72.39 62.26 69.53 45.9 62.1 – – –
+EquiRouter (NeurIPS’26, local) 71.38 72.55 72.51 63.40 71.64 54.4 64.5 – – –
+Appendix C Extended Experimental Results
+Table 8: Ablations and verifier comparisons across all 7 settings (, unless noted). We report 7-split mean verifier AUROC (VerAUC), overall and OOD AIQ, Score@BS (S@BS), Sav95%, and splits Best-Single (BS).
+Variant VerAUC AIQ OOD S@BS Sav95% BS
+Emb-4B (0-HP Kernel, ) 67.53 72.06 68.95 75.24 60.9 3/7
+Cheap-First + Single-MoE Ver. () 83.70 72.77 70.82 77.53 67.6 6/7
+MoER Step 1 Only (0-Train, ) 67.94 73.22 70.71 75.75 71.6 4/7
+Multi-MoE () Feature, Debiasing & Bandwidth Ablations
+w/o end16 (body only) 83.62 74.55 71.94 77.82 80.2 7/7
+w/o ZCA Whitening 84.38 74.67 72.00 78.19 78.9 6/7
+w/o Query Factor ( only) 84.45 74.91 72.21 78.23 79.2 7/7
+w/o Per-Model Centering 84.80 74.97 72.38 78.25 80.2 7/7
+Unit Bandwidth () 84.76 74.94 72.35 78.28 78.9 7/7
+Verifier Family Spectrum (Same 2-Line , ) & Hop Depth
+MoER-NW (0-Train, 1 HP, Single-MoE) 79.07 74.33 71.59 77.43 78.5 5/7
+MoER-NCA (1 Matrix , Multi-MoE) 83.57 74.87 72.02 77.97 80.5 6/7
+MoER-Linear (, 0 HP, Multi-MoE) 84.42 74.91 72.23 78.25 79.5 7/7
+MoER (Single-MoE / Multi-MoE, ) 83.70/84.95 74.72/74.83 72.24/72.15 77.67/78.00 79.6/79.1 6/7 / 7/7
+MoER (Single-MoE, 0-HP, ) 83.70 74.87 72.47 77.94 79.7 6/7
+MoER (Multi-MoE, 0-HP, ) 84.95 75.01 72.40 78.38 79.8 7/7
+This section provides complete breakdowns supporting Section 5:
+•
+Per-router plug-in audit (Table 7): All twelve configurations improve in 7-split mean AIQ ( to pp) and Sav95% ( to pp) under zero-embedding representation replacement, and all ten Prefix-4 configurations outperform 4-token Emb-4B and 7B dense verifiers.
+•
+Prospective frozen policies and stopping ablations (Table 9): Reports held-out score, realized cost (including Emb-4B per-split cost), verification and 2nd/3rd-hop escalation rates, and paired 95% bootstrap CIs at both 50%-BS and 100%-BS targets for Single-MoE and Multi-MoE (). Under unbuffered Target-95%, Single-MoE averages at BS ( strict attainment) and Multi-MoE averages at BS (), versus at BS () for Emb-4B.
+•
+End-to-end , matched 64-token verifier, and Step 1 controls (Table 10): Audits query-inclusive Sav95% () for Single-MoE and Multi-MoE (; matched 0-HP Emb-4B averages ), alongside the 7-split matched-span 64-token verifier control (answers tokens: OpenSpec, RouterBench, xRouteBench OOD/ID, SPROUT-Hard) and Step 1 ablations.
+•
+Zero-label LOMO onboarding audit (Table 11): Reports all four newcomer/regime rows under matched blending alongside peer-only Eq. (8) ( pooled recovery, mean-of-ratios). Independently, our 0-HP Multi-MoE kernel (Eq. 6) trained solely on seen peers verifies unseen newcomer answers at (Gemma-3 ID/OOD) and (GPT-4 ID/OOD) AUROC, versus and for matched 0-HP Emb-4B.
+•
+High-budget dual-order 1-vs-1 reranking and same-backbone controls (Tables 12–13): Under a separate high-budget setting where all candidates generate answers (not used by the §4.2 main cascade), we shortlist the top two answers by Step 2 score and run the frozen MoE twice—once in each order and —with a swap-antisymmetric pairwise scorer whose sign reverses upon swapping (Table 6). Across 5 splits, this raises mean accuracy from (first choice) to (Table 12), and Table 13 reports matched-checkpoint mlp.gate vs. dense, output-head, and decoded-judge controls on the same Top-2 shortlist.
+Table 9: Held-out score and realized cost (, % of ) of frozen policies () with paired 95% bootstrap CIs. Thresholds are selected inside training folds (Table 6). Ver/E2/E3: verification and hop-2/3 rates (%); 1M: Single-MoE; Adap. vs. Rand: vs. rate-matched random stopping.
+Query-Only Emb-4B Single-MoE (, Frozen) Single-MoE Paired 95% CI (pp)
+Setting BS Score Cost Score Cost Ver/E2/E3 vs. Best-Single vs. Emb-4B Adap. vs. Rand
+Panel A: 50%-BS Target (Single-MoE: on 3/7, on 7/7; Multi-MoE: on 4/7, on 7/7)
+OpenSpec ID 70.53 71.38 38.5% 74.26 52.8% 94/60/35
+OpenSpec OOD 70.53 69.68 67.5% 73.72 80.5% 100/82/44
+RouterBench ID 74.16 73.61 51.0% 74.80 46.0% 92/30/2
+RouterBench OOD 74.16 73.88 93.8% 73.12 47.8% 86/27/0
+xRouteBench ID 80.54 76.37 64.4% 78.84 68.6% 100/75/35
+xRouteBench OOD 77.35 71.21 48.4% 76.33 56.9% 100/47/16
+SPROUT-Hard ID 79.37 81.56 44.2% 83.55 49.2% 98/76/28
+7-Split Mean (50%-BS, 1M) 75.23 73.96 58.3% 76.37 57.4% (3/750%) 95.5/56.9/23.0 (3/7 sig.) (6/7 sig.) (7/7 sig.)
+Multi-MoE () 7-Split Mean 75.23 73.96 58.3% 75.62 58.0% (4/750%) 96.2/50.0/16.3 (2/7 sig.) (4/7 sig.) (7/7 sig.)
+Panel B: 100%-BS Target (Single-MoE: on 4/7; Multi-MoE: @ , 5/7 sig. over BS, 0 neg.)
+OpenSpec ID 70.53 72.98 71.7% 76.49 92.3% 98/75/30
+OpenSpec OOD 70.53 70.00 85.9% 73.83 113.6% 100/98/17
+RouterBench ID 74.16 74.56 85.8% 75.30 68.1% 86/24/5
+RouterBench OOD 74.16 74.11 100.0% 72.97 88.0% 94/56/2
+xRouteBench ID 80.54 77.98 80.3% 82.01 126.7% 100/73/30
+xRouteBench OOD 77.35 73.53 79.9% 77.93 112.0% 100/59/33
+SPROUT-Hard ID 79.37 81.63 47.5% 84.09 91.5% 98/68/11
+7-Split Mean (100%-BS, 1M) 75.23 74.97 78.7% 77.52 98.9% (4/7100%) 96.6/64.8/18.2 (6/7 sig.) (5/7 sig.) (6/7 sig.)
+Multi-MoE () 7-Split Mean 75.23 74.97 78.7% 77.98 101.8% (4/7100%) 98.8/60.6/25.3 (5/7 sig.) (5/7 sig.) (5/7 sig.)
+Table 10: End-to-end query-overhead sensitivity and 7-split attribution controls (). Panel A adds Step 1 cost (Table 5) to Sav95% for Emb-4B, Single-MoE (1M), and Multi-MoE (MM), with break-even . Panel B audits 64-token verifiers and Step 1 variants.
+Panel A: Retrospective End-to-End Sav95% Panel B: 7-Split Attribution Controls ()
+Setting Emb Q-Only 1M () MM () Break-Even Controlled Variant VerAUC AIQ / S@BS Sav95%
+OpenSpec ID 90.5% 90.4% 90.4% 5,514 FLOPs Matched 64-Tok Verifier (fixed 0-train Step 1 & 0-HP kernel)
+OpenSpec OOD 59.5% 78.6% 75.7% 4,812 FLOPs Step 1 Only (0-train MoER) 67.94 73.22 / 75.75 71.6
+RouterBench ID 89.4% 90.6% 91.0% 4,319 ms Emb-4B (64-tok, 2560d) 70.36 73.33 / 75.90 74.1
+RouterBench OOD 43.4% 84.4% 84.3% 4,023 ms MoE Routing (64-tok, 4L) 79.45 74.04 / 76.65 78.0
+xRouteBench ID 32.4% 47.0% 47.6% 246 ms MoE Full (1024-tok, 1M) 83.70 74.87 / 77.94 79.7
+xRouteBench OOD 18.6% 58.0% 60.8% 297 ms Step 1 Query-Only Ablation (0-Train vs. Trained, )
+SPROUT-Hard ID 91.9% 91.6% 91.6% 4,775 ms Emb-4B (0-Train / RBF) 64.5/66.6 71.93 / 72.32† 59.3 / 62.3
+7-Split Mean 60.8% 77.2% 77.3% – MoER S1 (Plain / IDF80) 67.1/67.9 73.06 / 73.22† 69.1 / 71.6
+†AIQ (%) per listed Step 1 variant (Emb-4B S@BS: ; MoER S1 S@BS: ); all variants attain Sav95% on 7/7 splits.
+Table 11: Zero-label LOMO onboarding across held-out newcomers (Gemma-3-27B on OpenSpec-940; GPT-4 on RouterBench). Every arm uses unlabeled newcomer probes (Probes/fold), graded peers, and a shared Emb-4B query head. Peer-Mean sets in Eq. (8); Rec. reports recovery of supervised gain (Sup. over NoNew).
+Setting (Newcomer) Probes NoNew Alw-New Sup. Peer-Mean Emb Blend Dense Blend MoER Blend MoER Peer Rec.
+OpenSpec ID (Gemma-3) 752 65.96 70.53 70.96 66.28 66.49 70.74 70.43 71.28 106.4%
+OpenSpec OOD (Gemma-3) 752 62.66 70.53 68.19 62.66 62.55 68.19 69.15 68.40 103.8%
+RouterB. ID (GPT-4) 1,600 65.07 74.16 75.11 65.08 65.15 72.20 70.98 72.75 76.5%
+RouterB. OOD (GPT-4) 1,725–1,920 59.62 74.16 71.98 59.60 60.04 68.77 67.97 69.61 80.8%
+4-Split Mean (2 Models) – 63.33 72.35 71.56 63.41 63.56 69.98 69.63 70.51 87.2%
+Table 12: High-budget dual-order 1-vs-1 verification across 5 splits of four benchmarks. All candidates generate answers; Qwen3.6-35B-A3B duels the Step 2 Top-2 shortlist in both orders (raising mean accuracy from to ).
+Benchmark / Split Best-Single Avengers-Pro (Query-Only Ref.) MoER 1-Duel vs. Emb
+OpenSpec-940 ID 70.53 71.28 80.43 +9.15
+OpenSpec-940 OOD 70.53 68.94 78.72 +9.78
+RouterBench ID 74.16 74.02 75.68 +1.66
+xRouteBench ID 80.54 77.69 84.08 +6.39
+SPROUT-Hard ID 79.37 82.10 86.03 +3.93
+5-Split Mean 75.03 74.81 80.99 +6.18
+Table 13: Matched-backbone readout controls on OpenSpec-940 (ID / OOD) and batch-1 pairwise latency. Accuracy is evaluated on the fixed Top-2 shortlist (Qwen3.6-35B-A3B / Gemma-4-26B-A4B). mlp.gate, dense, and lm_head readouts share dual-order prefill timing versus 256-token-capped greedy judges (32 cases).
+Readout (Qwen3.6 / Gemma-4) Per-Layer Width ID Acc. (%) OOD Acc. (%) Pair Latency () Speedup vs. Judge
+Emb-4B Avengers-Pro (Query-Only Ref.) 2,560 71.28 68.94 – –
+Decoded Judge + Fallback (256-tok cap) Decoded 79.4 / 79.5 76.2 / 77.2 10.5 / 9.6 s 1.0
+1-Tok lm_head Probe 1 80.2 / 79.9 77.8 / 77.9 300 / 232 ms 35–41
+Full-Dense Hidden State 2,048 / 2,816 80.4 / 79.7 78.1 / 78.3 300 / 232 ms 35–41
+mlp.gate (MoER) 256 / 128 80.4 / 80.0 78.7 / 78.0 300 / 232 ms 35–41
+Appendix D Backbone Model Scaling: Frozen Sparse MoEs vs. Dense Embeddings
+To evaluate whether dense text embeddings can close the routing and verification gap simply by scaling backbone capacity, we compare Qwen3-Embedding across more than an order of magnitude in active parameters (, where active equals total parameters, tested on both matched 64-token and full 512-token response spans) against seven frozen MoE backbones spanning six model families (– active, – total, –) across OpenSpec-940 and RouterBench-2K Full-6 (4 splits: 2 ID + 2 OOD; Figure 8 and Table 14). All variants follow the identical zero-leakage folds and bill active-parameter- and span-scaled verifier costs in (FP16 vs. 4-bit DWQ Qwen3-Emb-4B shows mean / median cosine similarity over all 940 OpenSpec queries). Three structural scaling contrasts emerge across all four ID and OOD settings:
+•
+Dense embeddings plateau—and overfit OOD—as scale grows: Expanding Qwen3-Embedding from to degrades OOD query ranking under an identical RBF head ( ML-AUROC vs. for OLMoE and for MoER Step 1; on RouterBench-2K OOD, DeepSeek-V2-Lite reaches vs. for Emb-8B) and produces nearly flat full-cost cascade efficiency even on full 512-token responses.
+•
+Small active MoEs overtake much larger dense encoders: Even the smallest -active MoE (OLMoE-1B-7B) already matches or surpasses the -active embedding model in both controlled pure verification and self-contained end-to-end cascading at fewer active parameters per token.
+•
+Expert granularity drives sparse scaling at fixed active compute: Under an identical Emb-4B query index and prior (eliminating query-side confounding), coarse 64-expert MoEs improve steadily with total capacity and depth, whereas stepping up to fine-grained 128–256 expert routing (Qwen3-30B-A3B, Gemma-4-26B-A4B, Qwen3.6-35B-A3B) triggers a sharp jump in verification AUROC and OOD transfer across independent model families—including matched-capacity comparisons against 64-expert GLM-4.7-Flash at constant active parameters.
+Figure 8: Active-parameter scaling of frozen MoE backbones versus dense text embeddings (4 splits, Table 14). (a) Step 1 OOD multi-label AUROC under a shared RBF head (Qwen3-Embedding vs. frozen MoEs). (b) Step 2 controlled verifier AUROC (shared Emb-4B prior). (c) Full-cost cascade AIQ () across active parameter budgets.
+Table 14: Backbone scaling audit across OpenSpec-940 and RouterBench-2K Full-6 (4-split means: 2 ID + 2 OOD; Figure 8). Controlled Verifier fixes the query index and Step 1 prior to Emb-4B (ZeroC AIQ zeroes verifier cost). End-to-End Cascade reports native single-backbone cascades and MoER Step 1 pairings.
+Backbone Scale Controlled Verifier (Shared Emb-4B Prior) End-to-End Cascade
+Backbone / Configuration Act. Tot. ID AUC OOD AUC 4-Sp AUC AIQ ZeroC AIQ AIQ S@BS Sav95%
+Dense Text Embeddings (Active = Total Parameters; 64-tok matched & 512-tok full response)
+Qwen3-Emb-0.6B (64-tok) 0.6B 0.6B – 78.72 51.14 64.92 70.61 70.67 70.24 73.15 65.8
+Qwen3-Emb-0.6B (512-tok) 0.6B 0.6B – 79.45 55.37 67.41 70.63 70.67 70.35 73.06 65.8
+Qwen3-Emb-4B (64-tok, FP16) 4.0B 4.0B – 78.78 53.64 66.21 70.66 70.68 70.66 73.16 71.7
+Qwen3-Emb-8B (64-tok) 8.0B 8.0B – 79.89 54.52 67.21 70.65 70.73 70.63 73.43 71.8
+Qwen3-Emb-8B (512-tok) 8.0B 8.0B – 80.88 57.97 69.42 70.78 70.98 70.66 73.43 72.1
+Frozen Sparse MoE Backbones — Coarse 64-Expert Tier (1.3B–3.0B Active)
+OLMoE-1B-7B (Native E2E) 1.3B 6.9B 64 80.59 59.06 69.83 70.73 70.76 70.67 73.35 70.9
+OLMoE-1B-7B (+ MoER S1) 1.3B 6.9B 64 80.59 59.06 69.83 70.73 70.76 71.19 73.64 79.9
+Moonlight-16B-A3B (Native E2E) 2.8B 16.0B 64 82.31 58.59 70.45 70.73 70.88 70.95 72.88 72.2
+Moonlight-16B-A3B (+ MoER S1) 2.8B 16.0B 64 82.31 58.59 70.45 70.73 70.88 71.14 73.52 80.2
+ERNIE-4.5-21B-A3B (+ MoER S1) 3.0B 21.0B 64 82.08 58.18 70.13 70.96 71.11 71.41 74.13 80.1
+GLM-4.7-Flash (+ MoER S1) 3.0B 30.0B 64 83.89 59.69 71.79 70.94 71.14 71.48 73.75 81.3
+Frozen Sparse MoE Backbones — Fine-Grained 128–256 Expert Tier (3.0B–4.0B Active)
+Gemma-4-26B-A4B (+ MoER S1) 4.0B 26.0B 128 88.84 72.88 80.86 71.57 71.88 71.86 74.31 84.3
+Qwen3-30B-A3B (Native E2E) 3.3B 30.5B 128 89.18 72.75 80.97 71.76 72.00 72.00 74.34 86.0
+Qwen3.6-35B-A3B (+ MoER S1) 3.0B 35.0B 256 88.75 71.34 80.05 71.83 72.06 71.99 74.56 85.8
+Appendix E Standalone Internal-Signal Comparison on Qwen3-30B-A3B
+To test whether sparse MoE routing patterns outperform other non-embedding internal signals from the same frozen forward pass, we extract standalone answer-token readouts from our primary Single-MoE backbone (Qwen3-30B-A3B, / active, ) across OpenSpec-940 and RouterBench-2K Full-6 (4 splits: 2 ID + 2 OOD; Table 15) under the identical Controlled Verifier protocol of Table 14 (shared Emb-4B prior, folds, and verifier cost). We compare: (i) lm_head causal likelihood (NLL/PPL mean, std, max, start4, end16, slope, and Min-K% at ; ), (ii) lm_head vocabulary entropy, top-1 prob, and top-1–top-2 margin (, and combined LM-Head Full), (iii) 48-layer residual dynamics (relative update norm, layer cosine drift, start4end16 drift, log norm; ), (iv) final-layer dense states (), and (v) MoER mlp.gate ( experts/layer, narrower per layer than dense states):
+•
+Unanimous best across all four splits and cascade metrics: Standalone mlp.gate ranks first on every split (OpenSpec ID/OOD , RouterBench ID/OOD , 4-split mean ), beating wider last-layer dense states ( pp AUROC, pp OOD, pp AIQ), residual dynamics ( pp AUROC, pp OOD), and all lm_head probes (– pp).
+•
+Token-level lm_head signals stagnate with scale: Under the same protocol on OLMoE-1B-7B ( active, ), lm_head 4-split controlled VerAUC stays nearly flat (Full , NLL/Min-K% , VocabEnt ), mirroring dense embedding saturation (Emb-8B 512-tok ), whereas mlp.gate jumps pp () and residual dynamics pp ().
+•
+Lower raw style leakage than dense and residual readouts: On linear external-model identification (chance ), raw mlp.gate leaks less identity () than last-layer dense states () and residual dynamics (), and mean centering reduces mlp.gate to (and dense states to ).
+Table 15: Standalone internal-signal comparison on the same frozen Qwen3-30B-A3B forward pass (4-split means across OpenSpec-940 and RouterBench-2K Full-6). All signals follow the Controlled Verifier protocol of Table 14. Width / Dim lists per-layer or total readout dimension; Raw ID () is uncentered model-identity accuracy (chance ).
+Pure Verification AUROC (%) Controlled Cascade (Shared Emb-4B Prior) Style Audit
+Standalone Internal Signal Width / Dim ID OOD 4-Sp Mean AIQ ZeroC AIQ S@BS Sav95% Raw ID ()
+Same Frozen Qwen3-30B-A3B Forward Pass (30.5B Total / 3.3B Active, 48L 128E; Strictly Standalone)
+LM-Head VocabEnt + Margin 9 78.60 58.53 68.57 70.68 70.77 73.37 71.7 25.55
+LM-Head NLL / PPL / Min-K% 9 79.47 58.97 69.22 70.84 71.00 73.52 74.3 34.01
+LM-Head Full (NLL + VocabEnt) 18 80.18 61.77 70.98 70.84 70.89 73.43 72.7 35.88
+48L Residual Dynamics 192 86.72 65.35 76.04 71.34 71.54 73.86 77.9 54.36
+Last-Layer Dense Hidden State 2,048 87.61 68.94 78.27 71.14 71.36 73.69 72.6 57.69
+mlp.gate (MoER) 128 / L 89.18 72.75 80.97 71.76 72.00 74.55 78.9 49.36
+External Dense Embedding References (Controlled Verifier from Table 14)
+Qwen3-Emb-4B (64-tok, FP16) 2,560 78.78 53.64 66.21 70.66 70.68 73.16 71.7 –
+Qwen3-Emb-8B (512-tok) 4,096 80.88 57.97 69.42 70.78 70.98 73.54 72.0 –
+Experimental support, please view the build logs for errors. Generated by L A T E xml .
+Instructions for reporting errors
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the methods listed below:
+Click the "Report Issue" () button, located in the page header.
+Tip: You can select the relevant text first, to include it in your report.
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability should not be a barrier to accessing research. Thank you for your continued support in championing open access for all.
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+We gratefully acknowledge support from our major funders, member institutions, , and all contributors.
+About · Help · Contact · Subscribe · Copyright · Privacy · Accessibility · Operational Status (opens in new tab)

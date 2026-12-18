@@ -1,0 +1,492 @@
+Skip to main content
+Report GitHub Issue
+×
+Title:
+Content selection saved. Describe the issue below:
+Description:
+Submit without GitHub Submit in GitHub
+Why HTML? Report Issue Back to Abstract Download PDF Contents Reading mode Colour theme
+Abstract
+1 Introduction
+2 Related Work
+Model routing.
+Adaptive routing and reinforcement learning.
+Efficient multimodal inference.
+3 Problem Formulation
+Routing objective.
+Adaptation protocol.
+Cost for comparison.
+4 Method
+4.1 Decision Models as Card-conditioned Routers
+Routing request.
+Policy.
+4.2 Open-weight Cost-aware Reward
+Engine-calibrated cost.
+Reward.
+4.3 Open-weight Exploration and Policy Optimization
+4.4 API Training with Reward-derived Soft Labels
+5 Experiments
+5.1 Setup
+Expert pools.
+Benchmarks.
+Baselines and metrics.
+Routing time.
+5.2 Adaptation to New Tasks
+Retention and adaptation.
+5.3 Adaptation to Expanding Expert Pools
+Using added experts.
+Exploration budget for a new pool.
+5.4 Routing Quality and Cost
+5.5 Adapting to a Pool of API Models
+Training on the API pool.
+Quality and cost.
+Where the savings come from.
+5.6 Analysis
+Routing time and .
+Router scale.
+5.7 Ablation Study
+6 Conclusion
+References
+A Router Designs and LoRA Variants
+Pointer-head parameterization.
+A.1 Main-suite Results
+A.2 Task Adaptation
+A.3 Trade-off across Router Designs
+B API Router Training
+C Hyperparameters
+D Training Protocols for Expanding Pools
+E Feedback Required to Add One Expert
+Protocol.
+Training and evaluation.
+Sample threshold.
+Results.
+License: arXiv.org perpetual non-exclusive license
+arXiv:2611.30162v1 [cs.LG] 23 Nov 2026
+AdaptRouter: Adaptive Routing across Evolving Tasks and Models
+Jingpu Yang Affiliation: Beihang University Affiliation: Beijing Zhongguancun Academy Fengxian Ji Affiliation: Northeastern University Tianhao Li Affiliation: Northeastern University Juanfan Wu Affiliation: Beijing Institute of Technology Yufeng Wang Affiliation: Beihang University Shuxin Zheng Affiliation: Beijing Zhongguancun Academy Xiaoqing Zhang
+Abstract
+Model routing assigns each query to a suitable foundation model, but tasks and available models keep changing, and existing routers are either untrained for the pool at hand or fit once and forget earlier tasks when updated. We present AdaptRouter, an adaptive router trained by policy learning: a compact multimodal decision model reads each question with cards describing the current experts and learns from native task feedback, without routing labels, to select one frozen expert. Open-weight and API experts share the router, its inputs, and the quality–cost trade-off but use different losses: cheap open-weight experts are explored with RL, whereas paid API experts are queried once and their cached feedback is reused as soft labels. New tasks are learned without replay, new experts enter as cards, and an open-weight quality-first advantage provably keeps cost from overriding quality. Across four task stages, AdaptRouter loses at most 0.4 points on earlier tasks, whereas feedback-trained routers lose up to 7.0, and as its pool grows from three to ten experts, its accuracy rises from 67.2% to 72.1%. On five API models, it exceeds GPT-6.1 Sol and GPT-6 Astra (low) by over 22 points at under a third of their cost.
+1 Introduction
+Figure 1: Task-aware routing with AdaptRouter. The router selects one expert per question from task requirements, expert capabilities, and cost.
+Figure 2: Overview of AdaptRouter. A decision model maps a question and expert cards to a policy ; in the open-weight setting, sampled experts are scored by quality and cost, and a quality-first advantage updates . The API setting instead reuses collected expert feedback with soft-target cross-entropy and expected regret to avoid repeated paid exploration. Each adaptation stage inherits the previous policy and optimizer state; pool expansion updates the cards without changing the router architecture.
+Foundation models and the tasks they serve keep changing: new models are released, existing ones are updated, repriced, or retired, and the questions that users bring shift over time. Model routing assigns each question to a suitable model in a pool Lu et al. (2024); Li et al. (2026); Ma et al. (2026) and exploits large differences in capability and price, which make the most expensive configuration often unnecessary. On our open-weight suite, enabling reasoning in Qwen3.5-9B multiplies its parameter-weighted cost by about six but raises its average accuracy by only 1.5 points (Table 1); on our API suite, GPT-6 Astra at low reasoning effort costs five times as much as GPT-6.1 Sol for a gain of 0.3 points (Table 3). Which expert suits which question, however, depends on the task mix and the pool, and both keep moving: a router fit once becomes stale, and refitting it on all past data after every change is costly, so the router itself has to adapt.
+We therefore study adaptive routing: a router is updated as new tasks arrive and the expert pool changes, and it must stay accurate and economical throughout. This raises three requirements. First, the router must learn each new task from limited feedback while preserving what it has learned, without revisiting earlier data. Second, it must adapt to a changing pool: experts should enter as inputs rather than as fixed outputs, and a new pool should be learnable from a small exploration budget without routing labels. Third, the router must predict from the input alone, including its images, which experts will answer correctly, and in open-weight exploration its learning signal must not let cost override correctness.
+Existing routers meet these requirements only in part. Released and prompted routers Tran et al. (2025); StartLux (2026); SimpleJev (2026); Strands Labs (2026) select an expert from model descriptions or user-defined domains, so they accept a new pool, but they do not learn from its feedback. Feedback-trained routers Ong et al. (2025); Zhuang et al. (2024); Feng et al. (2025); Li et al. (2012); Zhou et al. (2026a) learn to predict expert quality, mostly from frozen query embeddings with dedicated parameters per expert, and are fit once on a fixed split; updated on new tasks without replay, they forget earlier ones, losing up to 7.0 points in our experiments (Table 2). Reinforcement-learning routers Zhang et al. (2025a) train a language model to coordinate several calls on text-only tasks and fold cost into the reward as a weighted term, so a large cost weight can outweigh correctness.
+We present AdaptRouter, an adaptive router trained by policy learning (Fig. 2): it feeds the complete question, including any images, together with short cards describing the current experts to a compact multimodal decision model (StartLux or a JevAny-style router, both 0.8B), which scores the listed candidates directly and selects one frozen expert to produce the entire answer (Fig. 1). In the open-weight setting, the policy learns from the native scores of its own sampled decisions, without routing labels, so the same exploration applies to any new task with an automatic scorer and to any new pool described by cards. API experts, however, bill every call, and on-policy exploration would keep paying for the expert the policy already prefers while learning little about the alternatives. We therefore query each API expert once per training question and reuse the cached feedback as reward-derived soft labels with a cross-entropy and expected-regret loss (Section 4.4). The two settings thus share the router, its inputs, and the quality–cost trade-off, but use different losses, chosen by the price of feedback. Three components address the three requirements: (i) stage-wise adaptation that carries parameters and optimizer state across stages, without replaying earlier datasets; (ii) card-conditioned routing, in which a changed pool requires only new cards, not a new head; and (iii) an open-weight quality-first learning signal that combines an engine-calibrated cost term with a leave-one-out group advantage in which cost ranks equally good experts but never reverses a quality preference.
+Our contributions are:
+•
+Adaptive routing framework. AdaptRouter trains compact multimodal decision models as card-conditioned routers from native feedback, learning new tasks without replay and new experts without architectural change; its open-weight advantage provably keeps cost from overriding quality.
+•
+Adaptation to evolving tasks and pools. AdaptRouter loses at most 0.4 points on earlier tasks (feedback-trained routers: up to 7.0), and its accuracy rises from 67.2% to 72.1% as its pool grows from three to ten experts; exploring only 5% of the questions comes within 1.9 held-out points of budgets up to 90%.
+•
+Accuracy at low cost. On 15 text and vision benchmarks, AdaptRouter reaches 97% of a 9B reasoning expert’s accuracy at 12.6% of its cost; on five API models, it exceeds GPT-6.1 Sol and GPT-6 Astra (low) by over 22 points at under a third of their cost.
+2 Related Work
+Model routing.
+Early systems cascade models until an answer is accepted Chen et al. (2023) or choose between a small and a large model Ding et al. (2024). Feedback-trained routers predict expert quality from reward models Lu et al. (2024), preference labels Ong et al. (2025), embeddings Zhuang et al. (2024), graphs Feng et al. (2025), or bandit feedback Li et al. (2012); released and prompted routers select from domains or candidate lists without task-specific training Tran et al. (2025); StartLux (2026); SimpleJev (2026); Strands Labs (2026), and Router-R1 Zhang et al. (2025a) learns multi-call routing with RL. Recent benchmarks and methods evaluate routing as quality minus priced cost Li et al. (2026); Ma et al. (2026); Dekoninck et al. (2025); Zhou et al. (2026a). AdaptRouter instead adapts a card-conditioned multimodal policy from native feedback, enforcing quality priority within open-weight exploration groups and reusing collected feedback for API training.
+Adaptive routing and reinforcement learning.
+Adaptive routers keep past outcomes in external memory Zhou et al. (2026b), while feedback-trained routers are typically fit once Zhou et al. (2026a); updating a model on new data risks forgetting, which is commonly mitigated through regularization Kirkpatrick et al. (2017); Li and Hoiem (2017) or replay Rebuffi et al. (2017); Rolnick et al. (2019), including for multimodal instruction tuning He et al. (2023); Chen et al. (2024a). Reinforcement learning with verifiable rewards improves reasoning in language and vision–language models Shao et al. (2024); DeepSeek-AI et al. (2026); Liu et al. (2025); Shen et al. (2025) by optimizing generated answers. In the open-weight setting, AdaptRouter optimizes one discrete decision per question with REINFORCE Williams (1992) and a leave-one-out baseline Ahmadian et al. (2024), retaining earlier tasks without regularization, replay, or memory; the API setting uses a separate loss on collected feedback (Section 4.4).
+Efficient multimodal inference.
+Other methods reduce the cost of a single model by pruning visual tokens Chen et al. (2024b); Shang et al. (2026); Zhang et al. (2025c); Yang et al. (2026); Wen et al. (2025), sparse experts Shazeer et al. (2017); Lin et al. (2024), dynamic depth Raposo et al. (2024); Han et al. (2021), or adaptive thinking Fang et al. (2025); Zhang et al. (2025b); AdaptRouter selects among unmodified models and is complementary to them.
+3 Problem Formulation
+A router is updated over stages ; at stage , its task distribution , its pool of frozen experts, or both may change as new tasks arrive or models are added, retired, or repriced. Each expert is described by a short card (name, input modalities, reasoning mode; API cards also state token prices).
+Routing objective.
+For a question with text and possibly empty images , the router commits to one expert, whose complete answer has native quality and cost . At stage , it maximizes
+(1)
+where is a reference cost (the mean cost of a reference expert, or of the training executions for API pools), so trades of accuracy for one unit of Dekoninck et al. (2025); Zhou et al. (2026a). No routing labels are given.
+Adaptation protocol.
+At stage , the router inherits and its optimizer state. We study two sequences separately. In the task sequence (Section 5.2), the pool is fixed, and each stage trains only on newly introduced datasets and is tested on all datasets seen so far. In the pool sequence (Section 5.3), the pool grows from three to five to ten experts on a fixed set of training questions, every stage is tested on the same questions, and new experts enter only through their cards, without architectural change. We also adapt AdaptRouter to a separate pool of API models (Section 5.5).
+Cost for comparison.
+Training uses the engine-calibrated cost of Section 4.2; for comparing open-weight experts, we report a parameter-weighted token cost Pope et al. (2023); Srivatsa et al. (2024)
+(2)
+where is the selected expert’s size in billions and count its input and generated tokens; API experts use token cost at list prices.
+Table 1: Main-suite scores (%). Avg. is request-weighted. Cost is relative to Qwen3.5-9B (thinking). AdaptRouter uses fully finetuned 0.8B routers (LoRA in Table 8).
+LLMRouterBench MMR-Bench V2 RobustRouteBench
+Method Acc. MathBench Acc. KOR-Bench Acc. SimpleQA Acc. FinQA Acc. MELD Acc. RealWorldQA Acc. OCRBench Acc. CharXiv Acc. MathVerse Acc. BLINK aAcc. HallusionBench Acc. HellaSwag HSR FollowBench-zh Acc. C-Eval Acc. AI2D Avg. Cost Mean routing time (s)
+I. Direct and random baselines
+Qwen3.5-9B (non-thinking) 95.60 57.60 6.60 37.60 60.60 71.86 83.56 60.90 72.03 61.40 73.55 89.20 46.41 82.80 82.40 65.81 16.81% -
+Qwen3.5-9B (thinking) 96.60 74.00 6.40 35.80 59.80 68.46 82.11 57.40 69.48 61.80 74.95 90.60 63.21 85.20 82.20 67.30 100.00% -
+Random 88.80 46.00 3.00 28.80 48.80 24.08 31.89 24.00 28.74 25.60 32.46 75.60 41.54 74.20 33.20 38.39 9.44% -
+II. Released and prompted routing methods
+StartLux 0.8B (Original) 84.80 40.20 3.00 24.60 45.00 31.02 47.22 44.40 35.89 51.80 54.71 65.40 36.79 67.40 42.00 44.09 12.03% 0.267
+JevAny-4B (Original) 86.20 49.00 6.20 27.80 51.40 61.91 72.33 52.10 41.89 55.80 61.12 80.00 45.00 71.40 65.60 55.24 16.90% 0.314
+Arch (Image-to-Text) 81.00 27.00 0.40 5.20 0.00 3.01 22.67 3.10 1.79 3.40 9.42 21.00 34.36 67.60 7.60 17.92 5.42% 12.329
+Qwen3.5-4B (Prompted Selector) 90.00 50.60 3.40 28.80 42.00 57.72 58.89 32.60 39.21 41.20 52.10 78.80 44.23 71.20 43.60 48.31 8.64% 0.850
+Strands Qwen3.5-2B (Decider) 84.20 37.80 2.40 20.20 42.40 54.84 24.56 21.80 28.99 58.00 45.29 72.00 34.36 63.20 37.00 39.72 6.42% 0.173
+III. Feedback-trained routing methods
+Embedding-kNN 93.80 53.80 4.00 27.20 59.80 21.99 79.89 58.40 73.69 23.20 72.55 89.40 48.08 75.40 85.00 57.91 11.86% 0.066
+MLP Reward Predictor 96.00 58.00 6.60 32.00 60.20 42.93 82.78 60.00 73.05 30.40 74.15 89.40 46.28 80.40 85.80 61.46 12.72% 0.064
+EmbedLLM (adapted) 95.40 58.00 6.00 34.60 60.00 43.98 83.22 60.00 73.44 42.60 73.75 89.40 46.92 79.20 86.20 62.33 12.74% 0.064
+LinUCB 96.20 53.00 5.80 31.00 60.20 57.72 82.78 60.10 74.84 40.20 73.35 88.80 45.51 80.80 84.20 62.81 12.62% 0.064
+LatentRouter (adapted) 95.80 57.00 4.00 23.80 60.20 10.21 83.00 60.60 72.54 1.80 74.75 89.00 47.05 81.20 83.80 56.60 12.65% 0.067
+IV. RL-trained routing methods
+AdaptRouter (StartLux) 96.20 58.40 5.80 37.60 60.20 69.24 83.00 57.70 72.67 61.20 72.55 89.20 46.41 81.00 82.00 65.08 12.56% 0.258
+AdaptRouter (JevAny) 95.20 58.20 4.20 36.00 55.80 67.67 81.33 54.70 66.92 61.20 71.14 85.80 44.49 80.20 82.20 63.04 10.88% 0.208
+Table 2: Routing scores under task adaptation (%). Stage-4 parentheses: change from each dataset’s first stage; Cost and AdaptRouter rows as in Table 1; LoRA variants in Table 9. S4 mean routing time follows Table 1 on the final-stage cohort.
+Stage 1 Stage 2 Stage 3 Stage 4 (change vs. first)
+Method Acc. MATH- 500 Acc. Chart QA Acc. MATH- 500 Acc. Chart QA Acc. MMLU- Pro Acc. MATH- 500 Acc. Chart QA Acc. MMLU- Pro Acc. Human Eval+ Acc. MATH- 500 Acc. Chart QA Acc. MMLU- Pro Acc. Human Eval+ Acc. IF Eval S4 cost S4 Avg. S4 mean routing time (s)
+I. Direct and random baselines
+Qwen3.5-9B (non-thinking) 92.60 85.88 92.60 85.88 74.40 92.60 85.88 74.40 84.15 92.60 (+0.00) 85.88 (+0.00) 74.40 (+0.00) 84.15 (+0.00) 85.40 20.15% 84.49 -
+Qwen3.5-9B (thinking) 73.40 86.08 73.40 86.08 77.60 73.40 86.08 77.60 89.02 73.40 (+0.00) 86.08 (+0.00) 77.60 (+0.00) 89.02 (+0.00) 91.87 100.00% 83.59 -
+Random 53.60 14.88 53.60 14.88 58.20 53.60 14.88 58.20 68.29 53.60 (+0.00) 14.88 (+0.00) 58.20 (+0.00) 68.29 (+0.00) 77.26 13.09% 54.45 -
+II. Released and prompted routing methods
+StartLux 0.8B (Original) 39.80 21.44 39.80 21.44 42.40 39.80 21.44 42.40 61.59 39.80 (+0.00) 21.44 (+0.00) 42.40 (+0.00) 61.59 (+0.00) 75.60 20.63% 48.17 0.253
+JevAny-4B (Original) 42.20 31.00 42.20 31.00 51.80 42.20 31.00 51.80 73.78 42.20 (+0.00) 31.00 (+0.00) 51.80 (+0.00) 73.78 (+0.00) 84.10 24.97% 56.58 0.349
+Arch (Image-to-Text) 30.80 5.84 30.80 5.84 33.00 30.80 5.84 33.00 42.07 30.80 (+0.00) 5.84 (+0.00) 33.00 (+0.00) 42.07 (+0.00) 12.01 13.37% 24.74 9.061
+Qwen3.5-4B (Prompted Selector) 53.20 20.52 53.20 20.52 62.60 53.20 20.52 62.60 66.46 53.20 (+0.00) 20.52 (+0.00) 62.60 (+0.00) 66.46 (+0.00) 82.26 14.37% 57.01 0.801
+Strands Qwen3.5-2B (Decider) 59.60 12.60 59.60 12.60 47.00 59.60 12.60 47.00 56.10 59.60 (+0.00) 12.60 (+0.00) 47.00 (+0.00) 56.10 (+0.00) 72.27 9.28% 49.51 0.185
+III. Feedback-trained routing methods
+Embedding-kNN 73.60 38.68 74.20 39.08 66.60 75.20 39.20 67.20 85.37 74.40 (+0.80) 38.92 (+0.24) 68.00 (+1.40) 85.37 (+0.00) 84.47 12.71% 70.23 0.062
+MLP Reward Predictor 75.80 37.84 77.00 38.48 72.20 77.40 38.60 74.20 86.59 71.00 (-4.80) 37.96 (+0.12) 75.20 (+3.00) 85.98 (-0.61) 85.40 17.70% 71.11 0.060
+EmbedLLM (adapted) 74.80 38.28 75.60 38.48 75.60 76.40 38.56 75.60 88.41 77.20 (+2.40) 38.48 (+0.20) 75.00 (-0.60) 89.63 (+1.22) 82.81 15.71% 72.62 0.060
+LinUCB 76.20 38.80 74.00 38.08 67.80 73.60 37.96 67.80 84.15 71.80 (-4.40) 38.12 (-0.68) 68.80 (+1.00) 82.93 (-1.22) 82.26 9.37% 68.78 0.060
+LatentRouter (adapted) 64.00 37.68 63.40 37.64 43.80 63.40 36.96 43.80 51.83 57.00 (-7.00) 37.56 (-0.12) 75.20 (+31.40) 77.44 (+25.61) 85.21 18.84% 66.48 0.064
+IV. RL-trained routing methods
+AdaptRouter (StartLux) 92.20 85.84 91.80 85.44 74.00 92.00 85.52 73.80 84.10 92.20 (+0.00) 86.02 (+0.18) 74.40 (+0.40) 84.32 (+0.22) 84.66 16.83% 84.32 0.250
+AdaptRouter (JevAny) 83.20 83.58 90.20 84.91 71.80 91.00 84.63 72.80 80.49 92.00 (+8.80) 85.84 (+2.26) 74.40 (+2.60) 81.71 (+1.22) 83.92 16.73% 83.57 0.201
+4 Method
+In all settings, AdaptRouter routes with a policy of the same form: a compact multimodal decision model that reads the question and the expert cards, selects one frozen expert to answer, and is updated across stages (Fig. 2). We study two ways of using feedback: for open-weight experts, the policy is updated from the quality and cost of its own sampled decisions (Sections 4.2 and 4.3); for paid API experts, the answers and scores of all experts are collected in advance, and the policy is trained on this cached feedback (Section 4.4). Both settings share the routing inputs, the expert-selection interface, and the quality–cost trade-off of Eq. 1, but are trained with different losses.
+4.1 Decision Models as Card-conditioned Routers
+Routing request.
+The router receives the question text, its original images (encoded by the router’s own vision encoder), and expert cards, together with the objective stated in natural language. The main routing experiments randomize card order; the four-benchmark pool and exploration studies use a fixed registry order. The cards are the only place where the pool enters the router: adding, retiring, or replacing an expert changes the cards without adding expert-specific parameters. Continued training updates the shared routing policy.
+Policy.
+Our two 0.8B routers share a Qwen3.5 backbone Qwen Team (2026): the released StartLux-0.8B StartLux (2026), which scores candidates by the next-token logits of their letter labels, and a JevAny-style pointer router SimpleJev (2026). Both are fully finetuned in the main and task-adaptation experiments (LoRA Hu et al. (2021) variants in Appendix A), whereas the pool and exploration studies train only the JevAny pointer head on a frozen backbone. At test time, only is executed, after a single prefill of the router.
+4.2 Open-weight Cost-aware Reward
+Engine-calibrated cost.
+Each execution’s cost is estimated from its token counts with per-expert rates measured once on an inference engine Kwon et al. (2023):
+(3)
+covering request overhead, prefill, vision encoding, and decoding over a growing context; costs are normalized as .
+Reward.
+For an attempt that routes to and obtains native quality , the reward is
+(4)
+The first two terms implement Eq. 1; the training-only shaping terms credit a correct answer from a small non-reasoning expert () and the margin by which the most expensive reasoning expert beats every cheaper expert (), computed from all experts’ scores on the training question. We set so that the cost spread of the pool is not negligible relative to the quality gap of ; otherwise the policy collapses to the most accurate expert.
+4.3 Open-weight Exploration and Policy Optimization
+For each training question, we draw independent attempts from the exploration policy , execute each selected expert once, and score its complete answer. Let and denote the full reward and the quality term of attempt in a group. Leave-one-out baselines Ahmadian et al. (2024) yield the quality advantage and the full-reward advantage,
+(5)
+and is the component contributed by cost and shaping. We combine them as , where, if the qualities within the group differ,
+(6)
+and if all qualities are equal or all . Groups in which no attempt obtains positive quality receive zero advantage.
+This construction guarantees quality priority: for every attempt with , and . To see this, note that if all qualities are equal, every and the claim is vacuous. Otherwise, Eq. 6 gives for every with ; the inequality also holds when . Thus whenever , so has the same sign as .
+Cost and shaping thus only rank attempts of equal quality, whereas the composite advantage () can reverse quality preferences. The router minimizes the policy-gradient loss Williams (1992)
+(7)
+with one AdamW step per batch; the entropy bonus keeps the policy from saturating on a single expert. Because cost never reverses the sign of a quality advantage, every adaptation stage stays anchored to correctness.
+4.4 API Training with Reward-derived Soft Labels
+On-policy exploration over paid API experts would repeatedly query, across training steps, the expert that the current policy already prefers on a question, incurring repeated charges while rarely observing feedback from the other experts. We therefore query every candidate expert once on each training question and cache its answer, quality score, and list-price cost; subsequent optimization reads only these cached records and issues no further API calls. With quality , cost , and mean training cost , the utility of each expert follows the quality–cost form of Eq. 1 and defines a soft target over all experts; with , the router minimizes the soft-target cross-entropy plus the expected regret:
+(8)
+Throughout, without routing labels means that no per-question human annotation of the best expert is required; training still uses the quality and cost feedback on the experts’ answers. Unlike Eq. 7, Eq. 8 has no shaping terms, so quality and cost trade off through alone (Appendix B), and the quality-priority guarantee of Section 4.3 does not apply to it.
+5 Experiments
+Table 3: Closed-source routing on 10,363 test questions. Avg. is weighted by test-set size. Cost is total expert inference cost at list prices (USD). Routing time is per question.
+Method Benchmark scores (%)
+Omni- MATH BBEH Mini HLE Text IFBench AA-LCR v1.1 LongBench v2 MMMU- Pro ChartQAPro Design2Code Hard LiveCodeBench Pro Weighted Avg. (%) Total cost (USD) Mean routing time (s)
+I. Direct models
+GPT-6.1 Sol (low) 64.32 20.49 17.77 48.00 66.00 60.18 62.39 26.79 82.36 69.15 47.23 429.79 -
+GPT-6 Astra (low) 65.52 21.71 16.99 44.40 74.00 57.30 63.51 26.97 84.05 62.77 47.57 2157.90 -
+Gemini 4 Argon 84.14 22.68 46.70 58.00 72.00 66.59 85.94 52.18 70.71 71.28 68.35 260.53 -
+Claude Sonnet 5.5 84.89 30.00 33.01 38.80 62.00 63.50 77.31 23.01 73.42 55.32 59.74 257.26 -
+GPT-6.1 Sol (max) - - 52.92 - 83.00 - 85.95 - - - - - -
+GPT-6 Astra (max) - - 54.68 - 80.67 - 86.88 - - - - - -
+II. Released and prompted routing methods
+StartLux 0.8B (Original) 79.30 21.71 34.55 51.20 74.00 56.42 76.85 51.65 77.56 68.09 62.14 196.70 0.257
+JevAny-4B (Original) 79.80 30.49 20.91 43.60 64.00 61.73 64.03 26.84 76.64 58.51 54.26 201.46 0.291
+Qwen3.5-4B (Prompted Selector) 76.46 40.73 30.23 65.20 76.00 56.86 68.80 45.36 76.31 69.15 59.19 75.01 0.485
+III. Feedback-trained routing methods
+MLP Reward Predictor 86.27 19.76 46.55 58.00 62.00 58.41 84.76 48.34 82.91 73.40 67.90 246.87 0.053
+LatentRouter (adapted) 80.93 44.88 38.11 67.60 58.00 60.40 77.83 49.61 83.16 67.02 64.67 123.31 0.056
+Router-R1 (PPO) 86.78 23.66 48.92 60.00 72.00 66.81 88.29 53.80 79.70 74.47 70.53 283.26 0.315
+IV. Soft-label-trained routing methods
+AdaptRouter (StartLux) 86.68 49.02 48.66 66.80 82.00 62.83 87.44 53.42 83.43 74.47 71.31 120.46 0.283
+AdaptRouter (JevAny) 86.60 33.90 48.92 64.40 82.00 62.83 88.36 53.75 83.43 74.47 70.86 134.30 0.217
+We evaluate the three requirements of adaptive routing in turn: learning new tasks while retaining earlier ones (Section 5.2), adapting to new expert pools (Section 5.3), and accurate, low-cost routing on the main suite and on a new pool of API models (Sections 5.4 and 5.5).
+5.1 Setup
+Expert pools.
+NT and T denote non-reasoning and reasoning modes (outputs capped at 4,096/16,384 tokens). M3 contains Qwen3.5-2B (NT), 4B (NT), and 9B (T) Qwen Team (2026); M5 adds 4B (T) and 9B (NT); M10 adds Gemma-4-12B, MiniCPM-V-4.5 (NT), GLM-4.6V-Flash, Step3-VL-10B, and Ovis2.5-9B (T). The main suite, the task sequence, and the ablations use M5. The API pool contains GPT-6.1 Terra, DeepSeek V4.1 Flash, Claude Sonnet 5.5, Gemini 4 Argon, and Kimi K3.1 Pro; GPT-6.1 Sol and GPT-6 Astra serve as references.
+Benchmarks.
+The task sequence has four stages: MATH-500 with ChartQA, then MMLU-Pro, HumanEval+, and IFEval Lightman et al. (2023); Masry et al. (2022); Wang et al. (2024); Liu et al. (2023); Zhou et al. (2023). The pool, exploration, router-scale, and studies use the 2,680 questions of MathBench, KOR-Bench, OCRBench, and FollowBench-zh; unless noted, 400 are used for training and the other 2,280 for testing. The main suite has 15 text and vision benchmarks from LLMRouterBench, MMR-Bench, and RobustRouteBench Li et al. (2026); Ma et al. (2026); SinapisAI (2026). The API suite has ten: Omni-MATH Gao et al. (2024), BBEH Mini Kazemi et al. (2025), HLE (text) Phan et al. (2026), IFBench Pyatkin et al. (2025), AA-LCR v1.1 Artificial Analysis (2025), LongBench v2 Bai et al. (2025), MMMU-Pro Yue et al. (2025), ChartQAPro Masry et al. (2025), Design2Code-Hard Si et al. (2025), and LiveCodeBench-Pro Zheng et al. (2025), the last scored by GPT-6 Luna code review.
+Baselines and metrics.
+We compare fixed experts, random routing, released or prompted selectors StartLux (2026); SimpleJev (2026); Tran et al. (2025); Strands Labs (2026), feedback-trained routers Zhuang et al. (2024); Li et al. (2012), and, for the API pool, Router-R1 Zhang et al. (2025a) adapted to a single decision and trained with PPO from the same StartLux-0.8B on the same questions. AdaptRouter (StartLux) and AdaptRouter (JevAny) are the routers of Section 4.1. Avg. is request-weighted; open-weight Cost follows Eq. 2, and API Cost is token cost at list prices.
+Routing time.
+Mean routing time measures wall-clock expert selection time per question. In Table 1, baseline timings use request-weighted stratified samples. Arch timing includes image transcription, and feedback-trained routers use stage-4 checkpoints. In Table 3, groups III and IV use a 388-question stratified sample weighted by benchmark size. Group III uses the MLP and LatentRouter validation checkpoints and the Router-R1 StartLux initialization. Group IV uses the retained global checkpoints.
+5.2 Adaptation to New Tasks
+Learned routers are updated stage by stage on new datasets only, and Table 2 reports their scores on all datasets seen so far.
+Retention and adaptation.
+Relative to its best earlier score on each dataset, neither instantiation of AdaptRouter drops by more than 0.4 points at any stage, whereas at the final stage LinUCB, the MLP predictor, and the latent-factor router drop by 4.4, 6.4, and 7.0 points on MATH-500. Each new dataset is learned in its stage: AdaptRouter lifts the released StartLux-0.8B from 39.80 to 92.20 on MATH-500 and from 21.44 to 85.84 on ChartQA. After the final stage, the two routers (84.3 and 83.6 on average) match the fixed 9B experts (84.5 and 83.6) at 16.7–16.8% of the reasoning expert’s cost; LoRA variants behave similarly (Table 9).
+5.3 Adaptation to Expanding Expert Pools
+A single JevAny-0.8B router (the JevAny-style router of Section 4.1) is updated as its pool expands through M3 M5 M10. Each stage starts from the previous checkpoint, including its pointer head and AdamW state, trains on the same 400 questions (100 per benchmark), and is evaluated on the same 2,280 test questions (Appendix C). Only the pointer head is trained, and new experts enter only as cards, without expert-specific parameters.
+Table 4: Sequential pool expansion M3 M5 M10 (%). NT/T: non-thinking/thinking.
+Method Math- Bench KOR- Bench OCR- Bench Follow- Bench-zh All
+Qwen3.5-9B (NT) 95.3 58.0 83.1 44.3 69.3
+Qwen3.5-9B (T) 96.3 76.5 81.4 61.8 77.3
+Step3-VL-10B (T) 96.5 80.0 79.9 40.7 71.1
+Gemma-4-12B (NT) 95.0 71.3 72.4 58.5 72.0
+JevAny-0.8B (M3) 93.0 67.0 78.9 38.4 67.2
+JevAny-0.8B (M5) 93.0 70.3 79.0 36.6 67.3
+JevAny-0.8B (M10) 92.3 74.8 84.5 44.3 72.1
+Figure 3: Expert selection shares during pool expansion. M5 continues from M3, and M10 from M5. Q denotes Qwen; T and hatching indicate reasoning mode.
+Using added experts.
+As the pool grows, accuracy rises from 67.2% (M3) to 67.3% (M5) and 72.1% (M10) (Table 4), as the router shifts questions to the experts added at each stage (Fig. 3). At M5, it sends 169 of 400 KOR-Bench questions to the new Qwen3.5-4B (T), and KOR-Bench rises from 67.0 to 70.3. At M10, the five new experts take 27.0% of all questions: Gemma-4-12B answers 231 KOR-Bench questions (74.8), and MiniCPM-V-4.5, GLM-4.6V-Flash, and Step3-VL-10B answer 306 OCRBench questions, where accuracy reaches 84.5, above every single expert in Table 4. The same router thus adapts to newly added experts and turns a larger pool into higher accuracy. With cumulative replay, All changes from 67.3% to 70.0% at M5 and from 72.1% to 71.2% at M10 (Table 11).
+Table 5: M10 accuracy (%) by share of the 2,680 questions explored. All: the 2,280 test questions of Table 4. Held-out: fixed 10%, never explored. Remain Unseen: all questions that run never explored. Non-Qwen: selection share.
+Explored Math- Bench KOR- Bench OCR- Bench Follow- Bench-zh All Held-out (10%) Remain Unseen Non- Qwen
+1% 92.3 67.0 84.4 38.7 69.1 73.1 70.2 27.5
+5% 91.5 76.0 81.8 47.1 72.1 77.2 72.9 33.7
+10% 93.5 76.8 84.4 53.8 75.5 77.2 75.4 35.8
+15% 93.8 72.3 85.9 54.6 75.5 79.1 75.5 43.6
+20% 93.3 76.0 85.6 56.8 76.7 78.7 76.6 50.7
+50% 93.5 76.5 86.6 59.7 78.0 78.0 76.9 62.5
+60% 93.8 77.8 86.3 58.1 77.7 78.7 77.2 48.0
+70% 93.3 76.8 86.5 59.0 77.8 78.4 78.4 56.8
+80% 93.8 76.8 87.9 59.0 78.3 77.6 80.8 73.8
+90% 93.3 77.3 87.0 58.5 77.9 77.6 77.6 58.6
+Exploration budget for a new pool.
+Table 5 trains independent M10 routers (500 updates each) that explore 1–90% of the questions and learn only from their own decisions. To separate adaptation after exploration from generalization to unexplored questions, we report three evaluation sets. All, the 2,280 test questions of Table 4, also contains explored questions at budgets of 20% and above, and thus describes overall performance on a mixed set. Held-out, a fixed set of question families covering 10% of the questions, is identical across budgets and never explored; it is our primary basis for comparing generalization across budgets. Remain Unseen contains all questions left unexplored at a given budget, so its composition changes with the budget. Held-out accuracy reaches 77.2% at 5% exploration and stays within 77.2–79.1% up to 90%, so a small budget suffices to learn a new pool. At 20–90%, where All includes explored questions, accuracy on the never-explored questions (Remain Unseen) stays within to points of All, so All is not inflated by exploration.
+5.4 Routing Quality and Cost
+On the main suite (Table 1), AdaptRouter lifts StartLux-0.8B from 44.09 to 65.08; AdaptRouter (JevAny) reaches 63.04, above JevAny-4B (55.24). StartLux reaches 96.7% of the 9B reasoning expert’s accuracy at 12.56% of its cost and is within 0.73 points of the 9B non-reasoning expert at three quarters of its cost. Feedback-trained routers reach at most 62.81, below both AdaptRouter routers, at 11.86–12.74% cost; AdaptRouter (JevAny) is cheaper than all of them (10.88%).
+Figure 4: Effect of the trade-off coefficient . Accuracy versus cost of routers trained with different on the M5 expert pool (four-benchmark test questions). Cost is shown as a percentage of the Qwen3.5-9B (T) cost.
+Figure 5: API model selection shares of JevAny (left) and StartLux (right) in Table 3.
+5.5 Adapting to a Pool of API Models
+Training on the API pool.
+This experiment examines whether the same question–card routing framework carries over to paid API experts. Following Section 4.4, both routers are trained with Eq. 8 on feedback collected once from a new pool of five API models (none priced above GPT-6.1 Sol per token) on 1,328 training questions, and optimization issues no further expert API calls. Table 3 reports their answer quality and inference cost on 10,363 test questions from the ten benchmarks, drawn from question groups disjoint from the training questions; long inputs reach the router as the question, its length, and document excerpts (Appendix B).
+Quality and cost.
+StartLux reaches the highest weighted average, 71.31 (JevAny: 70.86), 24.08 and 23.74 points above GPT-6.1 Sol and GPT-6 Astra (low) at 28% and 6% of their cost. It also beats Gemini 4 Argon (68.35) and Claude Sonnet 5.5 (59.74) used alone on nine benchmarks each at less than half of their cost, and Router-R1, trained from the same StartLux-0.8B with PPO, reaches 70.53 at 2.35 times StartLux’s cost. Together with Section 5.4, these results indicate that the card-conditioned design is effective under both training losses and does not depend on RL.
+Where the savings come from.
+StartLux sends nearly nine in ten questions to Gemini 4 Argon or Claude Sonnet 5.5 (Fig. 5) yet costs less than half as much as either, because cost concentrates on long contexts: LongBench v2 (4.36% of questions) costs $112.28 with Gemini 4 Argon, whereas StartLux sends almost all of it to DeepSeek V4.1 Flash for $9.54.
+5.6 Analysis
+Figure 6: Routing and expert execution time. Mean time per question on the main suite (Table 1) and the final task-adaptation stage (Table 2).
+Routing time and .
+Mean routing takes 0.20–0.27 seconds per question, while the selected experts take 4.90–8.07 GPU seconds (Fig. 6). As decreases from 0.30 to 0.01, StartLux rises from 68.9% to 74.1% accuracy while its cost grows from 23.6% to 42.2% of Qwen3.5-9B (T) (Fig. 4); details are in Section A.3.
+Table 6: Router scale on M5 (%). Mean/p95: router latency per question incl. preprocessing. Order consist.: pairwise agreement of selected experts across five cyclic candidate orders, measuring the stability of the selection.
+Size Math- Bench KOR- Bench OCR- Bench Follow- Bench-zh All Mean (ms) p95 (ms) Order consist. (%)
+StartLux (LoRA)
+0.8B 93.00 66.75 80.25 42.79 68.95 262.6 343.1 43.19
+4B 92.75 61.75 79.50 47.50 69.17 382.3 508.0 43.66
+9B 92.50 59.50 78.13 43.53 67.06 385.3 498.8 56.45
+JevAny-style (LoRA)
+0.8B 92.50 71.50 78.63 47.06 70.39 230.8 305.2 17.49
+4B 92.25 69.50 80.13 44.12 69.65 298.1 410.3 22.15
+9B 92.00 60.50 80.63 42.65 67.76 292.3 394.3 25.55
+Router scale.
+Table 6 trains released StartLux checkpoints and JevAny-style routers without decision pretraining at 0.8B, 4B, and 9B on M5, all with the same data, reward, and LoRA budget; in neither family does a larger router bring a reliable gain, and the 0.8B router is the fastest.
+5.7 Ablation Study
+Table 7: Ablations of AdaptRouter (StartLux; %). Small: selection share of the small non-reasoning experts (2B/4B).
+Variant Math- Bench KOR- Bench OCR- Bench Follow- Bench-zh All Small
+AdaptRouter (StartLux) 96.20 58.40 83.00 46.41 70.22 32.80
+(a) w/o quality-first adv. 95.20 57.60 82.00 45.90 69.40 57.35
+(b) w/o small-expert term 95.80 57.20 82.44 47.05 69.93 5.26
+(c) w/o reasoning-gain term 95.80 58.00 82.89 46.79 70.15 24.85
+(d) w/o visual input 95.20 57.80 82.33 45.38 69.40 42.84
+Table 7 removes one component at a time; every removal lowers All. (a) Replacing the quality-first advantage with lets cost outweigh quality, as the quality-priority guarantee (Section 4.3) predicts: the small-expert share rises from 32.80% to 57.35% and all four benchmarks drop. (b) Without the small-expert term, small experts are almost never selected (5.26%), and (c) without the reasoning-gain term, All drops to 70.15. (d) Blanking the router’s images lowers all four benchmarks.
+6 Conclusion
+We introduced AdaptRouter, an adaptive router that learns a routing policy over cards that describe the current experts. In the open-weight setting, it learns new tasks without replay where feedback-trained routers forget, puts added experts to use as its pool grows, learns a new pool from a small exploration budget, and keeps quality ahead of cost. For billed API experts, it replaces RL with soft labels on feedback collected once, and the shared inputs and quality–cost trade-off remain effective under both losses. On open-weight and API pools, it routes accurately at a fraction of the cost of single models. A natural next step is adaptive routing when task distributions and expert pools change simultaneously, including expert retirement and repricing.
+Limitations
+AdaptRouter routes each question to one frozen expert and does not cover multi-model collaboration or cascades. Its adaptive updates learn from native feedback, so each new task requires an automatic scorer or judge, and each new pool a small exploration budget or, for API experts, one paid call per expert and training question. We evaluate adaptation to new tasks and to an expanding pool as separate sequences; simultaneous task and pool changes, as well as expert retirement and repricing, which cards can express, are left to future work. Our four-benchmark studies reuse questions analyzed during development, and our costs omit batching and end-to-end latency.
+References
+Ahmadian et al. (2024) A. Ahmadian, C. Cremer, M. Gallé, M. Fadaee, J. Kreutzer, O. Pietquin, A. Üstün, and S. Hooker Back to basics: revisiting reinforce style optimization for learning from human feedback in llms. Note: arXiv preprint arXiv:2402.14740 Cited by: §2, §4.3.
+Artificial Analysis (2025) Artificial Analysis Artificial Analysis Long Context Reasoning (AA-LCR). Note: Hugging Face dataset ArtificialAnalysis/AA-LCR Cited by: §5.1.
+Bai et al. (2025) Y. Bai, S. Tu, J. Zhang, H. Peng, X. Wang, X. Lv, S. Cao, J. Xu, L. Hou, Y. Dong, et al. LongBench v2: towards deeper understanding and reasoning on realistic long-context multitasks. Note: arXiv preprint arXiv:2412.15204 Cited by: §5.1.
+Chen et al. (2024a) C. Chen, J. Zhu, X. Luo, H. Shen, L. Gao, and J. Song CoIN: a benchmark of continual instruction tuning for multimodel large language model. Note: arXiv preprint arXiv:2403.08350 Cited by: §2.
+Chen et al. (2024b) L. Chen, H. Zhao, T. Liu, S. Bai, J. Lin, C. Zhou, and B. Chang An image is worth 1/2 tokens after layer 2: plug-and-play inference acceleration for large vision-language models. Note: arXiv preprint arXiv:2403.06764 Cited by: §2.
+Chen et al. (2023) L. Chen, M. Zaharia, and J. Zou FrugalGPT: how to use large language models while reducing cost and improving performance. Note: arXiv preprint arXiv:2305.05176 Cited by: §2.
+DeepSeek-AI et al. (2026) DeepSeek-AI, D. Guo, D. Yang, H. Zhang, J. Song, P. Wang, Q. Zhu, R. Xu, R. Zhang, S. Ma, et al. DeepSeek-r1: incentivizing reasoning capability in llms via reinforcement learning. Note: arXiv preprint arXiv:2501.12948 External Links: Document Cited by: §2.
+Dekoninck et al. (2025) J. Dekoninck, M. Baader, and M. Vechev A unified approach to routing and cascading for LLMs. In Proceedings of the 42nd International Conference on Machine Learning, pp. 12987–13010. Cited by: §2, §3.
+Ding et al. (2024) D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Ruhle, L. V. S. Lakshmanan, and A. H. Awadallah Hybrid llm: cost-efficient and quality-aware query routing. Note: arXiv preprint arXiv:2404.14618 Cited by: §2.
+Fang et al. (2025) G. Fang, X. Ma, and X. Wang Thinkless: llm learns when to think. Note: arXiv preprint arXiv:2505.13379 Cited by: §2.
+Feng et al. (2025) T. Feng, Y. Shen, and J. You GraphRouter: a graph-based router for llm selections. Note: arXiv preprint arXiv:2410.03834 Cited by: §1, §2.
+Gao et al. (2024) B. Gao, F. Song, Z. Yang, Z. Cai, Y. Miao, Q. Dong, L. Li, C. Ma, L. Chen, R. Xu, et al. Omni-MATH: a universal olympiad level mathematic benchmark for large language models. Note: arXiv preprint arXiv:2410.07985 Cited by: §5.1.
+Han et al. (2021) Y. Han, G. Huang, S. Song, L. Yang, H. Wang, and Y. Wang Dynamic neural networks: a survey. Note: arXiv preprint arXiv:2102.04906 Cited by: §2.
+He et al. (2023) J. He, H. Guo, M. Tang, and J. Wang Continual instruction tuning for large multimodal models. Note: arXiv preprint arXiv:2311.16206 Cited by: §2.
+Hu et al. (2021) E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang, and W. Chen LoRA: low-rank adaptation of large language models. Note: arXiv preprint arXiv:2106.09685 Cited by: §4.1.
+Kazemi et al. (2025) M. Kazemi, B. Fatemi, H. Bansal, J. Palowitch, C. Anastasiou, S. V. Mehta, L. K. Jain, V. Aglietti, D. Jindal, P. Chen, et al. BIG-Bench extra hard. Note: arXiv preprint arXiv:2502.19187 Cited by: §5.1.
+Kirkpatrick et al. (2017) J. Kirkpatrick, R. Pascanu, N. Rabinowitz, J. Veness, G. Desjardins, A. A. Rusu, K. Milan, J. Quan, T. Ramalho, A. Grabska-Barwinska, et al. Overcoming catastrophic forgetting in neural networks. Note: arXiv preprint arXiv:1612.00796 External Links: Document Cited by: §2.
+Kwon et al. (2023) W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica Efficient memory management for large language model serving with pagedattention. Note: arXiv preprint arXiv:2309.06180 Cited by: §4.2.
+Li et al. (2026) H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, et al. LLMRouterBench: a massive benchmark and unified framework for llm routing. Note: arXiv preprint arXiv:2601.07206 Cited by: §1, §2, §5.1.
+Li et al. (2012) L. Li, W. Chu, J. Langford, and R. E. Schapire A contextual-bandit approach to personalized news article recommendation. Note: arXiv preprint arXiv:1003.0146 External Links: Document Cited by: §1, §2, §5.1.
+Li and Hoiem (2017) Z. Li and D. Hoiem Learning without forgetting. Note: arXiv preprint arXiv:1606.09282 Cited by: §2.
+Lightman et al. (2023) H. Lightman, V. Kosaraju, Y. Burda, H. Edwards, B. Baker, T. Lee, J. Leike, J. Schulman, I. Sutskever, and K. Cobbe Let’s verify step by step. Note: arXiv preprint arXiv:2305.20050 Cited by: §5.1.
+Lin et al. (2024) B. Lin, Z. Tang, Y. Ye, J. Huang, J. Zhang, Y. Pang, P. Jin, M. Ning, J. Luo, and L. Yuan MoE-llava: mixture of experts for large vision-language models. Note: arXiv preprint arXiv:2401.15947 Cited by: §2.
+Liu et al. (2023) J. Liu, C. S. Xia, Y. Wang, and L. Zhang Is your code generated by chatgpt really correct? rigorous evaluation of large language models for code generation. Note: arXiv preprint arXiv:2305.01210 Cited by: §5.1.
+Liu et al. (2025) Z. Liu, Z. Sun, Y. Zang, X. Dong, Y. Cao, H. Duan, D. Lin, and J. Wang Visual-rft: visual reinforcement fine-tuning. Note: arXiv preprint arXiv:2503.01785 Cited by: §2.
+Lu et al. (2024) K. Lu, H. Yuan, R. Lin, J. Lin, Z. Yuan, C. Zhou, and J. Zhou Routing to the expert: efficient reward-guided ensemble of large language models. In Proceedings of the 2024 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers), pp. 1964–1974. External Links: Document, Link Cited by: §1, §2.
+Ma et al. (2026) H. Ma, G. Lai, and H. Ye MMR-bench: a comprehensive benchmark for multimodal llm routing. Note: arXiv preprint arXiv:2601.17814 Cited by: §1, §2, §5.1.
+Masry et al. (2025) A. Masry, M. S. Islam, M. Ahmed, A. Bajaj, F. Kabir, A. Kartha, M. T. R. Laskar, M. Rahman, S. Rahman, M. Shahmohammadi, et al. ChartQAPro: a more diverse and challenging benchmark for chart question answering. Note: arXiv preprint arXiv:2504.05506 Cited by: §5.1.
+Masry et al. (2022) A. Masry, D. X. Long, J. Q. Tan, S. Joty, and E. Hoque ChartQA: a benchmark for question answering about charts with visual and logical reasoning. Note: arXiv preprint arXiv:2203.10244 Cited by: §5.1.
+Ong et al. (2025) I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica RouteLLM: learning to route llms with preference data. Note: arXiv preprint arXiv:2406.18665 Cited by: §1, §2.
+Phan et al. (2026) L. Phan, A. Gatti, Z. Han, N. Li, J. Hu, H. Zhang, C. B. C. Zhang, M. Shaaban, J. Ling, S. Shi, et al. Humanity’s last exam. Note: arXiv preprint arXiv:2501.14249 External Links: Document Cited by: §5.1.
+Pope et al. (2023) R. Pope, S. Douglas, A. Chowdhery, J. Devlin, J. Bradbury, A. Levskaya, J. Heek, K. Xiao, S. Agrawal, and J. Dean Efficiently scaling transformer inference. In Proceedings of Machine Learning and Systems, Cited by: §3.
+Pyatkin et al. (2025) V. Pyatkin, S. Malik, V. Graf, H. Ivison, S. Huang, P. Dasigi, N. Lambert, and H. Hajishirzi Generalizing verifiable instruction following. Note: arXiv preprint arXiv:2507.02833 Cited by: §5.1.
+Qwen Team (2026) Qwen Team Qwen3.5 model family. Note: Hugging Face models Qwen/Qwen3.5-* Cited by: §4.1, §5.1.
+Raposo et al. (2024) D. Raposo, S. Ritter, B. Richards, T. Lillicrap, P. C. Humphreys, and A. Santoro Mixture-of-depths: dynamically allocating compute in transformer-based language models. Note: arXiv preprint arXiv:2404.02258 Cited by: §2.
+Rebuffi et al. (2017) S. Rebuffi, A. Kolesnikov, G. Sperl, and C. H. Lampert ICaRL: incremental classifier and representation learning. Note: arXiv preprint arXiv:1611.07725 Cited by: §2.
+Rolnick et al. (2019) D. Rolnick, A. Ahuja, J. Schwarz, T. P. Lillicrap, and G. Wayne Experience replay for continual learning. Note: arXiv preprint arXiv:1811.11682 Cited by: §2.
+Shang et al. (2026) Y. Shang, M. Cai, B. Xu, Y. J. Lee, and Y. Yan LLaVA-prumerge: adaptive token reduction for efficient large multimodal models. Note: arXiv preprint arXiv:2403.15388 Cited by: §2.
+Shao et al. (2024) Z. Shao, P. Wang, Q. Zhu, R. Xu, J. Song, X. Bi, H. Zhang, M. Zhang, Y. K. Li, Y. Wu, et al. DeepSeekMath: pushing the limits of mathematical reasoning in open language models. Note: arXiv preprint arXiv:2402.03300 Cited by: §2.
+Shazeer et al. (2017) N. Shazeer, A. Mirhoseini, K. Maziarz, A. Davis, Q. Le, G. Hinton, and J. Dean Outrageously large neural networks: the sparsely-gated mixture-of-experts layer. Note: arXiv preprint arXiv:1701.06538 Cited by: §2.
+Shen et al. (2025) H. Shen, P. Liu, J. Li, C. Fang, Y. Ma, J. Liao, Q. Shen, Z. Zhang, K. Zhao, Q. Zhang, et al. VLM-r1: a stable and generalizable r1-style large vision-language model. Note: arXiv preprint arXiv:2504.07615 Cited by: §2.
+Si et al. (2025) C. Si, Y. Zhang, R. Li, Z. Yang, R. Liu, and D. Yang Design2Code: benchmarking multimodal code generation for automated front-end engineering. Note: arXiv preprint arXiv:2403.03163 Cited by: §5.1.
+SimpleJev (2026) SimpleJev JevAny: pointer-head decision model. Note: Hugging Face model SimpleJev/JevAny-Qwen3.5-4B-LoRA Cited by: Appendix A, §1, §2, §4.1, §5.1.
+SinapisAI (2026) SinapisAI RobustRouteBench. Note: Hugging Face dataset SinapisAI/RobustRouteBench Cited by: §5.1.
+Srivatsa et al. (2024) V. Srivatsa, Z. He, R. Abhyankar, D. Li, and Y. Zhang Preble: efficient distributed prompt scheduling for llm serving. Note: arXiv preprint arXiv:2407.00023 Cited by: §3.
+StartLux (2026) StartLux StartLux-Decision v1.1 Instant. Note: Hugging Face models startlux-models/StartLux-Decision-v1.1-*-Instant Cited by: §1, §2, §4.1, §5.1.
+Strands Labs (2026) Strands Labs Strands decider. Note: Hugging Face model StrandsAgents/strands-decider-2B-qwen3.5-v1-2610 Cited by: §1, §2, §5.1.
+Tran et al. (2025) C. Tran, S. Paracha, A. Hafeez, and S. Chen Arch-router: aligning llm routing with human preferences. Note: arXiv preprint arXiv:2506.16655 Cited by: §1, §2, §5.1.
+Wang et al. (2024) Y. Wang, X. Ma, G. Zhang, Y. Ni, A. Chandra, S. Guo, W. Ren, A. Arulraj, X. He, Z. Jiang, et al. MMLU-pro: a more robust and challenging multi-task language understanding benchmark. Note: arXiv preprint arXiv:2406.01574 Cited by: §5.1.
+Wen et al. (2025) Z. Wen, Y. Gao, W. Li, C. He, and L. Zhang Token pruning in multimodal large language models: are we solving the right problem?. Note: arXiv preprint arXiv:2502.11501 Cited by: §2.
+Williams (1992) R. J. Williams Simple statistical gradient-following algorithms for connectionist reinforcement learning. Machine Learning 8 (3–4), pp. 229–256. Cited by: §2, §4.3.
+Yang et al. (2026) S. Yang, Y. Chen, Z. Tian, C. Wang, J. Li, B. Yu, and J. Jia VisionZip: longer is better but not necessary in vision language models. Note: arXiv preprint arXiv:2412.04467 Cited by: §2.
+Yue et al. (2025) X. Yue, T. Zheng, Y. Ni, Y. Wang, K. Zhang, S. Tong, Y. Sun, B. Yu, G. Zhang, H. Sun, et al. MMMU-Pro: a more robust multi-discipline multimodal understanding benchmark. Note: arXiv preprint arXiv:2409.02813 Cited by: §5.1.
+Zhang et al. (2025a) H. Zhang, T. Feng, and J. You Router-r1: teaching llms multi-round routing and aggregation via reinforcement learning. Note: arXiv preprint arXiv:2506.09033 Cited by: §1, §2, §5.1.
+Zhang et al. (2025b) J. Zhang, N. Lin, L. Hou, L. Feng, and J. Li AdaptThink: reasoning models can learn when to think. Note: arXiv preprint arXiv:2505.13417 Cited by: §2.
+Zhang et al. (2025c) Y. Zhang, C. Fan, J. Ma, W. Zheng, T. Huang, K. Cheng, D. Gudovskiy, T. Okuno, Y. Nakata, K. Keutzer, et al. SparseVLM: visual token sparsification for efficient vision-language model inference. Note: arXiv preprint arXiv:2410.04417 Cited by: §2.
+Zheng et al. (2025) Z. Zheng, Z. Cheng, Z. Shen, S. Zhou, K. Liu, H. He, D. Li, S. Wei, H. Hao, J. Yao, et al. LiveCodeBench Pro: how do olympiad medalists judge LLMs in competitive programming?. Note: arXiv preprint arXiv:2506.11928 Cited by: §5.1.
+Zhou et al. (2023) J. Zhou, T. Lu, S. Mishra, S. Brahma, S. Basu, Y. Luan, D. Zhou, and L. Hou Instruction-following evaluation for large language models. Note: arXiv preprint arXiv:2311.07911 Cited by: §5.1.
+Zhou et al. (2026a) P. Zhou, Y. Ma, H. Wang, W. Tang, Z. Wan, W. Zhao, and Y. You Route anything: a study of model and policy routing for general-purpose AI systems. Note: arXiv preprint arXiv:2611.05275 Cited by: §1, §2, §2, §3.
+Zhou et al. (2026b) P. Zhou, Z. Tang, Y. Ma, J. Tang, Y. Han, Z. Wan, F. Meng, W. Wang, B. Zhuang, W. Zhao, and Y. You Agent-as-a-router: agentic model routing for coding tasks. Note: arXiv preprint arXiv:2606.22902 Cited by: §2.
+Zhuang et al. (2024) R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran EmbedLLM: learning compact representations of large language models. Note: arXiv preprint arXiv:2410.02223 Cited by: §1, §2, §5.1.
+Appendix A Router Designs and LoRA Variants
+The main tables report both routers with full finetuning. Here we describe the JevAny-style router and compare full finetuning with LoRA for both designs.
+Pointer-head parameterization.
+JevAny SimpleJev (2026) encodes the request jointly with its candidates and scores each candidate with a pointer head. Since the released JevAny model is 4B, we construct the 0.8B router from its published architecture on Qwen3.5-0.8B and initialize the query projection to zero, yielding a uniform initial policy with non-vanishing gradients. It is trained without the decision pretraining of the released JevAny-4B. Both router designs use the same reward and optimizer and are trained with full finetuning or LoRA for the main suite.
+A.1 Main-suite Results
+Table 8 compares full finetuning and LoRA on all 15 benchmarks under the protocol of Table 1. LoRA lowers Avg. by 2.04 points for StartLux (63.04) and by 1.03 points for JevAny (62.01). For StartLux it also cuts the cost from 12.56% to 8.81%, below every feedback-trained router in Table 1, while staying more accurate than all of them (at most 62.81); for JevAny, LoRA costs slightly more (12.14% versus 10.88%).
+Table 8: Full finetuning versus LoRA on the main suite. Native scores and request-weighted Avg. (%); Cost follows Table 1.
+LLMRouterBench MMR-Bench V2 RobustRouteBench
+Method Acc. MathBench Acc. KOR-Bench Acc. SimpleQA Acc. FinQA Acc. MELD Acc. RealWorldQA Acc. OCRBench Acc. CharXiv Acc. MathVerse Acc. BLINK aAcc. HallusionBench Acc. HellaSwag HSR FollowBench-zh Acc. C-Eval Acc. AI2D Avg. Cost
+AdaptRouter (StartLux, Full FT) 96.20 58.40 5.80 37.60 60.20 69.24 83.00 57.70 72.67 61.20 72.55 89.20 46.41 81.00 82.00 65.08 12.56%
+AdaptRouter (StartLux, LoRA) 94.80 59.00 5.20 36.40 51.00 65.45 80.78 56.10 69.09 62.20 71.94 84.40 45.00 80.00 82.40 63.04 8.81%
+AdaptRouter (JevAny, Full FT) 95.20 58.20 4.20 36.00 55.80 67.67 81.33 54.70 66.92 61.20 71.14 85.80 44.49 80.20 82.20 63.04 10.88%
+AdaptRouter (JevAny, LoRA) 95.40 55.60 4.40 33.80 53.40 66.49 81.22 53.30 71.01 59.40 71.94 78.60 43.46 76.00 82.40 62.01 12.14%
+A.2 Task Adaptation
+Table 9 reports both training modes under the protocol of Table 2. No variant loses more than 0.4 points on an earlier dataset relative to its best earlier stage. With LoRA, the final five-dataset average is 82.3 for StartLux and 83.6 for JevAny, compared with 84.3 and 83.6 with full finetuning.
+Table 9: Task adaptation with full finetuning and LoRA (%). Stage-4 parentheses: change from each dataset’s first stage; Cost as in Table 2.
+Stage 1 Stage 2 Stage 3 Stage 4 (change vs. first)
+Method Acc. MATH- 500 Acc. Chart QA Acc. MATH- 500 Acc. Chart QA Acc. MMLU- Pro Acc. MATH- 500 Acc. Chart QA Acc. MMLU- Pro Acc. Human Eval+ Acc. MATH- 500 Acc. Chart QA Acc. MMLU- Pro Acc. Human Eval+ Acc. IF Eval S4 cost
+AdaptRouter (StartLux, Full FT) 92.20 85.84 91.80 85.44 74.00 92.00 85.52 73.80 84.10 92.20 (+0.00) 86.02 (+0.18) 74.40 (+0.40) 84.32 (+0.22) 84.66 16.83%
+AdaptRouter (StartLux, LoRA) 84.60 83.38 89.40 84.59 71.80 90.60 85.52 73.40 78.66 90.80 (+6.20) 85.68 (+2.30) 73.00 (+1.20) 78.66 (+0.00) 83.36 14.77%
+AdaptRouter (JevAny, Full FT) 83.20 83.58 90.20 84.91 71.80 91.00 84.63 72.80 80.49 92.00 (+8.80) 85.84 (+2.26) 74.40 (+2.60) 81.71 (+1.22) 83.92 16.73%
+AdaptRouter (JevAny, LoRA) 84.00 83.30 90.00 84.83 72.60 91.20 84.95 75.00 83.54 91.20 (+7.20) 84.79 (+1.49) 74.60 (+2.00) 83.54 (+0.00) 83.92 15.62%
+A.3 Trade-off across Router Designs
+Decreasing from 0.30 to 0.01 raises JevAny-0.8B from 68.2% to 74.8% accuracy as its cost grows from 14.7% to 64.7% of Qwen3.5-9B (T) (Fig. 4). For , both routers stay within 68.2–70.4% accuracy and 14.7–26.1% cost; the gains at smaller concentrate on FollowBench-zh and KOR-Bench, where JevAny-0.8B shifts its 9B share from the non-reasoning to the reasoning mode.
+Appendix B API Router Training
+Both API routers (StartLux-0.8B and the JevAny-style router) are fully finetuned on the API training questions, with the ten datasets weighted equally. As described in Section 4.4, training reuses pre-collected expert feedback rather than repeatedly calling API experts during exploration; the loss below is Eq. 8, not the open-weight policy-gradient loss in Eq. 7. With expert qualities and list-price costs , the rewards are , where and is the mean training expert cost averaged over datasets; the target is with , and with the loss is
+(9)
+whose second term is the expected regret. Training runs three epochs with 16 questions per update, AdamW (learning rate ), and gradient clipping at 1.0; the candidate order is shuffled per question, and the router sees up to 16 distinct images.
+Appendix C Hyperparameters
+Table 10 lists the main and base four-benchmark training recipes; notation follows Section 4. Cumulative pool-context replay uses the epoch-aligned budgets in Appendix D. The main recipe trains StartLux-0.8B for Tables 1 and 7 on about 100 questions per benchmark (1,700 in total), and each adaptation stage of Table 2 applies it to that stage’s new questions. The fully finetuned JevAny-style router in Tables 1 and 2 uses the same reward and optimizer (Appendix A). The four-benchmark recipe trains a JevAny-0.8B pointer head on a frozen backbone for Tables 4 and 5. In the sequential pool experiment, each stage adds 500 updates on the same 400 questions and inherits the preceding head and AdamW state, with a fresh linear learning-rate schedule. This recipe adds two training-only terms: a 4B (T) bonus that credits 4B (T) when it alone solves a question that all non-reasoning experts fail, and a KL penalty toward the uniform policy over candidates. M3 includes 9B (T) and its reasoning-gain bonus; only the 4B (T) bonus is absent. The exploration-budget experiment initializes its M10 routers independently. Both studies replay cached expert answers and scores instead of rerunning the experts, and each update uses only the rewards of the experts the router samples. The router-scale study (Table 6) applies the same questions and reward to M5, with rank-4 LoRA adapters (learning rate ) in place of the pointer head. The full model in Table 7 was trained on one GPU and each ablation variant on eight. ChartQA uses the revised scoring protocol; all other datasets use native scores.
+Table 10: Training hyperparameters.
+Main Four-benchmark
+Router StartLux-0.8B JevAny-0.8B
+Trainable parameters all pointer head
+Learning rate , linear decay
+Training questions 1,700 400
+Epochs / updates 1 / 107 20 / 500
+Questions per update 16 16
+Attempts 8 8
+Exploration 0.3 0.3
+Cost weight 0.10 0.15
+Small-expert bonus 0.15 0.10
+Reasoning bonus 16 16
+4B (T) unique-correct bonus – 4
+Advantage bound 0.25 0.25
+Entropy coefficient 0.05 0.05
+Uniform-KL coefficient – 0.1
+Seed 37 37
+Appendix D Training Protocols for Expanding Pools
+Table 11 compares three ways to train the same JevAny-0.8B router architecture: independent one-stage training for each pool, sequential training without previous-stage examples, and sequential training with cumulative replay. The independent rows are the previously reported pool-size runs; the two sequential protocols share the same M3 checkpoint. All use the same 400 distinct training questions and 2,280 test questions. In cumulative replay, an example is a question paired with its original candidate pool: M5 mixes M3 and M5 examples, while M10 mixes M3, M5, and M10 examples. Earlier examples retain their candidate cards and reward configuration; actions are sampled again using the current router. The replay buffers contain 400, 800, and 1,200 question–pool examples, respectively, rather than additional distinct questions. Training uses 20 epochs per stage, with 16 examples per update and eight action samples per example. For cumulative replay, each epoch traverses the entire retained question–pool buffer: M3, M5, and M10 therefore require 500, 1,000, and 1,500 updates, respectively, and every retained question–pool example is visited exactly 20 times per stage. Independent training and sequential training without replay use 500 updates per pool on 400 examples. Thus, matching epochs gives cumulative replay more updates at M5 and M10. Both sequential protocols inherit the pointer head and AdamW state and restart a linear learning-rate schedule over each stage’s full training budget. The epoch-aligned cumulative run starts M5 from the shared M3 checkpoint and M10 from its newly trained M5 checkpoint. The final checkpoint is evaluated at each pool, without test-based checkpoint selection. Accuracy increases from M3 to M10 under all three protocols. Relative to sequential training without replay, cumulative replay raises All from 67.3% to 70.0% at M5 but lowers it from 72.1% to 71.2% at M10, despite the larger update budget. These protocols illustrate that the router supports both one-stage training and sequential updates with or without cumulative replay; the main text retains the sequential results in Table 4.
+Table 11: Training protocols for pool expansion. All: request-weighted.
+Pool Math- Bench KOR- Bench OCR- Bench Follow- Bench-zh All
+Independent (one-stage)
+M3 93.5 64.0 78.4 38.7 66.7
+M5 93.5 71.8 79.6 43.2 69.8
+M10 93.8 72.3 85.9 54.6 75.5
+Sequential
+M3 93.0 67.0 78.9 38.4 67.2
+M5 93.0 70.3 79.0 36.6 67.3
+M10 92.3 74.8 84.5 44.3 72.1
+Sequential + cumulative replay
+M3 93.0 67.0 78.9 38.4 67.2
+M5 92.8 74.5 80.4 41.9 70.0
+M10 92.8 73.8 83.3 42.8 71.2
+Appendix E Feedback Required to Add One Expert
+Protocol.
+Starting with one expert, we expand the active pool from one to five by adding one M5 expert at each of four stages. The routers use a fixed five-card registry and mask unavailable experts before selecting an action. We use five cyclic orders so that each expert enters at every pool size. At each addition, learned routers start from the incumbent checkpoint and use a separate branch for each budget of 0, 10, 50, 100, 200, and 400 newly scored expert answers. Budgets are nested and approximately balanced across the four benchmarks. The count refers to judgments for the newly enabled expert. Incumbent feedback for those questions is already available. The branch with 400 answers supplies the incumbent checkpoint for the next addition. Three seeds govern acquisition and training randomness. At zero feedback, each trainable router skips the current update and routes within the incumbent pool using the incumbent checkpoint. For the frozen baselines, we use the released StartLux 0.8B checkpoint and score five option tokens from a single multimodal prompt with Qwen3.5-0.8B. We train the JevAny 0.8B starter on the 24 synthetic support tickets in the official starter recipe with its native multimodal adapter enabled, then freeze it throughout the expansion. The frozen selectors choose their highest-scored available expert from the expanded pool with zero feedback.
+Training and evaluation.
+Following the methods in Table 3, the learned comparisons use an MLP reward regressor, an adapted LatentRouter with train-only capability profiles, and one-decision PPO. Both AdaptRouter arms use the quality-priority RLOO update of Section 4.3 with a frozen backbone. The JevAny variant uses a frozen Qwen3.5-0.8B backbone and trains its native pointer head from scratch. StartLux updates the five native letter readouts initialized from the released 0.8B checkpoint. The three trained baselines use the frozen JevAny-0.8B representations. The PPO arm uses the JevAny pointer with a learned critic. The common reward uses and a penalty of per 4,096 generated tokens. Each positive-budget branch warm-starts the previous parameters and uses a fresh AdamW optimizer for 40 batches of up to 32 questions, with two PPO updates per batch. All routers select experts for the 2,280 test questions of Table 4. The paired offline comparison uses the 1,421 questions with archived native grades and output-token counts for every M5 expert (264 MathBench, 363 KOR-Bench, 351 OCRBench, and 443 FollowBench-zh). The training feedback and test questions are disjoint. We average results over five orders and, for trainable routers, three seeds.
+Table 12: Request-weighted accuracy (%) by expansion and feedback budget. All averages the four expansions.
+Trainable baselines Frozen baselines
+Pool Feedback AdaptRouter (JevAny 0.8B) AdaptRouter (StartLux 0.8B) MLP LatentRouter Router-R1 Prompted Qwen3.5-0.8B Original StartLux 0.8B JevAny 0.8B (Starter)
+0 67.3 67.3 67.3 67.3 67.3 71.5 66.9 67.8
+10 67.0 69.1 67.6 65.8 66.3
+50 69.7 71.2 68.8 66.7 68.9
+100 71.4 71.9 69.7 67.6 67.4
+200 71.5 72.2 70.3 67.0 70.7
+400 72.2 72.1 69.9 66.3 70.4
+0 72.2 72.1 69.9 66.3 70.4 72.3 66.8 67.9
+10 69.4 70.5 70.3 67.8 64.5
+50 72.5 73.2 70.2 68.3 67.7
+100 73.4 74.2 71.2 69.2 68.2
+200 74.8 74.2 72.0 68.9 66.9
+400 74.8 74.3 71.6 68.0 68.4
+0 74.8 74.3 71.6 68.0 68.4 73.0 66.6 67.8
+10 69.3 71.9 70.2 68.3 66.9
+50 72.2 73.7 69.8 67.9 67.7
+100 73.8 74.0 70.8 68.3 68.6
+200 73.8 74.7 71.0 67.9 69.4
+400 74.5 74.8 71.6 68.8 69.4
+0 74.5 74.8 71.6 68.8 69.4 73.9 66.4 67.7
+10 69.2 71.5 68.8 67.0 65.3
+50 73.9 73.9 70.2 67.9 68.3
+100 75.5 75.3 71.7 68.4 68.8
+200 75.4 75.5 71.8 68.0 67.8
+400 75.4 75.9 72.1 67.5 70.2
+All 0 72.2 72.1 70.1 67.6 68.9 72.7 66.7 67.8
+10 68.7 70.8 69.2 67.2 65.8
+50 72.1 73.0 69.8 67.7 68.2
+100 73.5 73.8 70.8 68.4 68.3
+200 73.9 74.1 71.3 68.0 68.7
+400 74.2 74.3 71.3 67.6 69.6
+Sample threshold.
+A budget qualifies if it and all higher tested budgets score at most one accuracy point below the same router’s 400-answer reference, use at most 10% more output tokens, and score at most five points below its selection rate on questions only the new expert answers correctly. We apply the last check where at least 20 such questions are available. The threshold is the smallest tested budget that qualifies. A threshold of 400 means the reference was reached only at the last tested budget under this rule. The threshold measures convergence to a router’s own operating point.
+Results.
+Across the added experts, the upper median threshold ranges from 200 to 400 answers for JevAny and from 100 to 400 for StartLux. At most 200 labels meet the criterion in 26 of 60 settings for JevAny and 32 of 60 for StartLux, compared with 24, 21, and 31 for MLP, LatentRouter, and PPO, respectively. As each expert joins the pool, AdaptRouter updates the incumbent checkpoint (Table 12). With 400 scored answers for the added expert, the update raises accuracy by 2.0 percentage points for JevAny and 2.2 for StartLux on average, with the largest gains at the first addition.
+Table 13: Routing results at the final expansion. At zero feedback, trainable routers use M4 and frozen baselines use M5.
+Router Feedback Math- Bench KOR- Bench OCR- Bench Follow- Bench-zh All New-expert recall
+AdaptRouter (JevAny 0.8B) 0 95.7 76.8 81.1 54.9 74.5 0.0
+10 94.9 66.9 80.4 46.9 69.2 27.1
+50 95.3 75.8 80.4 54.2 73.9 24.6
+100 95.6 76.5 81.0 58.2 75.5 21.1
+200 96.1 77.4 80.9 56.9 75.4 16.7
+400 95.6 78.1 80.7 57.0 75.4 18.6
+AdaptRouter (StartLux 0.8B) 0 95.8 74.3 82.2 56.9 74.8 0.0
+10 95.5 70.9 80.8 50.5 71.5 39.3
+50 96.1 73.5 81.8 54.6 73.9 18.1
+100 96.1 75.2 82.1 57.5 75.3 25.3
+200 95.7 75.6 82.6 57.7 75.5 17.1
+400 95.8 76.1 82.1 58.9 75.9 23.3
+MLP Reward Predictor 0 94.9 71.0 80.6 51.2 71.6 0.0
+10 95.4 64.9 80.3 47.0 68.8 31.3
+50 95.1 67.5 80.1 49.8 70.2 29.4
+100 94.6 69.8 80.6 52.4 71.7 27.2
+200 94.6 70.5 80.2 52.7 71.8 28.3
+400 95.0 71.5 80.6 52.3 72.1 24.5
+LatentRouter (adapted) 0 95.6 64.6 82.1 45.8 68.8 0.0
+10 93.8 60.7 81.2 44.9 67.0 36.3
+50 92.4 64.8 81.0 45.5 67.9 20.5
+100 94.0 64.8 81.5 45.6 68.4 20.9
+200 94.9 63.3 81.9 44.9 68.0 17.6
+400 94.9 62.4 81.5 44.3 67.5 13.9
+Router-R1 (PPO) 0 94.4 66.1 81.2 47.8 69.4 0.0
+10 94.3 61.2 80.2 39.7 65.3 24.6
+50 94.8 63.9 81.4 45.8 68.3 13.8
+100 94.7 64.3 81.2 47.3 68.8 14.0
+200 94.3 62.7 81.5 45.3 67.8 12.4
+400 94.6 66.9 81.3 49.7 70.2 13.5
+Qwen3.5-0.8B (Prompted Selector) 0 95.5 75.8 80.9 54.0 73.9 16.0
+StartLux 0.8B (Original) 0 92.0 65.0 78.1 42.9 66.4 22.4
+JevAny 0.8B (Starter) 0 93.2 62.5 78.6 48.1 67.7 30.9
+At the final expansion (Table 13), adapting the four-expert checkpoint with 400 scored answers raises accuracy from 74.5% to 75.4% for JevAny and from 74.8% to 75.9% for StartLux. We report request-weighted accuracy and new-expert recall as percentages. New-expert recall measures how often the router selects the added expert on questions only that expert answers correctly.
+Experimental support, please view the build logs for errors. Generated by L A T E xml .
+Instructions for reporting errors
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the methods listed below:
+Click the "Report Issue" () button, located in the page header.
+Tip: You can select the relevant text first, to include it in your report.
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability should not be a barrier to accessing research. Thank you for your continued support in championing open access for all.
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+We gratefully acknowledge support from our major funders, member institutions, , and all contributors.
+About · Help · Contact · Subscribe · Copyright · Privacy · Accessibility · Operational Status (opens in new tab)
