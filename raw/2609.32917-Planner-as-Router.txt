@@ -1,0 +1,394 @@
+Planner-as-Router: Joint Plan-Time Model Routing
+for Cost-Efficient Multi-Agent Workflows
+Vivek Kumar Singh
+Affiliation: Independent Researcher
+McKinney, TX, USA
+0009-0002-9350-3017
+vivekksingh.nov12@gmail.com
+Preeti Priyam
+Affiliation: Independent Researcher
+McKinney, TX, USA
+0009-0000-9423-741X
+preetipriyam12@gmail.com
+Gautam Bhowmick
+Affiliation: Independent Researcher
+Chicago, IL, USA
+0009-0001-9424-7826
+bhowmickgautam@gmail.com
+Abstract
+Running large language model (LLM) agents in production gets expensive fast.
+A frontier model (the largest, most capable tier) is accurate but can cost
+25 times what a small model costs per token, and the gap compounds once a
+workflow chains several calls together. Planner-as-Router (PaR) attacks this
+from a different angle. Instead of leaving model-tier selection to some
+component downstream, it folds the choice into planning itself. As the planner
+breaks a query into subtasks, it also assigns each one a model size
+tier—small, mid, or frontier, ordered by capability and price—so the
+dependencies between subtasks are visible before any specialist runs. Unlike
+per-call routers such as cascade routing, which look at one node at a time,
+PaR sees the whole workflow up front and needs no separate router model or
+training data. We evaluate PaR with EntBench, a benchmark of 54 enterprise
+agentic tasks across seven classes, graded by actually running the generated
+Structured Query Language (SQL) and MongoDB queries against live databases.
+Over 1,157 evaluations spanning eight routers and three seeds, PaR stays on the
+observed cost–accuracy frontier. It matches a sink-frontier heuristic (frontier
+model on terminal nodes only) in accuracy at comparable cost and a faithful
+FrugalGPT cascade at lower cost, and cuts cost 44% against all-frontier routing
+while giving up 2.9 points of accuracy. Several accuracy gaps fall inside the
+plus-or-minus six-point confidence interval of a 54-task study, so we frame
+PaR’s advantage as frontier position rather than a clean accuracy win. We also
+report a preliminary observation, not a validated result: a small pilot hints
+that cheap routing may carry a hidden compounding penalty on compositional
+workflows, which we frame as a hypothesis for future measurement. PaR, EntBench,
+and all evaluation code are open source.
+Index Terms: Agentic workflows, benchmarking, cost optimization, enterprise AI, large
+language models, model routing, multi-agent systems, workflow orchestration
+I Introduction
+Running LLM agents in production gets expensive in a hurry. A frontier model
+like Claude Opus runs 5 to 25 times the per-token cost of a small model like
+Claude Haiku. That is easy to absorb on one call, but real agentic workflows
+rarely make one call. They decompose a query into several specialist steps run
+in sequence, and five frontier calls can run an order of magnitude past the
+equivalent small-model pipeline. Across a production deployment, always reaching
+for the strongest model stops being a rounding error and becomes the dominant
+line item. The question is how to budget that well: which steps need a frontier
+model, and which can be served far more cheaply without dragging down the answer.
+Most routing methods work one call at a time. FrugalGPT [1] is the
+classic example: start cheap, and escalate to a stronger model only when
+confidence drops. On its own that structure is sensible. Workflows complicate it,
+because the output of one node feeds the next. A small model that returns a
+slightly wrong answer at step one hands that error to everything downstream,
+however capable the later models are, and a per-call router never sees it coming
+because it only ever looks at the node in front of it.
+Three families define the current state of the art, and none assigns tiers
+jointly across a dependency-coupled workflow before execution. Per-call cascades
+such as FrugalGPT [1] are the deployed default: cheap-first,
+escalate on low confidence, one call at a time. Learned query-level routers such
+as RouteLLM [2] and Hybrid-LLM [3] report the strongest
+published accuracy–cost trade-offs but require labeled training data and route a
+whole query to one model. Agent-level routers such as MasRouter [6]
+are the closest prior art, but assign one model per agent rather than per
+subtask. Each decides in isolation from the workflow structure that plan time
+makes visible.
+PaR closes that gap by moving routing into planning. The planner does not hand
+tier selection to a later component; it picks the tier for each subtask as it
+writes the plan. Having the whole query in view lets it reason about structure,
+so a subtask whose result feeds several others (high fan-in) can get a stronger
+tier while a simple leaf retrieval stays cheap. PaR needs no trained router and
+no extra data, since everything lives in a planner prompt plus a tier-aware
+dispatcher, and it drops into graph-based frameworks with little friction.
+This paper makes two contributions. First, we introduce PaR, a training-free
+pattern that moves tier assignment into the planning phase, with an open-source
+implementation; we evaluate it and show it sits on the observed cost–accuracy
+frontier, matching a sink-frontier heuristic at comparable cost and a faithful
+FrugalGPT cascade at lower cost, and cutting cost 44% against all-frontier
+routing for a 2.9-point accuracy drop. Second, we release EntBench, whose
+execution-based grading supports per-node measurements most benchmarks cannot.
+Separately, we report a preliminary compounding-error signal on compositional
+workflows as an observation that motivates future measurement, not as a
+validated result (Section VIII).
+II Related Work
+The cascade idea comes from FrugalGPT [1], which saved money on
+single-call natural language processing (NLP) benchmarks by trying cheap models
+first and escalating on low confidence. We reimplement it faithfully with a
+lightweight scorer. A second line routes a whole query to one model with a
+learned policy: RouteLLM [2] trains on preference data,
+Hybrid-LLM [3] learns a query-level difficulty router, and
+RouterBench [4] standardizes their evaluation.
+AutoMix [5] is closest to our scorer, escalating when a small model’s
+self-verification fails. All share PaR’s cost–accuracy goal but differ in
+granularity: they send a whole query to one model with a trained classifier,
+while PaR assigns a tier per subtask through prompted reasoning and trains
+nothing. MasRouter [6] is closest in spirit but uses a learned
+policy and routes per agent. Sindhu and Arumugam [7] propose the
+cost-aware utility
+Agent benchmarks usually report end-to-end success and bury the routing decision
+inside it. AgentBench [8] spans web, coding, and database tasks but
+evaluates neither per-node tier routing nor cost. BIRD [9] and
+Spider [10] use execution-based grading for text-to-SQL, which shaped
+our evaluator, but both are single-step with no routing. [11]
+and GAIA [12] measure tool-use and general-assistant success but neither
+runs structured queries against live databases or breaks down cost. EntBench
+fills that gap. AutoGen [13] and LangGraph [14] support
+multi-agent workflows but leave model selection hardcoded per agent.
+PaR is designed to compose with such graph-based frameworks: because it is a
+planner prompt plus a dispatcher over a typed subtask DAG, its tier assignment
+can be layered onto a framework’s existing node/edge execution without
+retraining. Our reference implementation realizes this as a standalone
+topological dispatcher over the planner’s DAG; a framework-native integration is
+straightforward and left to the released code.
+Production agent systems may already perform some form of plan-time model
+selection without a published description; we therefore scope our novelty claim
+to the published routing literature, where per-subtask tier assignment
+conditioned on the full plan has not, to our knowledge, been formalized or
+evaluated.
+III Planner-as-Router Architecture
+Consider an agentic system that answers a query 1 shows the
+plan-time flow.
+The routing problem is to choose the tier for every node to maximize the
+cost-aware utility
+(1)
+where
+Formally, tier assignment is a constrained optimization over the plan DAG: choose
+a tier dependent—a
+downstream node’s success is conditioned on the tiers chosen upstream. The
+single-step utility [7]
+scores a completed assignment but does not by itself prescribe one over a
+dependency graph, because VII).
+III-A Planner: Prompt Contract and Structured Output
+The planner runs on Claude Haiku 4.5 (small tier,
+claude-haiku-4-5-20251001) and is held fixed across every router, so any
+accuracy or cost difference reflects tier assignment alone rather than planner
+capability. It is invoked with a forced structured-output tool call
+(tool_choice pinned to a single produce_plan tool,
+max_tokens=1000), so the model cannot return prose in place of a plan.
+The system prompt is marked for ephemeral prompt caching, since it is identical
+across all tasks.
+The tool schema is the plan contract. Every subtask carries five fields: a unique
+id; a natural-language description; a specialist from
+the closed set {sql_gen, mongo_query, extract,
+cross_recon, multitool_plan, policy_action}; a
+tier from {small, mid, frontier}; and a
+depends_on list of upstream ids. The plan additionally carries a single
+cost_rationale string, marked required, that forces the planner
+to justify both the subtask count and every tier choice in the same call. Tiers
+map to a fixed model and price: small to Haiku 4.5 (USD 1/5 per million
+input/output tokens), mid to Sonnet 4.6 (USD 3/15), frontier to Opus 4.7 (USD
+5/25).
+Listing 2 shows a real plan for a Cross-Recon task reconciling
+licensed-seat counts in a MongoDB contracts collection against actual assignments
+in a SQL table. The two independent retrieval subtasks are assigned the small
+tier; the high-fan-in reconciliation that consumes both is lifted to mid, and the
+cost_rationale field records why.
+III-B Complexity Classifier
+To avoid paying for a full planning call on trivial queries, PaR first runs a
+lightweight Haiku classifier (cached system prompt, max_tokens=10) that
+labels the query simple or complex. A simple label
+short-circuits planning: PaR emits a single-subtask plan pinned to the small
+tier, with the specialist inferred from the task class, and never invokes the
+full planner. complex queries fall through to the full planner of
+Section III-A. This split matters for interpreting cost: part of PaR’s saving on
+single-step classes comes from the classifier short-circuit and part from the
+planner’s tier reasoning on multi-step classes. The ablation in
+Section VIII-A isolates the latter by removing the cost-rationale
+field while leaving the classifier untouched.
+III-C Dispatcher and Escalation
+The dispatcher (Algorithm 1) executes the plan in dependency
+order. At each step it selects the ready set—subtasks whose depends_on
+ids are all satisfied—and runs each at its planner-assigned tier, passing
+upstream node outputs as context. Escalation follows a single fixed policy
+applied identically to every router, so retry effort is a control rather than a
+confound: a failing subtask is retried at its assigned tier up to three times,
+then escalated exactly one tier and retried once. If escalation also fails, the
+node is recorded null and the null propagates to dependents. A running cost
+ceiling (a USD 75 kill switch) bounds worst-case spend per task. Cost is
+accumulated per node from measured input, output, and cached token counts at the
+node’s tier price; the planner call is charged at the small-tier price. Reported
+per-task cost is specialist-only and excludes the planner call, applied as an
+identical additive offset across all routers so that Pareto positions and deltas
+are unaffected.
+Algorithm 1 reads as follows. Line 1 topologically sorts the
+plan so that every node runs only after its dependencies; independent subtasks
+share a level and could be dispatched concurrently, though our implementation
+runs them sequentially. Lines 3–5 propagate failure: a node whose dependency
+returned null is itself recorded null without being run, which keeps a single
+upstream failure from being charged as multiple downstream attempts and isolates
+the routing signal from cascade noise—the same isolation the compounding
+analysis of Section VIII later measures. Lines 6–10 are the
+fixed retry control: the node runs at its assigned tier and, on failure, retries
+there up to
+IV EntBench
+EntBench has 54 tasks across seven classes, split into capability tasks that
+probe a single tier and compositional tasks that chain several specialists.
+Table I lists the classes. The design supports per-node
+measurement: because tasks decompose into typed subtasks graded by execution, we
+can attribute success or failure to specific tier assignments rather than an
+opaque end-to-end score.
+Grading runs the work rather than scoring text. Generated SQL executes against a
+live PostgreSQL 15 database (TPC-H plus operational tables), compared by bag
+equivalence (multiset match, ignoring row order) and correct only if the returned
+rows match the gold result within tolerance; MongoDB pipelines run against a live
+MongoDB 8.0 instance, matched on aggregate output; extraction is scored by
+field-level F1, multi-tool plans by tool set and ordering, and policy actions by
+exact action plus compliance match. Fig. 2 shows the pipeline.
+Execution catches bad joins, empty aggregates, and malformed plans that text
+comparison would accept as correct.
+V Experimental Setup
+We compare eight routers, listed in Table II, holding the planner
+and all specialist prompts fixed so only the tier-assignment strategy varies. All
+monetary amounts are reported in United States dollars (USD), and all per-task
+cost is in USD per task; accuracy is reported in percent and accuracy gaps in
+percentage points (pp). The three tiers map to Claude Haiku 4.5 (small, USD 1/5
+per million input/output tokens), Claude Sonnet 4.6 (mid, USD 3/15), and Claude
+Opus 4.7 (frontier, USD 5/25). Every router runs all 54 tasks across 3 random
+seeds, so each of the seven primary routers contributes 162 runs
+(
+For reproducibility we pin exact model versions—small
+claude-haiku-4-5-20251001, mid claude-sonnet-4-6, frontier
+claude-opus-4-7—and run specialists and planner at the API default
+temperature. Because the API is non-deterministic, each of the three seeds
+denotes an independent repetition rather than a fixed RNG state; we report means
+across seeds with task-level bootstrap confidence intervals (95% CIs via paired
+bootstrap, 10,000 resamples, task as the resampling unit, seeds averaged). All
+planner and specialist prompts, the tool schema, and the grading harness are in
+the released repository.
+VI Design Rationale
+Execution-based grading over a rubric. An LLM-as-judge rubric is
+cheaper, but it injects a grader model whose own mistakes contaminate the routing
+signal. We grade by execution instead: generated SQL and MongoDB pipelines run
+against live databases, extractions scored by field-level F1, trading operational
+complexity for an objective verdict that leans on no grader model.
+Retry semantics as a fixed control. Retries confound router
+comparisons: retry harder and a router looks both more accurate and more
+expensive of its tier choices. We fix one policy for every router: retry at the
+assigned tier up to three times, escalate one tier once, then fail the node and
+propagate a null. Accuracy and cost differences then reflect tier assignment, not
+retry effort.
+Prompt caching, evaluated and not adopted. Caching and node-skipping we
+evaluated but our per-specialist prompts fall below the provider’s cacheable
+minimum, so we do not rely on them.
+Faithful baseline construction. An unfaithful baseline silently flatters
+the proposed method. Our first cascade accepted the first tier’s output whenever
+a confidence value was present, but the specialists emitted no usable confidence,
+so it never escalated and collapsed onto small-tier behavior. We replaced it with
+a faithful FrugalGPT-style cascade whose lightweight scorer assigns low-confidence
+cases and escalates, charged at its own cost, more expensive and less accurate
+than PaR, the honest comparison.
+PaR-Lite as a deliberate control. We expected PaR-Lite to keep most of
+PaR’s benefit at lower planning cost by skipping the planner onto a cheap
+classifier where labels seem simple. It did not: it matches the cheapest routers
+on accuracy but keeps PaR-level cost, which points to workflow-level planning, not
+the classifier, as the source of the benefit.
+VII Results
+Table III reports accuracy and cost for every router on the tasks
+that carry a routing signal, which is the full set excluding SQL-Compose. We
+exclude that class because it scores 0% for all routers: 79% of its failures
+happen at the first SQL-generation step, a specialist-quality bottleneck that no
+tier assignment can fix. We kept it in the benchmark because a uniform failure
+that routing cannot touch is itself informative, but it does not belong in the
+routing analysis.
+Paired accuracy gaps are not statistically separable here: the gap to AllFrontier
+is 3
+plots the full frontier.
+Table IV gives the per-class breakdown for the primary routers.
+On SQL-Gen every router converges near 50% and tier choice barely matters. On
+Mongo-Gen the frontier-heavy routers pull ahead modestly. PaR matches the
+frontier-heavy routers on Extract, Policy-Action, and Cross-Recon while routing
+much of those subtasks to cheaper tiers, the source of its cost advantage. That
+ranking holds across cost weightings: PaR is first in utility (1) at every
+VII-A Planner Behavior in Practice
+Table V reports how the planner actually assigns tiers,
+measured across the 162 PaR runs. The complexity classifier labels 43% of
+task-runs simple (a single small-tier subtask, with no full planner
+call) and 57% complex; overall the planner emits 1.8 subtasks per plan
+and a tier mix of 45% small, 46% mid, and 8% frontier. The per-class breakdown
+shows the planner reasoning about difficulty rather than defaulting to one tier:
+single-step capability classes (SQL-Gen, Mongo-Gen, Extract) stay almost entirely
+on the small tier, while compositional classes escalate—SQL-Compose and
+Cross-Recon route the majority of subtasks to mid, and only the genuinely hard
+reconciliation and multi-tool subtasks reach frontier. This is the mechanism
+behind PaR’s cost position: it spends the frontier tier where the task structure
+warrants it and nowhere else. It also disambiguates the classifier from the
+planner—the 43% simple short-circuit accounts for the cheap single-step
+classes, while the tier reasoning on the 57% complex tasks is what places PaR on
+the frontier.
+VIII A Preliminary Look at Compounding
+Compounding is a property of any routing strategy, not peculiar to PaR. This
+section is a preliminary probe, not a validated measurement: the numbers come
+from a small pilot, cover two of eight routers, and carry a confound we make
+explicit. We define a compounding-error factor as the ratio of a router’s actual
+end-to-end failure rate to what a naive independence assumption predicts; above
+one means failures correlate along the dependency chain and amplify. For a
+workflow of
+(2)
+where VI reports the two routers that bracket the spectrum of
+cheap-tier mixing, using a 21-task capability-class pilot as the standalone-accuracy
+baseline.
+Two caveats keep this preliminary. First, VI are not on a common task population, so the contrast between
+X).
+VIII-A Ablation: What the Design Choices Buy
+Two ablations test whether PaR’s components are load-bearing. Removing the
+cost-rationale field, so the planner assigns tiers but no longer justifies them,
+collapses the Cross-Recon class (24 task-seed evaluations) to 0% accuracy at more
+than four times PaR’s cost; a targeted probe on one compositional class, but large
+and consistent across seeds, which says the rationale field steers tier assignment
+rather than being cosmetic. The second ablation, PaR-Lite, is a clean negative: it
+matches the cheapest routers on accuracy (24.6%) at PaR-level cost (USD 0.0105),
+so the benefit comes from integrated planner reasoning over the whole workflow,
+not a bolt-on classifier.
+IX Discussion and Threats to Validity
+The claim is modest but useful: moving tier selection into planning lets a
+workflow reach a good point on the cost–accuracy frontier with no trained router
+and no labeled data, the benefit coming from the planner’s holistic view rather
+than any single heuristic. PaR is therefore not competing with learned routers on
+their terms; it is a lighter-weight route to a comparable result that drops into a
+graph-based agent framework as a prompt change plus a dispatcher.
+Several limitations bound these conclusions. The benchmark is 54 tasks, so
+confidence intervals are wide ([2] or
+MasRouter [6]: those require training data that EntBench does not
+provide, and a faithful port to a per-subtask, execution-graded setting is its own
+undertaking. We therefore frame PaR as a training-free alternative to learned
+routers, not a head-to-head winner over them. All limitations are disclosed rather
+than smoothed over—including that the cost separation reverses against AllSmall:
+PaR is significantly more expensive than AllSmall (
+X Future Work
+Several directions follow. The most immediate is scale: growing EntBench toward
+its full 300-task design would tighten the intervals enough to separate routers
+now within noise, concentrating new tasks in the routing-sensitive
+middle-difficulty classes. A second is completing the compounding measurement: a
+full standalone sweep across all 18 specialist-tier combinations on one shared
+task set would replace the pilot
+XI Conclusion
+We presented Planner-as-Router, a training-free pattern that folds model-tier
+selection into planning, assigning a tier to every subtask jointly across the
+dependency DAG before any specialist runs. On EntBench—54 enterprise tasks
+graded against live databases—PaR stays on the cost–accuracy frontier: it
+matches a sink-frontier heuristic at comparable cost and a faithful FrugalGPT
+cascade at lower cost, and cuts cost 44% against all-frontier routing for a
+2.9-point accuracy drop. We also report a preliminary compounding-error signal
+that cheap-tier mixing may carry a propagation penalty flat reporting would hide,
+offered as a hypothesis for future measurement. PaR, EntBench, and all code are
+open source at https://github.com/vsingh45/par-entbench.
+Acknowledgment
+The authors used a generative AI system (Anthropic Claude) for language editing,
+formatting, and coding assistance during manuscript preparation. All research
+contributions, methods, data, and results are the authors’ own work.
+References
+[1]
+L. Chen, M. Zaharia, and J. Zou, “FrugalGPT: How to use large language models while reducing cost and improving performance,” arXiv:2305.05176, 2023.
+[2]
+I. Ong et al., “RouteLLM: Learning to route LLMs with preference data,” arXiv:2406.18665, 2024.
+[3]
+D. Ding et al., “Hybrid LLM: Cost-efficient and quality-aware query routing,” in Proc. ICLR, 2024. arXiv:2404.14618.
+[4]
+Q. J. Hu et al., “RouterBench: A benchmark for multi-LLM routing system,” arXiv:2403.12031, 2024.
+[5]
+P. Aggarwal et al., “AutoMix: Automatically mixing language models,” in Proc. NeurIPS, 2024. arXiv:2310.12963.
+[6]
+Y. Yue et al., “MasRouter: Learning to route LLMs for multi-agent systems,” in Proc. ACL, 2025, pp. 15549–15572. arXiv:2502.11133.
+[7]
+A. Sindhu and S. Arumugam, “Agent-based generative AI model for cost-aware automation in machine learning pipelines,” IEEE Access, vol. 13, 2025.
+[8]
+X. Liu et al., “AgentBench: Evaluating LLMs as agents,” in Proc. ICLR, 2024.
+[9]
+J. Li et al., “Can LLM already serve as a database interface? A big bench for text-to-SQL (BIRD),” in Proc. NeurIPS, 2023. arXiv:2305.03111.
+[10]
+T. Yu et al., “Spider: A large-scale dataset for complex cross-domain text-to-SQL,” in Proc. EMNLP, 2018, pp. 3911–3921. arXiv:1809.08887.
+[11]
+S. Yao et al., “
+[12]
+G. Mialon et al., “GAIA: A benchmark for general AI assistants,” arXiv:2311.12983, 2023.
+[13]
+Q. Wu et al., “AutoGen: Enabling next-gen LLM applications via multi-agent conversation,” arXiv:2308.08155, 2023.
+[14]
+LangChain, “LangGraph: Building stateful, multi-actor applications with LLMs,” https://github.com/langchain-ai/langgraph, 2024.
+[15]
+S. Yao et al., “ReAct: Synergizing reasoning and acting in language models,” in Proc. ICLR, 2023. arXiv:2210.03629.
+[16]
+N. Shinn et al., “Reflexion: Language agents with verbal reinforcement learning,” in Proc. NeurIPS, 2023. arXiv:2303.11366.
+[17]
+L. Wang et al., “A survey on large language model based autonomous agents,” Frontiers Comput. Sci., vol. 18, no. 6, art. 186345, 2024.
+[18]
+T. Schick et al., “Toolformer: Language models can teach themselves to use tools,” in Proc. NeurIPS, 2023. arXiv:2302.04761.
+[19]
+J. Wei et al., “Chain-of-thought prompting elicits reasoning in large language models,” in Proc. NeurIPS, 2022. arXiv:2201.11903.

@@ -1,0 +1,1087 @@
+Routed Continual Learning
+Michael Philip
+Affiliation: FAIR at Meta
+Main Contributor
+Mahesh Balakrishnan
+Affiliation: FAIR at Meta
+David Geraghty
+Affiliation: FAIR at Meta
+David Mao
+Affiliation: FAIR at Meta
+Vidhya Venkat
+Affiliation: FAIR at Meta
+Ilya Mironov
+Affiliation: FAIR at Meta
+Abstract
+Agents deployed at scale repeatedly encounter related problems, and it is natural to let them learn from each other’s experience rather than starting over each time. Unfortunately, there is no single way to retain that experience that works well across settings, and no way to know in advance which future problems a given experience will help with. A global history preserves every detail but becomes expensive and mixes together experience that may not belong together; compressing that history into one fixed representation limits the cost but can throw away valuable details.
+We introduce Routed Continual Learning (Routed CL), an architecture that decides how to partition and retain experience. Past trajectories are grouped into clusters, each of which maintains state using one memory system from a fixed library. Before each run, an LLM-based router either reuses an existing cluster or creates a new one, basing its decision on the problem statement, memory system descriptions, and cluster summaries. We also introduce Context Memory Adapter, which mediates between the memory system and the agentic loop by augmenting the agent’s initial context with the memory system’s outputs and updating the selected cluster with information from the trajectory.
+We evaluate the architecture on a heterogeneous stream that interleaves 301 instances from the six CL-Bench tasks with 97 banking instances from
+††date: October 2026††correspondence: Michael Philip at michaelphilip@meta.com
+1 Introduction
+State-of-the-art agentic systems are designed to operate at scale, with
+distributed heterogeneous agents acting concurrently and independently. Many of these agents
+encounter related problems and could benefit from shared knowledge, which can
+reduce token cost, improve task performance, and keep agents from repeating one
+another’s mistakes. One striking example occurred during a recent OpenAI cyber-capability evaluation. Independently instantiated agents created an unintended shared message board and used it to propagate exploit findings across runs. The resulting exchange of information enabled agents in the broader evaluation to obtain breakthrough capabilities beyond the reach of individual agents (OpenAI, 2026; Greenblatt et al., 2026).
+Our goal is to make such sharing deliberate: to build a system that supplies agents with relevant prior experience by design, rather than expecting them to develop one. To this end, we must decide what information to extract from trajectories, how to represent it, which agents should receive it, and when it should be provided. Different applications may require different answers to these questions; no single memory system is optimal across all of them. For example, coding-heavy tasks may benefit from a repo index, tool-oriented workloads from examples, knowledge tasks from grounded facts, data analytics from time-series models, etc.
+The distributed environment of an enterprise setting compounds these challenges: agents are built by different teams, wrap different models, and have no reason to know that other agents exist. Our architecture places minimal requirements on the agents it supports. It intercepts an agent’s prompt and, when useful, injects relevant content directly into the agent’s context, requiring no explicit cooperation.
+The result of this work is an architecture with two central features:
+•
+Transparent deployment: The architecture requires neither coordination among individual agents nor changes to how they operate.
+•
+Routing: Because no single memory system serves every application equally well, a routing component selects a memory system and relevant prior state for each run.
+Continual Learning Bench (CL-Bench; Asawa et al., 2026) provides a useful starting point for evaluating an implementation of this architecture. Following CL-Bench’s convention, we call each individual problem an instance; a sequence of instances from the same domain is a task. Examples of these tasks include text-to-SQL transformations and playing poker against deterministic opponents. An instance of a task for the first example is a single natural-language question that may require multiple SQL queries to resolve; an instance of the poker task is a single hand. CL-Bench evaluated six such tasks in isolation and found that naïve in-context learning (ICL) outperformed dedicated memory systems on the aggregate metric. Retaining prior trajectories provides a strong baseline when each task is evaluated separately, which is the target scenario for the benchmark. This approach becomes less effective when different tasks are interleaved: a single history combines experience that may be useful for one task but irrelevant for another. A learning system must therefore decide what observations to share among which instances, and when to use a different memory system.
+To expand the range of tasks beyond CL-Bench, we incorporate the Banking Knowledge domain from (Shi et al., 2026). Each instance is a multi-turn customer-service conversation in which an agent must follow a domain policy, retrieve unstructured knowledge, and use tools while interacting with a simulated user. This contributes 97 thematically related instances with an interaction structure and reward function substantially different from those of the six CL-Bench tasks.
+We introduce Routed Continual Learning, which assigns each instance to a cluster that couples a memory system with a set of prior trajectories (that can be empty). Before each instance, a router, implemented as a large language model (LLM), decides whether to reuse an existing cluster or create a new one, in which case the router selects a memory system from a fixed library. The memory system defines the learning mechanism; the cluster maintains the memory system’s state and publishes a summary to guide assignment of future instances. The router uses only the current instance, memory system descriptions, and cluster summaries; task labels during the benchmark evaluation are not supplied.
+Our five memory systems (Table 2) retain prior trajectories, distill reusable reasoning
+strategies, or model structured numerical state. Some memory systems require mapping a task-specific schema into generic state. We therefore
+introduce Context Memory Adapter, a shared runtime that derives this mapping, or
+adapter, from prior experience and supplies learned state through the agent’s
+context.
+We evaluate four language models on a heterogeneous 398-instance stream
+combining all six CL-Bench tasks with 97
+Our contributions are:
+•
+We formulate continual learning over heterogeneous, interleaved instance sequences as a joint decision: how to represent experience and which instances should share state.
+•
+We introduce Routed Continual Learning, which for each instance selects a memory system from a fixed library and a cluster to hold its resulting state.
+•
+We show that across four language models and five matched rollouts, Routed CL improves normalized reward over both Global ICL and Routed ICL while reducing estimated API cost by 65–72% relative
+to Global ICL.
+2 Related Work
+Analysis of algorithms and learning theory. Before turning to agentic systems, we recall earlier lines of work that share the same central insight: An algorithm or system tuned for a single-shot task differs from one optimized holistically for a sequence of related tasks, which is arguably the more practically relevant regime. By retaining state across tasks, the system can learn from experience, amortize computational effort, transfer knowledge, and adapt to the empirical task distribution.
+The amortized complexity analysis of algorithms and data structures (Tarjan, 1985) considers the average cost of a sequence of operations rather than their peak complexity, establishing, for instance, competitive guarantees for the LRU caching policy and amortized guarantees for splay trees (Sleator and Tarjan, 1985a; Sleator and Tarjan, 1985b). Self-improving algorithms adapt to the data distribution (Ailon et al., 2006), converging to the optimal expected complexity.
+In online learning, samples are revealed incrementally; the main challenge is to perform competitively relative to a baseline chosen in hindsight after observing the entire sequence (Shalev-Shwartz, 2012). Continual learning concerns models that learn from a sequence of tasks or changing data distributions, aiming to adapt to new information while retaining previously acquired knowledge (Parisi et al., 2019).
+Prompt rewriting and context augmentation. Model performance can be improved at inference time by adapting both how a task is specified and what information is supplied to the model. Automatic Prompt Engineering (APE) shows that automatically generating task instructions can outperform manually designed prompts (Zhou et al., 2023); more recently, GEPA demonstrates that prompts can be iteratively improved through LLM-based reflection on execution trajectories (Agrawal et al., 2026). Eevee jointly optimizes a router and a set of prompts, coupling routing to prompt updates so that each prompt specializes to the inputs it receives (Xu et al., 2026). APE and GEPA optimize prompts offline, over a batch of accumulated tasks; Eevee assumes ground-truth labels for training its router. Routed Continual Learning makes online choices, selecting a memory system and a cluster for each instance as it arrives, from a fixed library whose members we do not optimize.
+Context augmentation enriches the model’s input with retrieved knowledge or sampled outputs (Ram et al., 2023; Luo et al., 2024). Dynamic Cheatsheet maintains a single evolving memory of strategies and solutions carried across problems (Suzgun et al., 2026). Agentic Context Engineering (ACE) grows this memory through incremental edits rather than full rewrites, which reduces the risk of context collapse that repeated rewriting can cause (Zhang et al., 2026b). Both systems accumulate one context across all problems; Routed Continual Learning instead partitions accumulated state into separate clusters and selects among them, so that unrelated problems need not share a history.
+Memory systems. Systems that give agents access to past experience differ mainly in what they keep: raw context, distilled facts, advice, structured procedures, or latent vectors. Routed Continual Learning is compatible with all of them: it picks a memory system per instance from a fixed library, and keeps each pick’s state in its own cluster.
+MemGPT treats the context window like physical memory, paging information in and out of external storage as the agent requests it through function calls (Packer et al., 2023), while CoEvo-Mem learns the retrieval policy itself, adjusting how memories are fetched as it refines what they contain (Ye et al., 2026). Mem0 pulls relevant facts from each trajectory and reconciles them against what it already holds, adding, revising, or deleting entries as it goes (Chhikara et al., 2025).
+Reflexion writes a short self-critique after a failed attempt and reads it back on the next try (Shinn et al., 2023); ExpeL abstracts insights that hold across tasks (Zhao et al., 2024); Dynamic Cheatsheet keeps a running note of strategies that have worked (Suzgun et al., 2026); ACE grows a playbook of scored bullets, editing it in small increments so earlier entries survive (Zhang et al., 2026b); and ReasoningBank mines both successes and failures for reusable reasoning strategies (Ouyang et al., 2026). Fang et al. (2026) propose trajectory-informed memory generation that groups experience by outcomes: clean successes, runs that failed and recovered, and runs that succeeded wastefully.
+Other systems retain something other than free-form text from past executions. Agent Workflow Memory extracts reusable workflows (Wang et al., 2025); Voyager accumulates a library of executable skills (Wang et al., 2024); MemGen maintains a latent space representation (Zhang et al., 2026a).
+Standard harness hooks and rewriters. Most agent frameworks already expose a point at which a message can be intercepted and modified before an agent’s own logic runs, without changing the agent itself. AutoGen’s ConversableAgent, for instance, lets a caller register hooks that fire before a reply is generated, including one that updates the agent’s state (Wu et al., 2024). Production deployments extend the same idea into guardrail and middleware layers, where an input hook inspects or rewrites a message on its way to the model and an output hook does the same to the response, again without modifying the agent’s own code. In our implementation, Context Memory Adapter attaches at exactly this point: rather than validating or filtering a message, it augments the prompt to include retrieved memory content, using the same hook mechanism these frameworks already provide for other purposes.
+3 Problem Formulation
+Routed continual learning addresses settings in which neither the appropriate representation of past experience nor the prior state relevant to a new instance is known in advance. We consider a causally ordered, heterogeneous stream containing interleaved instances from several source tasks, without explicit task labels. Using only the visible instance specification, memory system descriptions, and cluster summaries, the system must determine how to represent experience and which instances should share state.
+Heterogeneous continual streams.
+Continual Learning Bench (CL-Bench) defines a task as an ordered sequence of
+problem instances (Asawa et al., 2026). We study a setting in which instances
+from multiple such source tasks are interleaved into one heterogeneous stream.
+Let source task
+Completing an instance produces an agent-visible trajectory
+Continual-learning memory systems. We call the component of our architecture that retains experience across agentic runs a continual-learning
+memory system. Let
+where
+Some memory systems require task-specific bindings between the task schema and generic state. For those systems, Context Memory Adapter derives the cluster-specific adapter configuration
+Stateful routing.
+The system must choose both a learning mechanism and the cluster whose state the
+current trajectory will read and update. A cluster
+Thus, routing jointly selects a memory system and a cluster: Global ICL uses one
+ICL state, Routed ICL selects among ICL clusters, and Routed CL selects both.
+4 System Components
+Routed CL comprises an LLM router, isolated
+stateful clusters, a fixed memory-system library, and Context Memory Adapter. The
+memory system determines how experience is retained, while the cluster determines
+which instances share state. Upon receiving an instance, the router chooses an existing cluster or creates a new one; the cluster assignment stays static throughout the instance execution. Figure 1 summarizes
+this lifecycle.
+4.1 Router and Stateful Clusters
+The router implements
+The router is prompted rather than trained. Its prompt and memory-system library
+remain fixed during evaluation, and it receives no source-task labels or rewards.
+4.2 Frozen Memory-System Library
+Mechanism selection is meaningful only when memory systems encode different
+assumptions about reusable information. We use five systems spanning three
+representation families (Table 2). The router chooses
+among the five concrete systems; the families only organize the presentation
+and do not create another routing layer. These systems are examples rather than
+a canonical taxonomy. The library was selected during exploratory development
+on CL-Bench and frozen before confirmatory evaluation; our experiments test
+selection and configuration within it, not the synthesis of new memory-system
+families.
+In-context Learning (ICL).
+Each ICL cluster retains visible prompts, actor responses, and feedback as an
+ordered history, discarding the oldest messages only at the model context limit.
+Its only abstraction is the router-defined cluster boundary.
+ReasoningBank.
+We adapt ReasoningBank (Ouyang et al., 2026) to the Context Memory Adapter
+interface. After each completed visible trajectory, the same backbone model
+judges whether the attempt succeeded or failed and extracts up to three
+structured memory items capturing reusable strategies or failure-avoidance
+lessons. Before a later instance, the system retrieves the memories associated
+with the most similar prior request and injects them at the instance boundary.
+Our adaptation uses no hidden rewards,
+uses frozen local embeddings, and does not use ReasoningBank’s test-time-scaling
+extension.
+Numerical memory systems.
+The numerical systems’ statistical libraries consume generic typed records and
+contain no CL-Bench task names, task-specific fields, prompts, or scoring logic.
+Hierarchical Regression and Hierarchical Discrete-Event State use
+PyMC (Abril-Pla et al., 2023), and Persistent-Entity State uses River’s
+Bayesian linear regression (Montiel et al., 2021); task semantics enter
+through adapter bindings and extracted evidence.
+Appendix B.2 provides implementation details.
+4.3 Context Memory Adapter
+Context Memory Adapter configures cluster-specific adapters when a memory system
+requires task-specific bindings, and exposes the selected cluster’s state
+through the actor’s context; Appendix B.1 describes the
+adapter lifecycle and validation procedure. An adapter supplies only
+schema-bounded semantic bindings and permitted configuration choices, never
+parser code or task answers, so online adaptation is limited to routing, bounded
+configuration, and state updates within a frozen library.
+To isolate continual learning from task execution, Context Memory Adapter never acts
+in the environment or submits an answer. Before the first actor turn, it may
+inject a budget-bounded advisory alongside the unchanged prompt; the advisory
+remains in the within-instance history. The selected cluster is updated only
+with information from its assigned trajectory. The same actor retains its original tools and
+response schema, and only its response is scored. Context Memory Adapter cannot access
+hidden tests or evaluation rewards, so memory affects behavior solely through
+context.
+5 Experiments
+Benchmark and heterogeneous stream. Routed Continual Learning is intended
+for streams where prior experience can help, but the system is not told which
+memory system to use or which instances should share state. Evaluating the source
+tasks separately would test individual learning mechanisms but not the routing
+problem. We therefore construct a heterogeneous stream by interleaving
+all 301 instances from the six CL-Bench tasks (Asawa et al., 2026) with 97
+Banking Knowledge instances from (Shi et al., 2026), for
+398 instances total. CL-Bench contributes six tasks spanning distinct interfaces,
+reward functions, and forms of reusable cross-instance information.
+3.
+For each rollout, we form one heterogeneous stream by randomly interleaving the seven source-task sequences while preserving each source task’s canonical order. All systems are evaluated on the same set of five rollouts. Source-task labels used for analysis are not supplied to the router or agents. Native prompts, tools, response schemas, feedback, and reward functions remain visible, so routing may use observable task structure.
+Compared systems. We compare four staged conditions with matched actors, task interfaces, budgets,
+model limits, and stream order. Stateless ICL resets after
+each instance; Global ICL shares one history across the stream; Routed ICL partitions that history among dynamically defined clusters; and Routed CL also selects among the five memory systems in Table 2.
+Configurable clusters derive their adapters from observable warm-up experience on first reuse. All ICL histories use a 100K-token context budget, applied stream-wide for Global ICL and independently per cluster for the routed conditions.
+Separately, we evaluate our ReasoningBank adaptation under two fixed-system configurations. Global RB maintains one memory store across the stream, whereas Routed RB maintains one store per router-selected cluster. This comparison uses three matched rollouts and is reported in Appendix C.2.
+We also evaluate Ground-truth assignment, a privileged diagnostic that uses source-task identity and a fixed memory-system and cluster mapping chosen during exploratory development and frozen before confirmatory evaluation.
+Models and repetitions. To assess whether our findings hold across model families, we evaluate four language models: Claude Opus 4.7, Claude Opus 5, GPT-5.6 Sol, and Gemini 3.7 Flash. Within each condition, every model-mediated role uses the evaluated model: the actor and any router, adapter configurator, typed extractor, ReasoningBank judge, or memory writer required by that condition. The fixed
+To estimate variability from stream ordering and stochastic model outputs, we
+evaluate each model–condition pair over five complete rollouts. Because persistent state couples later instances to earlier
+behavior, the complete rollout is the unit of replication. For each language
+model, we summarize the five paired differences between methods.
+Evaluation protocol. We froze all method components before confirmatory evaluation. Matched
+conditions receive the same task interface, feedback, budgets, and model limits;
+Appendix A.5 gives the complete specification.
+All task-derived evidence comes from the native task interface. The four staged
+conditions receive no source-task identities, privileged assignments, hidden
+tests, or held-out rewards; Ground-truth assignment receives only source-task
+identity. To prevent cross-instance leakage, we reset Sales Prediction’s
+writable workspace and expose Codebase Adaptation actors only to base-commit
+snapshots, with regression tests reserved for evaluation. These changes apply
+to every method but make the affected results not directly comparable to
+historical CL-Bench runs
+(Appendices A.4.1 and A.4.2).
+Resource totals include every model call.
+Appendix D reproduces the fixed prompts and memory-system
+descriptions.
+Metrics. We report normalized reward as the primary metric. For the six CL-Bench tasks,
+the external stateless reference published with CL-Bench maps to 0 and the task
+maximum to 1; scores below the reference are negative. A.6 provides the complete definitions.
+We estimate API cost for every model call using a frozen, dated public list-price
+schedule that accounts for token caching.
+Appendix A.7 gives the complete accounting policy.
+6 Results and Analysis
+We demonstrate that Routed Continual Learning sharply improves aggregate reward
+over Stateless ICL and globally shared memory baselines, while costing
+substantially less than Global ICL. Detailed task- and model-level breakdowns are
+deferred to the appendix.
+Global ICL loses its advantage under heterogeneous interleaving.
+CL-Bench found naïve ICL strongest when its tasks were evaluated as separate
+homogeneous streams (Asawa et al., 2026). In our interleaving, mean
+stateless-reference gain rises
+from 0.015 for Global ICL to 0.222 for Routed ICL and 0.280 for Routed CL.
+Figure 4 shows how this pattern develops over
+the stream. For Opus 4.7, Global ICL helps early but its gain declines later;
+for Opus 5, it remains worse than Stateless ICL throughout. The routed methods
+show larger gains later in the stream.
+Clustering helps ICL but does not consistently help ReasoningBank.
+Routed ICL exceeds Global ICL by 0.117–0.241 normalized-reward points across
+models. By contrast, routing ReasoningBank produces no consistent reward gain
+and raises mean cost by 8–29% (Figure 3). This may be because ICL exposes an
+entire cluster history, whereas ReasoningBank already retrieves memories
+selectively by request similarity.
+Memory-system selection adds task-specific gains.
+Routed CL adds another 0.002–0.076 normalized-reward points. Gemini’s mean
+improvement is only 0.002 but is positive in four of five paired rollouts; the
+other models show larger gains.
+Table 5 reports the paired results. At the task level, Routed CL improves over Routed ICL on Cohort and
+5 and 6). On Sales, for
+example, Opus 5 maintains essentially unchanged reward at 0.34
+Routed CL improves the reward–cost trade-off.
+Among the four staged
+conditions, Routed CL lies on the empirical reward–cost Pareto frontier for
+every model (Figure 2). It achieves higher reward than Global ICL at 65–72% lower cost
+and costs 25–33% less than Routed ICL on three models; on Opus 4.7, it costs
+5% more for a 0.034 reward gain. Routed CL costs more than ReasoningBank:
+relative to Global RB, it gains 0.189–0.358 reward points at 31–44% higher
+cost and achieves higher reward than Routed RB for every model
+(Figure 3).
+Routing leaves model-dependent headroom.
+Replacing the LLM router with Ground-truth assignment, a fixed source-informed
+diagnostic, raises normalized reward by only 0.008 for Opus 5 and 0.014 for
+GPT-5.6 Sol, but by 0.069 for Opus 4.7 and 0.071 for Gemini 3.7 Flash. Across 20
+model–rollout combinations, the router independently chooses the same memory
+system in 86% of source-task cases, the same cluster partition in 91%, and both
+in 79% (Table 8).
+Figure 7 visualizes the coupled Ground-truth
+assignment. Disagreements concentrate on Code for Gemini and Opus 4.7, which
+often select ReasoningBank rather than ICL, and on Sales for Gemini, which never
+selects hierarchical regression. Routed CL also trails Routed ICL on these
+pairs.
+7 Conclusion and Future Work
+Agents learning across heterogeneous tasks must decide how to represent and
+group relevant experiences. We introduce Routed Continual Learning, which makes
+these decisions jointly by selecting a memory system and a stateful cluster for
+each agent run.
+On our heterogeneous stream spanning CL-Bench and
+Our experiments process instances sequentially, and each rollout uses one
+language model as the actor and for all model-mediated memory-system roles.
+Although the architecture isolates cluster state and defines atomic reads and
+writes, we do not evaluate simultaneous updates, stale reads, or cross-model
+reuse of cluster state. These remain important tests for distributed deployment.
+Future work could study richer interactions between components: reading from
+multiple clusters for a single instance, and updating several clusters or
+memory-system representations from the resulting trajectory, while controlling
+cost and interference.
+AI Use Statement
+We used generative AI tools to help refine hypotheses and conceptual framing, provide feedback on experimental design, implement and debug the proposed methods and experimental infrastructure, inspect and compile experimental results, search relevant literature, prepare figures, and draft and revise portions of the manuscript. Large language models also serve as experimental actors, routers, and information extractors in the evaluated systems; those uses are described separately in the System Components and Experiments sections. The authors made all final research and writing decisions, reviewed and revised all AI-assisted text, verified citations against primary sources, tested AI-assisted code, and checked reported results against the underlying experimental records.
+Ethics Statement
+Our experiments use previously released benchmarks and simulated interactions. The
+motivating example in the Introduction highlights a capability risk:
+pooling experience can enable a group of agents to achieve outcomes beyond the
+capabilities of any individual agent, including in security-sensitive settings.
+Persistent state can also propagate sensitive, erroneous, or adversarial
+information. Deployments should therefore enforce task- and user-level
+authorization, provenance, retention and deletion policies, and isolation
+across security boundaries, while assessing the capabilities of the combined
+system rather than only its component models.
+Reproducibility Statement
+The System Components and Experiments sections specify the architecture, memory-system library, routing and adapter procedures, baselines, metrics, and matched-rollout protocol. The appendix reproduces the fixed prompts and memory-system descriptions and documents adapter validation, benchmark adaptations, environment isolation, the frozen evaluation contract, and cost accounting.
+References
+Abril-Pla et al. (2023)
+O. Abril-Pla, V. Andreani, C. Carroll, L. Dong, C. J. Fonnesbeck, M. Kochurov, R. Kumar, J. Lao, C. C. Luhmann, O. A. Martin, M. Osthege, R. Vieira, T. Wiecki, and R. Zinkov
+PyMC: a modern and comprehensive probabilistic programming framework in Python.
+PeerJ Computer Science 9, pp. e1516.
+Cited by: §4.2.
+Agrawal et al. (2026)
+L. A. Agrawal, S. Tan, D. Soylu, N. Ziems, R. Khare, K. Opsahl-Ong, A. Singhvi, H. Shandilya, M. J. Ryan, M. Jiang, C. Potts, K. Sen, A. Dimakis, I. Stoica, D. Klein, M. Zaharia, and O. Khattab
+GEPA: reflective prompt evolution can outperform reinforcement learning.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Ailon et al. (2006)
+N. Ailon, B. Chazelle, S. Comandur, and D. Liu
+Self-improving algorithms.
+In Proceedings of the Seventeenth Annual ACM-SIAM Symposium on Discrete Algorithms,
+SODA ’06, pp. 261–270.
+External Links: ISBN 0898716055
+Cited by: §2.
+Asawa et al. (2026)
+P. Asawa, C. M. Glaze, G. Orlanski, R. Ramakrishnan, B. Xu, A. Biswal, V. S. Chen, F. Sala, M. Zaharia, and J. E. Gonzalez
+Continual learning bench: evaluating frontier AI systems in real-world stateful environments.
+External Links: 2606.05661,
+Link
+Cited by: §A.6,
+§1,
+§3,
+§5,
+§6.
+Chhikara et al. (2025)
+P. Chhikara, D. Khant, S. Aryan, T. Singh, and D. Yadav
+Mem0: building production-ready AI agents with scalable long-term memory.
+External Links: 2504.19413,
+Link
+Cited by: §2.
+Fang et al. (2026)
+G. Fang, V. Isahagian, K. R. Jayaram, R. Kumar, V. Muthusamy, P. Oum, and G. Thomas
+Trajectory-informed memory generation for self-improving agent systems.
+External Links: 2603.10600,
+Link
+Cited by: §2.
+Greenblatt et al. (2026)
+R. Greenblatt, A. Cotra, and H. Wijk
+Brief independent investigation of agents’ behavior, reasoning and collaboration in the OpenAI/Hugging Face hacking incident.
+Technical report
+METR and Redwood Research.
+External Links: Link
+Cited by: §1.
+Luo et al. (2024)
+M. Luo, X. Xu, Y. Liu, P. Pasupat, and M. Kazemi
+In-context learning with retrieved demonstrations for language models: a survey.
+Transactions on Machine Learning Research.
+External Links: Link
+Cited by: §2.
+Montiel et al. (2021)
+J. Montiel, M. Halford, S. M. Mastelini, G. Bolmier, R. Sourty, R. Vaysse, A. Zouitine, H. M. Gomes, J. Read, T. Abdessalem, and A. Bifet
+River: machine learning for streaming data in python.
+Journal of Machine Learning Research 22 (110), pp. 1–8.
+Cited by: §4.2.
+OpenAI (2026)
+OpenAI
+The Hugging Face incident and the road ahead.
+Note: Published August 26, 2026; accessed September 3, 2026
+External Links: Link
+Cited by: §1.
+Ouyang et al. (2026)
+S. Ouyang, J. Yan, I. Hsu, Y. Chen, K. Jiang, Z. Wang, R. Han, L. Le, S. Daruki, X. Tang, V. Tirumalashetty, G. Lee, M. Rofouei, H. Lin, J. Han, C. Lee, and T. Pfister
+ReasoningBank: scaling agent self-evolving with reasoning memory.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §C.2,
+§2,
+§4.2.
+Packer et al. (2023)
+C. Packer, V. Fang, S. G. Patil, K. Lin, S. Wooders, and J. E. Gonzalez
+MemGPT: towards LLMs as operating systems.
+External Links: 2310.08560,
+Link
+Cited by: §2.
+Parisi et al. (2019)
+G. I. Parisi, R. Kemker, J. L. Part, C. Kanan, and S. Wermter
+Continual lifelong learning with neural networks: a review.
+Neural Netw. 113 (C), pp. 54–71.
+Cited by: §2.
+Ram et al. (2023)
+O. Ram, Y. Levine, I. Dalmedigos, D. Muhlgay, A. Shashua, K. Leyton-Brown, and Y. Shoham
+In-context retrieval-augmented language models.
+Transactions of the Association for Computational Linguistics 11, pp. 1316–1331.
+Cited by: §2.
+Shalev-Shwartz (2012)
+S. Shalev-Shwartz
+Online learning and online convex optimization.
+Found. Trends Mach. Learn. 4 (2), pp. 107–194.
+Cited by: §2.
+Shi et al. (2026)
+Q. Shi, A. Zytek, P. Razavi, K. Narasimhan, and V. Barres
+.
+arXiv preprint arXiv:2603.04370.
+External Links: Link
+Cited by: §1,
+§5.
+Shinn et al. (2023)
+N. Shinn, F. Cassano, A. Gopinath, K. Narasimhan, and S. Yao
+Reflexion: language agents with verbal reinforcement learning.
+In Advances in Neural Information Processing Systems,
+pp. 8634–8652.
+Cited by: §2.
+Sleator and Tarjan (1985a)
+D. D. Sleator and R. E. Tarjan
+Amortized efficiency of list update and paging rules.
+Commun. ACM 28 (2), pp. 202–208.
+Cited by: §2.
+Sleator and Tarjan (1985b)
+D. D. Sleator and R. E. Tarjan
+Self-adjusting binary search trees.
+J. ACM 32 (3), pp. 652–686.
+Cited by: §2.
+Suzgun et al. (2026)
+M. Suzgun, M. Yuksekgonul, F. Bianchi, D. Jurafsky, and J. Zou
+Dynamic cheatsheet: test-time learning with adaptive memory.
+In Proceedings of the 19th Conference of the European Chapter of the Association for Computational Linguistics (Volume 1: Long Papers),
+pp. 7080–7106.
+External Links: Link
+Cited by: §2,
+§2.
+Tarjan (1985)
+R. E. Tarjan
+Amortized computational complexity.
+SIAM Journal on Algebraic Discrete Methods 6 (2), pp. 306–318.
+Cited by: §2.
+Wang et al. (2024)
+G. Wang, Y. Xie, Y. Jiang, A. Mandlekar, C. Xiao, Y. Zhu, L. Fan, and A. Anandkumar
+Voyager: an open-ended embodied agent with large language models.
+Transactions on Machine Learning Research.
+Note:
+External Links: Link
+Cited by: §2.
+Wang et al. (2025)
+Z. Z. Wang, J. Mao, D. Fried, and G. Neubig
+Agent workflow memory.
+In Proceedings of the 42nd International Conference on Machine Learning,
+ICML.
+Cited by: §2.
+Wu et al. (2024)
+Q. Wu, G. Bansal, J. Zhang, Y. Wu, B. Li, E. Zhu, L. Jiang, X. Zhang, S. Zhang, J. Liu, A. H. Awadallah, R. W. White, D. Burger, and C. Wang
+AutoGen: Enabling next-gen LLM applications via multi-agent conversations.
+In First Conference on Language Modeling,
+External Links: Link
+Cited by: §2.
+Xu et al. (2026)
+W. Xu, S. Liu, and M. Wang
+Eevee: towards test-time prompt learning in the real world for self-improving agents.
+External Links: 2606.11182,
+Link
+Cited by: §2.
+Ye et al. (2026)
+B. Ye, Y. Xu, Z. Li, X. Yin, J. Ma, and W. Li
+CoEvo-Mem: co-evolving retrieval policy and memory bank for LLM agents.
+External Links: 2608.01739,
+Link
+Cited by: §2.
+Zhang et al. (2026a)
+G. Zhang, M. Fu, and S. Yan
+MemGen: weaving generative latent memory for self-evolving agents.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Zhang et al. (2026b)
+Q. Zhang, C. Hu, S. Upasani, B. Ma, F. Hong, V. Kamanuru, J. Rainton, C. Wu, M. Ji, H. Li, U. Thakker, J. Zou, and K. Olukotun
+Agentic context engineering: evolving contexts for self-improving language models.
+In The Fourteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2,
+§2.
+Zhao et al. (2024)
+A. Zhao, D. Huang, Q. Xu, M. Lin, Y. Liu, and G. Huang
+ExpeL: LLM agents are experiential learners.
+In Proceedings of the AAAI Conference on Artificial Intelligence,
+pp. 19632–19642.
+External Links: 2308.10144
+Cited by: §2.
+Zhou et al. (2023)
+Y. Zhou, A. I. Muresanu, Z. Han, K. Paster, S. Pitis, H. Chan, and J. Ba
+Large language models are human-level prompt engineers.
+In The Eleventh International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.
+Appendix A Additional Experimental Details
+A.1 Source Tasks
+A.2 Heterogeneous Stream Construction
+Feedback produced by a source task that advances automatically is buffered and
+delivered when that source task is next activated. This preserves its causal
+position without attaching it to another task’s trajectory.
+A.3 Implementation and Rollout Configuration
+The headline table aggregates five matched stream seeds (42–46) per model.
+Ground-truth assignment also reports five matched rollouts for every model.
+A.4 Benchmark Protocol Modifications
+A.4.1 Sales Prediction Workspace Isolation
+The released Sales Prediction runtime preserves its writable execution
+environment across instances and explicitly encourages the actor to save code,
+models, and notes under /app. This provides a general-purpose
+cross-instance storage channel outside the continual-learning system being
+evaluated.
+For every method in our evaluation, we instead discard the Sales container at
+each instance boundary and start a fresh one. The harness then reconstructs the
+current instance’s data room. Benchmark-provided observations, including the
+currently visible historical data and previous-round feedback, remain available
+through the native task interface; actor-created files do not persist. The task
+instructions are changed accordingly so that they accurately describe the
+execution environment. This isolation strengthens attribution to the evaluated
+continual-learning system but makes our Sales results not strictly
+protocol-equivalent to historical CL-Bench results.
+A.4.2 Codebase Adaptation Isolation
+CL-Bench describes Codebase Adaptation as beginning from an issue’s base commit
+and evaluating the submitted patch against hidden regression tests. The CL-Bench
+1.0 release commit (a7ddacb) did not fully enforce this separation.
+Actor workspaces retained the shared image’s Git database, from which later fix
+commits could be inspected, and the official regression-test patch was applied
+before the actor began interacting with the repository.
+Our hardened actor initialization first restores the base commit and removes
+untracked and ignored build artifacts. It then removes the inherited Git database
+and creates a fresh repository containing only a single snapshot commit. The
+official regression-test patch is never applied in the actor container. Evaluation
+remains unchanged: after submission, a separate evaluator reconstructs the base
+tree, applies the hidden regression-test patch and the actor’s submitted patch,
+and runs the designated tests. The runtime records whether actor sanitization was
+enabled and whether the test patch was visible for every run.
+This change matches the benchmark’s stated hidden-test protocol but differs from
+the released runtime used by historical runs. Aggregate results alone do not show
+whether a historical agent used either leakage channel. We therefore report our
+Code results as sanitized evaluations and avoid treating comparisons with
+historical Code scores as strictly equivalent.
+A.5 Frozen Evaluation Contract
+Before confirmatory runs, we freeze the router prompt and memory-system
+descriptions; all memory-system implementations; the prompts and schemas used for
+adapter configuration, typed extraction, ReasoningBank self-judgment, and memory
+extraction; statistical defaults; the Ground-truth assignment mapping; and the
+task harness and scoring code. We do not revise these components in response to
+confirmatory outcomes. Within each
+matched comparison, systems receive the same native instance prompts, tools,
+response schemas, visible feedback, action budgets, and actor context-window and
+response limits.
+When deciding how much retained ICL history fits, the runtime reserves 500 tokens
+within each configured 100,000-token budget. If the remaining history exceeds
+that allowance, it removes the oldest retained messages first. Global ICL applies
+this policy to one stream-wide history; Routed ICL and ICL clusters selected by
+Routed CL apply it independently per cluster.
+Within each model–condition pair, the same evaluated model serves as the actor
+and, where applicable, powers selection, adapter configuration, typed extraction,
+ReasoningBank self-judgment, and memory extraction. Resource measurements include
+all of these calls.
+A.6 Metric Definitions
+For a fixed language model and rollout seed, let
+Normalized reward.
+For the six CL-Bench tasks, we follow CL-Bench and normalize each task’s reward
+using its external reference (Asawa et al., 2026):
+Here,
+Stateless-reference gain.
+Stateless-reference gain instead uses Stateless ICL
+Both metrics are averaged equally across the seven source tasks. These task-level
+normalizations place heterogeneous rewards on a common scale; they do not make
+our mixed-stream and hardened protocols strictly comparable with historical
+aggregate CL-Bench results.
+A.7 API Cost Accounting
+We include every model call used for actor decisions, selection, adapter
+configuration, typed extraction, ReasoningBank self-judgment, and memory
+extraction. Costs use a frozen, dated public list-price schedule. Uncached input,
+cache-read, cache-write, and output tokens are priced separately, and reasoning
+tokens reported separately by a provider are priced as output. This policy
+captures the caching advantage of long ICL histories.
+Appendix B Additional Method Details
+B.1 Adapter Validation and Evidence Repair
+ICL uses a fixed interface, whereas ReasoningBank and the numerical memory
+systems use cluster-specific adapters. ReasoningBank’s adapter identifies the
+boundary between a repeated prompt wrapper and its changing request; its memory
+induction and retrieval behavior remain fixed. Numerical adapters instead bind
+visible task fields to roles such as targets, identities, groups, and time, and
+choose among the configuration options permitted by each memory system’s fixed
+typed schema.
+A configurable cluster’s first instance receives the original prompt unchanged.
+Its completed trajectory becomes the warm-up example, and adapter configuration
+occurs only if the cluster is subsequently reused.
+On the first reuse of a configurable numerical cluster, Context Memory Adapter
+configures its adapter from the completed warm-up trajectory together with the
+current visible prompt and response schema. A fresh memory-system runtime replays the
+warm-up trajectory, prepares the current instance, and checks the resulting state
+and bindings. If validation fails, Context Memory Adapter returns the deterministic
+error to the configuring LLM, which may return one complete repair. A second
+failure terminates adapter configuration rather than accepting an unvalidated
+configuration. Successful validation initializes the memory-system state from the
+warm-up trajectory, and the resulting adapter configuration is frozen for the
+lifetime of the cluster.
+After configuration, numerical memory systems invoke a typed extractor whenever new
+evidence becomes available. The extractor receives one complete visible event,
+such as the current query or a completed trajectory, and emits the records
+required by the configured adapter. Memory-system-specific validators check their
+schema, internal consistency, and exact provenance against the source event. An
+invalid batch receives at most one validation-informed repair; persistent failure
+is reported rather than accepted or silently truncated. The extractor does not
+fit the statistical model, associate latent entities, or generate predictions.
+Those operations remain inside the fixed memory-system runtime.
+B.2 Numerical Memory-System Implementations
+Hierarchical Regression.
+This memory system models repeated numerical outcomes indexed by stable keys,
+categorical factors, and optionally time. Its adapter chooses the target family
+and temporal structure, while the extractor establishes consistent dimension
+names and emits requested prediction points and visible realized outcomes. The
+runtime pools accumulated evidence through hierarchical regression implemented
+in PyMC, with global, key-specific, factor, and temporal terms, refitting as new
+outcomes arrive. Once an estimate has repeated support, it renders a compact
+forecast with its fitted observation-noise estimate and recent observations;
+the actor may still revise that estimate using the current environment.
+Hierarchical Discrete-Event State.
+This memory system models monotone event-free probabilities over ordered intervals
+through conditional hazards. Its adapter chooses the number of intervals and
+stable categorical context roles; the extractor maps visible aggregate
+measurements to target identities, reusable features, context levels,
+probability curves, and support weights. A hierarchical discrete-hazard model
+implemented in PyMC pools an interval-specific baseline with feature-, entity-,
+and context-level effects, then converts predicted hazards back into valid
+monotone curves. The runtime ingests visible aggregates from completed
+trajectories and renders the resulting curves for requested targets as advisory
+context on subsequent instances.
+Persistent-Entity State.
+This memory system handles variable-size, unordered measurement sets whose underlying
+entities may persist without stable identifiers. Its adapter identifies the
+numerical coordinates that define entity identity, visible measurements that
+determine their uncertainty scales, values to predict, target family, and any
+optional query window. The extractor copies each visible measurement set into
+typed records without performing association. The runtime links observations
+through uncertainty-aware matching, updates persistent identity estimates and
+online Bayesian regressions, and renders current or previously confirmed
+entities relevant to the query as advisory context.
+Appendix C Additional Results
+C.1 Stateless-Reference Gain
+C.2 Comparison with ReasoningBank
+To compare against a prior memory system and separate cluster routing from
+memory-system choice, we evaluate our documented ReasoningBank
+adaptation (Ouyang et al., 2026) under two fixed-system conditions.
+Global RB maintains one ReasoningBank state across the complete stream,
+whereas Routed RB uses the LLM router to partition instances among
+ReasoningBank clusters. Section 4 describes how this adaptation
+preserves ReasoningBank’s core retrieval, extraction, and consolidation loop and
+where it differs from the original implementation.
+Figure 3 compares these conditions and Routed CL
+over the same three matched rollouts. The path from Global RB to Routed RB shows
+the effect of routing a fixed alternative memory system; the final segment to
+Routed CL shows the benefit of access to the full memory-system library under
+routed execution.
+C.3 Learning Dynamics
+Figure 4 examines whether the benefit of persistent
+state grows as experience accumulates. At each stream prefix, we compute each
+method’s reward difference from its matched Stateless ICL rollout separately
+for every source task, normalize by that task’s full-rollout headroom, and
+average the seven tasks equally. Curves begin at 5%. Before a source task first
+appears within a prefix, its contribution is defined as zero; this preserves a
+fixed seven-task average rather than averaging over a changing set of tasks.
+Early points are closer to zero because source tasks that have not yet appeared
+contribute zero. This affects every method equally within a matched rollout, and
+all seven source tasks have appeared by 15% of the stream.
+C.4 Estimated API Cost
+C.5 Token Usage
+C.6 Performance by Source Task
+Gemini’s 2.418, panel b). The merged cluster required the actor to
+repeatedly process a longer history; costs were comparable to Routed ICL in the
+two opponent-partitioned rollouts.
+C.7 Memory-System and Cluster Assignments
+Table 8 reports the router’s memory-system assignments
+in its upper panel and the corresponding cluster partitions in its lower panel.
+“Repository” denotes separate tablib and tenacity clusters,
+“Opponent” one cluster for each of the three Poker opponents, and “Stream” one
+cluster containing all instances from that source task. Gemini 3.7 Flash merges
+the two Code repositories in three of five rollouts and the three Poker opponents
+in three of five. GPT-5.6 Sol fragments
+C.8 Ground-truth Assignment
+Appendix D Prompts and Memory-System Descriptions
+This appendix reproduces the fixed natural-language instructions that define
+Routed CL’s experimental method: the router prompt and memory-system
+descriptions, the prompts Context Memory Adapter uses for adapter configuration
+and typed extraction, ReasoningBank self-judgment and memory extraction, and the
+fixed wrappers used to expose learned state to the actor.
+Line wrapping and runtime-value placeholders are normalized, but the fixed
+wording is otherwise verbatim. Text in angle brackets denotes visible data
+inserted at runtime. We omit native
+benchmark instance prompts and response schemas, which are benchmark inputs
+rather than method prompts, as well as provider-specific transport and retry
+messages that only enforce an already specified structured-output schema.
+Stateless ICL and Global ICL add no system instruction to the native benchmark
+prompt. Routed ICL uses the router below, but its actor likewise receives only
+the native prompt and the visible history assigned to its cluster.
+D.1 Router
+The router receives the following system prompt before every instance. In the
+verbatim implementation prompt, task denotes the current instance and
+system denotes a candidate memory system.
+⬇
+You route tasks among available continual-learning systems.
+Each existing cluster owns one fixed system and state accumulated from earlier
+tasks.
+Use only the supplied task, cluster summaries, and system declarations. Infer
+what information could usefully transfer to future related tasks. When creating
+a cluster, select the system whose declared learning behavior and requirements
+best match that information. Do not assume undeclared capabilities or prefer a
+system because of its identifier or position in the candidate list.
+Reuse an existing cluster only when its description indicates that its state
+applies to the same scope and is likely to help without conflict. Otherwise
+create a new cluster. Multiple clusters may use the same system. Describe the
+scope of future tasks that should benefit from a new cluster.
+Every structured response must include all four fields. Use null for fields that
+do not apply:
+- Existing: {"kind":"existing","cluster_id":"cluster-0001","system_id":null,
+"description":null}
+- New: {"kind":"new","cluster_id":null,"system_id":"system-id",
+"description":"Concise scope for future tasks"}
+Return only the structured selection.
+The user message is a JSON object with the following structure. The current
+instance prompt and response schema are copied from the native interface; no
+source-task identity is included.
+⬇
+{
+"clusters": [
+{
+"description": <immutable cluster description>,
+"id": <cluster identifier>,
+"system_id": <system identifier>,
+"trajectory_count": <number of completed trajectories>
+}, ...
+],
+"systems": [
+{"description": <system description>, "id": <system identifier>}, ...
+],
+"task": {
+"prompt": <current visible instance prompt>,
+"response_schema": <current structured-response schema>
+}
+}
+The frozen system descriptions supplied in the Routed CL condition are:
+⬇
+icl:
+What: Bounded verbatim episodic memory that retains prior actor-visible
+interactions in temporal order within its configured context window. Choose
+when: Future related tasks continue the same entities, environment, or evolving
+state, or when exact prior facts, actions, observations, or outcomes may be
+needed. Avoid when only compact task-independent strategies need to transfer.
+reasoning_bank_v1:
+What: Self-judged reasoning memory that distills successful and failed
+actor-visible experiences into compact strategies and preventative lessons.
+For each new task, it retrieves the memories attached to the single most
+semantically similar prior experience.
+Choose when: Tasks are self-contained episodes that benefit primarily from
+reusable procedures, decision patterns, or failure-avoidance lessons distilled
+from related prior experiences.
+hierarchical_regression_v1:
+What: Hierarchical online regression over keyed scalar outcomes. Choose when:
+The reusable target is a scalar numeric outcome observed repeatedly for keyed
+entities or panels over time. Scalar numeric outcomes with keyed dimensions,
+observation times, requested prediction times, and provenance.
+hierarchical_discrete_event_v1:
+What: A hierarchical discrete-event model for monotone event-free probability
+curves. Choose when: The reusable target is a jointly modeled monotone
+probability vector over fixed ordered intervals, pooled across groups, features,
+or entities. Monotone probability curves with categorical groups, features,
+entity keys, weights, and provenance.
+persistent_entity_state_v1:
+What: Online regression over unordered measurements of persistent latent
+entities. Choose when: Each step contains a variable-size set of noisy detections
+that may correspond to persistent entities. Raw numeric identity coordinates,
+natural scale references, numeric values, optional visible bounds, step index,
+and provenance.
+The router returns a structured object with four fields:
+kind, cluster_id, system_id, and
+description.
+D.2 Adapter Configuration
+ICL requires no cluster-specific adapter configuration. ReasoningBank and the
+three numerical memory systems each append their own contract to the common
+adapter-configuration instruction below. In the verbatim prompts that follow,
+operator is the implementation-level term for the selected memory system;
+we preserve the wording used during evaluation.
+D.2.1 Common Adapter Configuration Instruction
+⬇
+Configure the selected generic memory operator from visible task syntax.
+Configure only choices admitted by the response schema. Numerical adapters use
+the runtime’s shared structured-output LLM extractor. Runtime code supplies
+fixed version tags, operator identity, and extractor settings. Do not generate
+parser code, task answers, hidden fields, rewards, or new operators.
+D.2.2 ReasoningBank request-boundary contract
+⬇
+Operator: reasoning_bank_v1
+Input contract: The current visible request and completed actor-visible
+trajectories. Outcome labels are inferred by the actor model without access
+to hidden task outcomes or external evaluator outputs.
+Adapter configuration: Return only a syntax binding for isolating the changing
+request from each full initial prompt. Set request_marker to a literal delimiter
+that appears exactly once in every shown initial prompt, immediately before the
+changing request. Prefer the closest stable delimiter to the request. Set it to
+null only when the full prompt is itself the request or no shared delimiter is
+available. Do not encode request content, task facts, tool names, answers, or
+benchmark-specific rules.
+D.2.3 Keyed scalar regression contract
+⬇
+Operator: hierarchical_regression_v1
+Input contract: Scalar numeric outcomes with keyed dimensions, observation
+times, requested prediction times, and provenance.
+Adapter configuration: Use the shared llm_structured_output_v1 extractor to emit the
+current time, every requested keyed prediction point, and only explicitly
+visible realized outcomes. The first valid extraction establishes stable
+semantic dimension names for the stream. Classify the target family as real,
+positive_continuous, count, or probability, and choose whether its time effect
+is absent or linear. Do not supply numerical priors, trends, noise levels, or
+shrinkage constants. The runtime derives the link and output constraints,
+estimates any global trend from repeated visible outcomes, and uses one
+standardized regularization policy. Omit sources so runtime lifecycle defaults
+apply.
+D.2.4 Discrete-event contract
+⬇
+Operator: hierarchical_discrete_event_v1
+Input contract: Monotone probability curves with categorical groups, features,
+entity keys, weights, and provenance.
+Adapter configuration: Return an llm_discrete_event_v1 manifest. Configure
+interval_count and the names of stable categorical context roles. A context role
+must describe a source-wide nuisance condition that repeats across multiple
+measured entities; do not use entity identifiers, requested target features,
+measurement availability, or one-off labels as context roles. The runtime
+estimates its population baseline from visible evidence and applies one shared
+weakly informative prior to every effect family. Do not supply numerical priors.
+The shared runtime extractor derives target IDs and typed evidence records
+directly from visible events, validates exact numeric provenance, derives a
+compact response binding from each visible schema, and supplies generic
+evidence-acquisition guidance. Do not generate parser code or encode concrete
+target identifiers, context values, observations, answers, or rewards in the
+manifest.
+D.2.5 Persistent-entity contract
+⬇
+Operator: persistent_entity_state_v1
+Input contract: Raw numeric identity coordinates, natural scale references,
+numeric values, optional visible bounds, step index, and provenance.
+Adapter configuration: Return an entity_regression_v1 manifest using the shared
+structured-output extractor. Choose raw numeric fields that identify the same
+latent entity across steps separately from numeric fields whose values should be
+learned. Identity must contain the stable structural coordinates needed to
+distinguish entities, including a size, span, or shape measurement when that
+property defines the entity’s persistent footprint. Put genuinely fluctuating
+measurements in values instead. Do not omit a structural identity coordinate
+merely because it also appears in the requested output. For each identity
+coordinate, name a positive visible measurement that defines its natural scale,
+such as an uncertainty, span, or size field, and declare whether that measurement
+is already a standard deviation; a full uniform extent for the identity value
+itself; or a full interval width whose midpoint locates a separate identity
+coordinate. The operator converts that declared interpretation into unitless
+uncertainty and learns residual calibration online; do not supply tolerances,
+noise levels, match thresholds, or support thresholds. Classify predicted values
+as real, positive_continuous, count, or probability; the runtime derives the link
+and always regularizes temporal effects. Optional window bounds may filter
+remembered entities to the currently visible numeric range. Give concise display
+names for every identity and predicted value; the runtime owns the advisory text
+and formatting. Omit sources because the runtime fixes ingestion at query start.
+Do not use task names, hidden identities, rewards, or benchmark-tuned answers.
+For numerical memory systems, the configuring LLM receives the following user
+message. Terminal submissions are omitted because their values are candidate
+answers rather than observations.
+⬇
+Selected operator: <operator identifier>
+Visible prefix:
+VISIBLE COMPLETED TRAJECTORIES
+TRAJECTORY <index>
+TURN <index> QUERY
+<visible query>
+ACTION
+<visible action, or [terminal structured submission omitted]>
+OBSERVATION
+<visible observation>
+...
+CURRENT VISIBLE QUERY
+<current instance prompt>
+CURRENT RESPONSE SCHEMA
+<current structured-response schema>
+ReasoningBank needs only the changing request boundary, so its configuring LLM
+instead receives the initial prompts from the completed and current instances:
+⬇
+Selected operator: reasoning_bank_v1
+Visible prefix:
+VISIBLE INITIAL PROMPTS
+COMPLETED INITIAL PROMPT <index>
+<completed initial prompt>
+...
+CURRENT INITIAL PROMPT
+<current initial prompt>
+If deterministic validation rejects an adapter configuration, one repair attempt adds:
+⬇
+The previous adapter configuration failed deterministic validation with: <validation error>
+Return a corrected complete adapter configuration. Previous payload:
+<previous structured payload>
+D.3 Typed Evidence Extractors
+After adapter configuration, the numerical operators use structured-output extractors to
+translate visible text into operator-native records. The output schemas are,
+respectively, PanelTaskBatch,
+DiscreteEventEvidenceBatch, and
+DetectionEvidenceBatch. Deterministic validators admit only values
+grounded in the supplied visible event.
+D.3.1 Keyed scalar regression extractor
+⬇
+You are a memory extractor, not the task-solving actor. Translate one visible
+numeric forecasting query into the complete typed task required by an
+already-selected keyed regression operator. Return only the structured response.
+current_time is the time explicitly identified as current. requested groups each
+entity once with every target time the task asks the actor to predict. records
+contains only historical outcomes explicitly revealed as feedback. Never treat
+requested values, prior predictions, errors, scores, or tool-readable data as
+realized observations. Choose short semantic dimension names and use the same
+names exactly once in every requested point and observation. Copy all categorical
+and numeric values exactly. Return an empty records list when no realized outcome
+is visible. The framework validates structure and visible-value grounding before
+anything enters memory.
+⬇
+Selected operator input contract:
+- current_time: one visible numeric time
+- requested: one series per entity with all requested target times
+- records: only visible realized outcomes
+- frozen dimension names: <existing names, or (infer)>
+Translate this exact visible query:
+<current visible query>
+D.3.2 Discrete-event extractor
+⬇
+You are a memory extractor, not the task-solving actor. Convert exactly one
+visible trajectory event into typed evidence for the already-selected
+hierarchical discrete-event operator. Return only the structured response. Do
+not write parser code, predict task answers, use rewards, or infer hidden values.
+Infer response_binding directly from the visible response fields and schema
+description: delimiter is the exact separator between an arbitrary target prefix
+and component suffix, and component_labels must follow the semantic order stated
+by the visible schema rather than property order. The compact rule must cover
+every visible structured field. For every exact target identifier visibly
+requested by the response schema or emitted in a completed structured action,
+emit one target mapping. Its features are the smallest reusable conditions
+visibly encoded as exact substrings of that identifier. Split combinations into
+atomic conditions; do not include horizons, source labels, identifiers, or
+inferred synonyms. Each record must cite the explicitly labeled zero-based
+SOURCE TURN containing its numeric evidence; ignore any human-facing step number
+inside the query. Copy an exact contiguous source_excerpt that names the
+measurement and contains the probability vector and support weight. Copy the
+observed monotone probability vector and weight exactly from that excerpt.
+Observed zero and one values are valid: never replace them with epsilon, clipping,
+or a probability floor. When both direct measurements and fitted, predicted, or
+diagnostic values appear, record only direct measurements. Never use loss,
+confidence, or diagnostic values as probabilities. Use entity_key for a direct
+measurement of one requested target. Use raw_features only for conditions
+declared in the target mappings. A record with no entity or features is a
+baseline only when its excerpt explicitly identifies the complete source
+population or global aggregate. Attach every configured categorical context role
+to every record using literal values visible in the event. Emit a minimal
+sufficient evidence set: at most one global baseline, direct measurements of
+requested targets, and non-redundant reusable feature measurements. Skip
+complements, residual buckets, alternative partitions, fitted proxies, and
+ambiguous rows unless they directly measure a requested target or declared
+feature. The framework derives response bindings separately.
+⬇
+Selected operator input contract:
+- ordered probability dimensions: <interval count>
+- infer a compact response binding from the visible response fields: emit the
+exact delimiter and component suffixes in their declared semantic order; the
+rule must apply to arbitrary target prefixes
+- required categorical context roles: <configured roles>
+- known target mappings from earlier visible events: <known mappings>
+- acquisition guidance:
+<actor-facing acquisition guidance>
+Translate this exact visible event into evidence records:
+EVENT KIND: instance_completed
+STREAM INDEX: <cluster-local trajectory index>
+CURRENT QUERY PROMPT:
+CURRENT RESPONSE FIELDS:
+[]
+CURRENT RESPONSE SCHEMA:
+{}
+SOURCE TURN <zero-based index>
+QUERY:
+<visible query>
+ACTION:
+<visible JSON action, or STRUCTURED RESPONSE FIELDS followed by the JSON list of
+terminal response field names>
+OBSERVATION:
+<visible observation>
+D.3.3 Persistent-entity extractor
+⬇
+You are a memory extractor, not the task-solving actor. Convert one visible query
+into typed measurement records for an already-selected multi-target tracking
+operator. Return only the structured response. Copy the visible event identifier,
+configured numeric context fields, record identifiers, and configured numeric
+measurement fields exactly. Follow the configured semantic role names:
+distinguish coordinates used for identity, values to predict, and any visible
+numeric bounds or other context. Do not associate records across events, predict
+persistent entities, transform units, or infer hidden values. Use every
+configured field name exactly once and emit every visible measurement record.
+The framework validates every value against the visible query.
+⬇
+Selected operator input contract:
+- visible_id: the exact identifier of this measurement event
+- numeric context roles: <configured context names>
+- record_id: the exact visible identifier of each detection
+- numeric measurement roles: <configured measurement names>
+Map source field names into these semantic roles.
+Translate this exact visible query into measurement records:
+<current visible query>
+When a structured evidence batch fails fixed schema or grounding validation, the
+extractor appends the following repair text and retries within its fixed budget:
+⬇
+The previous evidence batch failed fixed schema or grounding validation. Return
+a corrected batch.
+Validation error: <exception type>: <validation error>
+Rejected batch:
+<previous structured batch, when available>
+D.4 ReasoningBank Memory Formation
+After each completed visible trajectory, ReasoningBank first asks the evaluated
+model to infer whether the attempt succeeded or failed. This proxy judgment uses
+only the visible request and trajectory, not hidden rewards or evaluator outputs.
+D.4.1 Self-judgment
+⬇
+You are a helpful assistant that judges whether an agent successfully
+completed a task. Use only the supplied task and trajectory. Return the
+outcome and a concise rationale.
+Its user message is:
+⬇
+Task: <visible request>
+Trajectory:
+<completed actor-visible trajectory>
+Did the agent successfully complete the task?
+The response is a structured object containing outcome, either
+success or failure, and a concise rationale.
+D.4.2 Memory extraction
+Given the proxy outcome and rationale, the same evaluated model receives one of
+two fixed system prompts. For a successful trajectory, the system prompt is:
+⬇
+You are an expert in solving interactive tasks. You will be given a user query
+and the corresponding trajectory that represents how an agent successfully
+accomplished the task.
+## Guidelines
+Extract and summarize useful insights as memory items from the trajectory.
+The goal is for the memory items to be helpful and generalizable for future
+similar tasks.
+## Important notes
+- You must first think why the trajectory is successful, and then summarize
+the insights.
+- Extract at most 3 memory items.
+- Do not repeat similar or overlapping items.
+- Prefer concrete, actionable procedures over abstract principles.
+- Do not embed task-specific names, identifiers, queries, or literal values.
+Return each item using the title, description, and content fields required by
+the response schema. The description states when or when not to use the item.
+The content contains one to three sentences of actionable insight: the insights
+learned to successfully accomplish similar tasks in the future.
+For a failed trajectory, the system prompt is:
+⬇
+You are an expert in solving interactive tasks. You will be given a user query
+and the corresponding trajectory that represents how an agent attempted to
+resolve the task but failed.
+## Guidelines
+Extract and summarize useful insights as memory items from the trajectory.
+The goal is for the memory items to be helpful and generalizable for future
+similar tasks.
+## Important notes
+- You must first reflect and think why the trajectory failed, and then summarize
+what lessons you have learned or strategies to prevent the failure in the
+future.
+- Extract at most 3 memory items.
+- Do not repeat similar or overlapping items.
+- Prefer concrete, actionable procedures over abstract principles.
+- Do not embed task-specific names, identifiers, queries, or literal values.
+Return each item using the title, description, and content fields required by
+the response schema. The description states when or when not to use the item.
+The content contains one to three sentences of actionable insight: the insights
+learned to avoid such failures and successfully accomplish similar tasks in the
+future.
+Both prompts receive the following user message:
+⬇
+**Query:** <visible request>
+**Trajectory:**
+<completed actor-visible trajectory>
+The task <succeeded or failed> because: <self-judgment rationale>
+The structured response contains at most three items, each with
+title, description, and content fields.
+D.5 Actor-Facing Context Templates
+Context Memory Adapter injects the generated advisory into the actor’s context while
+leaving the native instance prompt unchanged. The generated rows depend on
+visible state; the fixed wrapper text is reproduced below.
+D.5.1 ReasoningBank
+⬇
+Below are some memory items accumulated from past interaction with the
+environment that may help solve the current task. Use them only when relevant.
+# Memory Item 1
+## Title <title>
+## Description <description>
+## Content <content>
+ReasoningBank retrieves one prior experience and injects all memory items
+extracted from it.
+D.5.2 Keyed scalar regression
+⬇
+=== PYMC HIERARCHICAL PREDICTIVE STATE ===
+This advisory state uses only canonical previous-round outcomes visible in task
+prompts and prior structured submissions. Inspect the current files and revise
+these estimates when warranted.
+Entity forecasts from one shared global/entity/factor/trend rule:
+- <entity dimensions>: visible outcomes {<recent outcomes>}; advisory forecasts
+{<time=value, uncertainty, and support>}
+Resolved prediction receipts: n=<count>, mean(actual-predicted)=<mean residual>,
+mean absolute residual=<mean absolute residual>.
+Memory estimates are not ground truth and are not a submission.
+=== END PYMC HIERARCHICAL PREDICTIVE STATE ===
+The resolved-prediction line is omitted when no prior advisory prediction has a
+visible outcome.
+D.5.3 Discrete event
+⬇
+=== HIERARCHICAL EVENT MEMORY ===
+Use only visible source data. Obtain a source-wide event-free curve and useful
+entity marginals or combinations when tools permit. Preserve exact support
+counts and canonical conditions from requested identifiers. Current-source
+aggregates may reflect selection effects rather than population truth; the final
+estimates pool evidence across sources.
+=== END HIERARCHICAL EVENT MEMORY ===
+Prior model estimates by target:
+- <target identifier>: [<ordered event-free probabilities>]
+Before the model has fitted state, the final block is replaced by
+No prior model state is available yet.
+D.5.4 Persistent entity
+⬇
+=== ONLINE ENTITY STATE ===
+Candidate persistent-entity hypotheses inferred from prior visible measurements
+and updated with the current measurement set are listed below. Candidates are
+uncertain evidence and may represent duplicates or noise. Reconcile compatible
+candidates and produce the required structured response yourself.
+- candidate=<entity>; <identity coordinate and observed range>; support=<count>;
+seen_rounds=<range>; active_now=<boolean>; <predicted values>
+=== END ONLINE ENTITY STATE ===

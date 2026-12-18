@@ -1,0 +1,377 @@
+CascadeDebate: Multi-Agent Deliberation for Cost-Aware LLM Cascades
+Raeyoung Chang
+††thanks: Equal Contribution.
+Affiliation: Sogang University
+Email: icanry@sogang.ac.kr
+Dongwook Kwon11footnotemark:
+1
+Affiliation: Kwangwoon University
+Email: dongwook.kwon@kw.ac.kr
+Jisoo Lee11footnotemark:
+1
+Affiliation: Seoul National University
+Email: sally66890@snu.ac.kr
+Nikhil Verma
+††thanks: Project Lead and corresponding author.
+Affiliation: LG Electronics, Toronto AI Lab
+Email: nikhil.verma@lge.com
+Abstract
+Cascaded LLM systems coordinate models of varying sizes with human experts to balance accuracy, cost, and abstention under uncertainty.
+However, single-model tiers at each stage falter on ambiguous queries, triggering premature escalations to costlier models or experts due to under-confidence and inefficient compute scaling.
+CascadeDebate addresses this critical gap by inserting multi-agent deliberation directly at each tier’s escalation boundary.
+Confidence-based routers activate lightweight agent ensembles only for uncertain cases, enabling consensus-driven resolution of ambiguities internally, without invoking higher-cost upgrades.
+Our unified architecture alternates single-model inference with selective multi-agent deliberation across model scales, culminating in human experts as final fallback.
+This design scales test-time compute dynamically to query difficulty.
+Across five benchmarks spanning science, medicine, and general knowledge, CascadeDebate outperforms strong single-model cascades and standalone multi-agent systems by up to 26.75%.
+An online threshold optimizer proves essential, boosting accuracy 20.98–52.33% relative improvement over fixed policies and enabling elastic adaptation to real-world distributions.
+1 Introduction
+Large language models (LLMs) have demonstrated remarkable proficiency across diverse benchmarks, spanning scientific question answering to medical diagnosis tasks (Hendrycks et al., 2021; Pal et al., 2022; Singhal et al., 2023).
+Despite these advances, real-world deployment demands far more than raw predictive capability.
+The systems must balance high accuracy against substantial inference costs, particularly as applications scale to production environments (Chen et al., 2024).
+High-capacity models deliver superior performance, but incur prohibitive computational overhead during training and inference (Yue et al., 2024).
+Compact alternatives promise efficiency, yet sacrifice reliability, remaining prone to hallucinations and breakdowns in multi-step reasoning (Wei et al., 2022; Ji et al., 2023).
+As shown in Figure 1, current approaches mitigate this tension through cascaded pipelines and routing mechanisms (Aggarwal et al., 2024; Ong et al., 2025).
+These systems route queries from smaller models to larger ones based on confidence or acceptance criteria, deferring only when uncertainty signals potential failure.
+While effective for gross cost-accuracy trade-offs, such cascades rely on single-model decisions at each tier.
+Ambiguous inputs thus trigger premature escalations, propagating overconfident errors without intra-tier correction, and wasting compute on unnecessary upgrades (Fanconi and van der Schaar, 2025).
+Multi-agent frameworks offer a compelling counterpoint.
+They harness collective intelligence through debate, consensus, or role specialization to boost reasoning depth (Du et al., 2024; junyou li et al., 2024; Li et al., 2023).
+Agents deliberate collaboratively, surfacing diverse perspectives that resolve ambiguities a lone model might mishandle.
+Yet these setups typically operate in isolation, as standalone enhancers rather than embedded components within cost-aware hierarchies (Wang et al., 2025).
+Standalone multi-agent systems overlook selective activation: deliberation excels on hard cases, but proves redundant and costly for straightforward queries.
+This gap calls for a hybrid approach that embeds multi-agent deliberation within cascades, triggered only at escalation boundaries.
+Instead of routing uncertain queries from a single model directly to expensive larger tiers, we position agent consensus as an intermediate step.
+Such intra-tier scaling harnesses emergent cooperation. It self-corrects for ambiguities before any escalation occurs.
+This preserves efficiency while strengthening base models.
+Agents supply the diverse viewpoints missing from lone models, exactly where current cascades squander compute through premature deferrals.
+We present CascadeDebate, a unified architecture alternating single-model inference with multi-agent deliberation across scales (shown in Figure 2).
+Human experts serve as final fallback.
+Confidence-based routers control progression. High-confidence single-model outputs commit right away.
+Marginal cases activate lightweight agent ensembles for consensus refinement.
+Only unresolved uncertainty advances to larger tiers or humans.
+This design embodies test-time compute scaling tailored to query difficulty where deliberation depth emerges dynamically from need rather than fixed policy.
+To ensure adaptability without manual tuning, we introduce an online optimizer that refines escalation thresholds from streaming human feedback.
+The mechanism learns task-specific boundaries online, minimizing token costs while maximizing accuracy, transforming the cascade into an elastic reasoner responsive to real-world query distributions.
+Our contributions advance this vision:
+•
+A unified cascade architecture interposing multi-agent deliberation at each tier’s escalation boundary, with human-in-the-loop as ultimate recourse.
+•
+An online threshold learner balancing accuracy against computation, enabling continual refinement from human signals.
+•
+Empirical validation showing that adaptive stage selection outperforms single-model cascades and standalone agents, resolving ambiguities internally to reduce expert load substantially.
+This architecture not only bridges cascades and multi-agent paradigms but deploys practical human-AI collaboration at scale.
+Subsequent sections detail the architecture (Sec. 3), experiment setup (Sec. 4.1), and rigorous evaluation (Sec. 4.2).
+2 Related Work
+2.1 Cost-Aware Routing and LLM Cascades
+Adaptive inference systems optimize cost-accuracy trade-offs by routing queries across model tiers (Chen et al., 2024; Aggarwal et al., 2024).
+Cascaded architectures prioritize lightweight models and escalate only when acceptance criteria are not met (Ong et al., 2025; Ding et al., 2024; Yue et al., 2024).
+These frameworks typically use single-model inference at each decision point, which makes routing sensitive to noisy confidence estimates and calibration error (Xiong et al., 2024; Fanconi and van der Schaar, 2025).
+CascadeDebate addresses this limitation by adding selective intra-tier computation that targets marginal cases before inter-tier escalation.
+2.2 Multi-Agent Deliberation and Consensus
+Multi-agent systems improve reasoning robustness through debate, critique, and role specialization, followed by aggregation (Du et al., 2024; Lee et al., 2025; Li et al., 2023; junyou li et al., 2024).
+These mechanisms reduce single-model variance and expose failure modes that isolated inference may miss (Zhang et al., 2024; Wang et al., 2025).
+Prior work also reduces coordination overhead through sparse interaction structures or structured roles (Sun et al., 2025; Chen et al., 2025).
+However, deliberation is typically deployed as a standalone enhancement rather than as a selective operator integrated with cascade routing decisions.
+CascadeDebate integrates deliberation at escalation boundaries to align additional computation with uncertainty.
+2.3 Online Threshold Learning
+LLM confidence estimates are poorly calibrated (Xiong et al., 2024), making static routing thresholds brittle under distribution shifts and heterogeneous domain difficulty, motivating adaptive deferral policies (Fanconi and van der Schaar, 2025).
+Unified formulations connect routing and cascading to support learning deferral behavior instead of manual threshold selection (Dekoninck et al., 2024; Shen et al., 2025).
+CascadeDebate follows this direction by updating escalation thresholds online from streaming human feedback.
+The resulting policy adapts stage utilization to the observed workload while preserving explicit control over the cost-accuracy trade-off.
+3 Methodology
+CascadeDebate extends cascaded decision systems by embedding multi-agent deliberation at escalation boundaries between model tiers.
+We denote the cascade as Fanconi and van der Schaar (2025).
+At each stage, progression follows the deferral policy: accept
+3.1 CascadeDebate architecture
+It alternates single-model inference
+where
+where
+This design scales test-time compute intra-tier before inter-tier escalation.
+Marginal cases trigger
+3.2 Confidence Estimation
+CascadeDebate employs complementary confidence signals tailored to stage type, followed by Bayesian calibration.
+For single-model stages (Kadavath et al., 2022), capturing model self-assessment of answer quality.
+For multi-agent stages
+(1)
+(2)
+Multi-agent deliberation provides robust intra-tier signal where high agreement rate resolved ambiguity without escalation.
+Both signals undergo Bayesian logistic regression calibration, fitted on 100 held-out samples per model scale
+3.3 Online Threshold Learning
+Thresholds Fanconi and van der Schaar (2025), we parameterize it via sigmoid:
+(3)
+where A.
+4 Experiments and Results
+The full cascade is
+terminating early per thresholds
+4.1 Setup details
+We evaluate CascadeDebate on five multiple-choice benchmarks, sampling 1,000 instances from each.
+These span science (ARC-Easy and ARC-Challenge Clark et al. (2018)), general knowledge (MMLU Hendrycks et al. (2021)), and medicine (MedQA Jin et al. (2021); MedMCQA Pal et al. (2022)).
+We use test splits for ARC and MMLU, validation splits for medical datasets, with statistics in Appendix B.
+We employ instruction-tuned Llama-3.2 Dubey et al. (2024) and Qwen2.5 Yang et al. (2024).
+Base models are Llama-3.2-1B-Instruct and Qwen2.5-1.5B-Instruct, while large models are Llama-3.2-3B-Instruct and Qwen2.5-3B-Instruct.
+All generation used
+Each dataset uses four specialized role prompts per multi-agent stage (4 agents).
+For e.g., science tasks include Experimental Scientist and Misconception Detector; medical tasks include Clinical Reasoning and Evidence-Based Medicine (full prompts in Appendix C).
+All experiments run on a single NVIDIA A100 (80GB) GPU using PyTorch 2.4 and Transformers v4.44.2.
+Thresholds optimize via Adam (batch size 10,
+4.2 Results & Observations
+CascadeDebate answers two key questions across five benchmarks:
+1.
+Does embedding multi-agent deliberation at escalation boundaries outperform individual-stage baselines?
+2.
+How does the system allocate compute across capability tiers?
+We compare CascadeDebate against single-model, multi-agent, and standard cascade baselines across model scales (Table 1).
+A consistent trend is that multi-agent variants outperform their single-model counterparts, and larger models further improve accuracy within each dataset.
+Standard cascades that route from
+Superior accuracy at controlled cost.
+CascadeDebate achieves the best accuracy on all tasks with Llama-3.2, improving over the strongest baseline by 1.43-18.24 percentage points (pp) (e.g., MedQA: 86.44% vs. 64.00% for
+Effect of model scale and deliberation.
+Within each backbone, moving from
+Benefit over standard cascades.
+Standard cascades already close much of the gap between base and large models (e.g., Qwen2.5 ARC-Challenge: 71.89%
+Implications for compute allocation.
+Detailed cost-accuracy curves are shown in Fig. 3.
+CascadeDebate systematically converts additional compute into disproportionate accuracy gains across domains.
+On relatively easier ARC-Easy (Llama-3.2), CascadeDebate delivers +26.78pp (68.56%
+These trends confirm the core hypothesis: intra-tier multi-agent deliberation resolves good amount of escalation cases internally, concentrating expensive large-model and D, Fig.  4).
+5 Discussion
+CascadeDebate demonstrates that carefully orchestrated small models can surpass significantly larger standalone systems.
+Here, we examine the mechanisms driving this performance, the role of adaptive thresholding, practical implications, and key limitations.
+Inference-time compute trumps parametric scaling.
+Our 1B-parameter online cascade consistently outperforms 3B standalone models by 14.56-23.66 pp across challenging benchmarks (ARC-Challenge: 92.89% vs. 78.33%; MedMCQA: 76.33% vs. 52.67%).
+This challenges conventional scaling laws by showing that inference-time compute, through selective multi-agent deliberation, can generate more effective reasoning than additional parameters alone.
+Selective multi-agent deliberation rectifies marginal uncertainties internally, enabling compact models to overcome parametric limitations through targeted test-time compute rather than uniform redundancy.
+Online adaptation is critical.
+Fixed thresholds (E (Table 4) for comparison of fixed to learned threshold.
+Elastic resource allocation.
+The architecture exhibits confidence-driven elasticity. It incurs 12.79E (Fig. 6).
+Human expert cost modeling assumes perfect accuracy, which may overestimate final-stage performance in practice.
+Future work should explore automated role discovery, test-time distillation of consensus reasoning, and deployment on long-context production workloads.
+6 Conclusion
+CascadeDebate embeds multi-agent deliberation at cascade escalation boundaries, alternating single-model inference with selective agent ensembles across scales, with human experts as final fallback.
+Confidence-based routers activate consensus only for marginal cases, resolving ambiguities internally before costly escalation.
+Our online threshold optimizer transforms static cascades into elastic reasoners, adapting to query distributions while balancing accuracy against compute costs.
+This inference-time scaling outperforms traditional parametric approaches across diverse domains.
+By concentrating expensive compute where single models fail most catastrophically, CascadeDebate delivers superior cost-accuracy tradeoffs with human-like cognitive elasticity-lightweight for routine queries and intensive deliberation for edge cases.
+Future work will explore parallel execution, automated role discovery, and extension to open-ended generation.
+Limitations
+We acknowledge three limitations. First, latency arises from the sequential nature that introduces cumulative delays that exceed single-pass models. Second, error propagation occurs when miscalibrated base models prematurely accept incorrect answers and prevent the necessary escalation. Third, agent homogeneity limits diversity compared to heterogeneous ensembles as we rely solely on role-prompting within a single model family.
+References
+Aggarwal et al. (2024)
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, et al.
+AutoMix: automatically mixing language models.
+Advances in Neural Information Processing Systems 37, pp. 131000–131034.
+Cited by: Appendix F,
+§1,
+§2.1.
+Chen et al. (2024)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+Transactions on Machine Learning Research.
+Note: Featured Certification
+External Links: ISSN 2835-8856,
+Link
+Cited by: §1,
+§2.1.
+Chen et al. (2025)
+Y. Chen, Y. Wang, S. Zhu, H. Yu, T. Feng, M. Zhang, M. Patwary, and J. You
+Multi-agent evolve: llm self-improve through co-evolution.
+arXiv preprint arXiv:2510.23595.
+Cited by: §2.2.
+Clark et al. (2018)
+P. Clark, I. Cowhey, O. Etzioni, T. Khot, A. Sabharwal, C. Schoenick, and O. Tafjord
+Think you have solved question answering? try arc, the ai2 reasoning challenge.
+arXiv preprint arXiv:1803.05457.
+Cited by: 1st item,
+§4.1.
+Dekoninck et al. (2024)
+J. Dekoninck, M. Baader, and M. Vechev
+A unified approach to routing and cascading for llms.
+arXiv preprint arXiv:2410.10347.
+Cited by: §2.3.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid LLM: cost-efficient and quality-aware query routing.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.1.
+Du et al. (2024)
+Y. Du, S. Li, A. Torralba, J. B. Tenenbaum, and I. Mordatch
+Improving factuality and reasoning in language models through multiagent debate.
+In Forty-first International Conference on Machine Learning,
+External Links: Link
+Cited by: §1,
+§2.2.
+Dubey et al. (2024)
+A. Dubey, A. Jauhri, A. Pandey, A. Kadian, A. Al-Dahle, A. Letman, A. Mathur, A. Schelten, A. Yang, A. Fan, et al.
+The llama 3 herd of models.
+arXiv e-prints, pp. arXiv–2407.
+Cited by: §4.1.
+Fanconi and van der Schaar (2025)
+C. Fanconi and M. van der Schaar
+Cascaded language models for cost-effective human-ai decision-making.
+arXiv preprint arXiv:2506.11887.
+Cited by: Appendix F,
+§1,
+§2.1,
+§2.3,
+§3.3,
+§3.
+Hendrycks et al. (2021)
+D. Hendrycks, C. Burns, S. Basart, A. Zou, M. Mazeika, D. Song, and J. Steinhardt
+Measuring massive multitask language understanding.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: 2nd item,
+§1,
+§4.1.
+Ji et al. (2023)
+Z. Ji, N. Lee, R. Frieske, T. Yu, D. Su, Y. Xu, E. Ishii, Y. J. Bang, A. Madotto, and P. Fung
+Survey of hallucination in natural language generation.
+ACM computing surveys 55 (12), pp. 1–38.
+Cited by: §1.
+Jin et al. (2021)
+D. Jin, E. Pan, N. Oufattole, W. Weng, H. Fang, and P. Szolovits
+What disease does this patient have? a large-scale open domain question answering dataset from medical exams.
+Applied Sciences 11 (14), pp. 6421.
+Cited by: 3rd item,
+§4.1.
+junyou li et al. (2024)
+junyou li, Q. Zhang, Y. Yu, Q. FU, and D. Ye
+More agents is all you need.
+Transactions on Machine Learning Research.
+Note:
+External Links: ISSN 2835-8856,
+Link
+Cited by: §1,
+§2.2.
+Kadavath et al. (2022)
+S. Kadavath, T. Conerly, A. Askell, T. Henighan, D. Drain, E. Perez, N. Schiefer, Z. Hatfield-Dodds, N. DasSarma, E. Tran-Johnson, et al.
+Language models (mostly) know what they know.
+arXiv preprint arXiv:2207.05221.
+Cited by: §3.2.
+Lee et al. (2025)
+J. Lee, R. Chang, D. Kwon, H. Singh, and N. Verma
+Gemmas: graph-based evaluation metrics for multi agent systems.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing: Industry Track,
+pp. 1522–1532.
+Cited by: §2.2.
+Li et al. (2023)
+G. Li, H. Hammoud, H. Itani, D. Khizbullin, and B. Ghanem
+Camel: communicative agents for" mind" exploration of large language model society.
+Advances in Neural Information Processing Systems 36, pp. 51991–52008.
+Cited by: §1,
+§2.2.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route LLMs from preference data.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: Appendix F,
+§1,
+§2.1.
+Pal et al. (2022)
+A. Pal, L. K. Umapathi, and M. Sankarasubbu
+Medmcqa: a large-scale multi-subject multi-choice dataset for medical domain question answering.
+In Conference on health, inference, and learning,
+pp. 248–260.
+Cited by: 4th item,
+§1,
+§4.1.
+Shen et al. (2025)
+Y. Shen, Y. Liu, Z. Huang, R. Yin, X. Zheng, and X. Huang
+SATER: a self-aware and token-efficient approach to routing and cascading.
+In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing,
+pp. 10526–10540.
+Cited by: §2.3.
+Singhal et al. (2023)
+K. Singhal, S. Azizi, T. Tu, S. S. Mahdavi, J. Wei, H. W. Chung, N. Scales, A. Tanwani, H. Cole-Lewis, S. Pfohl, et al.
+Large language models encode clinical knowledge.
+Nature 620 (7972), pp. 172–180.
+Cited by: §1.
+Sun et al. (2025)
+Y. Sun, Z. Zhao, S. Wan, and C. Gong
+CortexDebate: debating sparsely and equally for multi-agent debate.
+In ACL (Findings),
+pp. 9503–9523.
+External Links: Link
+Cited by: §2.2.
+Wang et al. (2025)
+J. Wang, J. WANG, B. Athiwaratkun, C. Zhang, and J. Zou
+Mixture-of-agents enhances large language model capabilities.
+In The Thirteenth International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§2.2.
+Wei et al. (2022)
+J. Wei, X. Wang, D. Schuurmans, M. Bosma, F. Xia, E. Chi, Q. V. Le, D. Zhou, et al.
+Chain-of-thought prompting elicits reasoning in large language models.
+Advances in neural information processing systems 35, pp. 24824–24837.
+Cited by: §1.
+Xiong et al. (2024)
+M. Xiong, Z. Hu, X. Lu, Y. LI, J. Fu, J. He, and B. Hooi
+Can LLMs express their uncertainty? an empirical evaluation of confidence elicitation in LLMs.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §2.1,
+§2.3.
+Yang et al. (2024)
+A. Yang, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Li, D. Liu, F. Huang, H. Wei, H. Lin, J. Yang, J. Tu, J. Zhang, J. Yang, J. Yang, J. Zhou, J. Lin, K. Dang, K. Lu, K. Bao, K. Yang, L. Yu, M. Li, M. Xue, P. Zhang, Q. Zhu, R. Men, R. Lin, T. Li, T. Xia, X. Ren, X. Ren, Y. Fan, Y. Su, Y. Zhang, Y. Wan, Y. Liu, Z. Cui, Z. Zhang, and Z. Qiu
+Qwen2.5 technical report.
+arXiv preprint arXiv:2412.15115.
+Cited by: Appendix D,
+§4.1.
+Yue et al. (2024)
+M. Yue, J. Zhao, M. Zhang, L. Du, and Z. Yao
+Large language model cascades with mixture of thought representations for cost-efficient reasoning.
+In The Twelfth International Conference on Learning Representations,
+External Links: Link
+Cited by: §1,
+§2.1.
+Zhang et al. (2024)
+Y. Zhang, R. Sun, Y. Chen, T. Pfister, R. Zhang, and S. Arik
+Chain of agents: large language models collaborating on long-context tasks.
+Advances in Neural Information Processing Systems 37, pp. 132208–132237.
+Cited by: §2.2.
+Appendix A Online Learning Derivation and Algorithm
+The confidence CascadeDebate are designed to provide complementary signals for intra-tier and inter-tier escalation. For single-model stages, we utilize the Surrogate Token Probability (STP), whereas for multi-agent stages, Agreement Rate among Bayesian Logistic Regression fitted on a held-out calibration set. This process maps raw scores to empirical accuracy
+Since the decision to accept or defer at each stage is discrete (based on the indicator function
+We parameterize each threshold
+(4)
+where
+The Algorithm 1 details the inference and update loop. We maintain a replay buffer
+Appendix B Dataset Statistics
+Table 2 provides a detailed summary of the five benchmarks used in our evaluation. To ensure a consistent computational budget across all domains, we randomly sampled
+For ARC and MMLU, we utilized the official test splits. However, for medical datasets (MedQA and MedMCQA), the test set labels are often withheld for leaderboard competitions; therefore, we performed evaluations on the validation splits.
+Benchmarks Descriptions.
+•
+ARC-Easy & Challenge (Clark et al., 2018): Sourced from grade-school science exams. Easy questions are solvable via retrieval, whereas Challenge questions contain adversarial choices requiring multi-hop reasoning.
+•
+MMLU (Hendrycks et al., 2021): A massive multitask benchmark covering 57 subjects (e.g., math, history, law) ranging from elementary to professional levels.
+•
+MedQA (Jin et al., 2021): Derived from the US Medical Licensing Examination (USMLE), which requires extensive professional knowledge and clinical reasoning.
+•
+MedMCQA (Pal et al., 2022): Collected from Indian medical entrance exams (AIIMS, NEET), featuring high-difficulty multiple-choice questions.
+Appendix C Role Prompts
+Each stage of multiple agents (3 lists the specific roles assigned for each data set.
+At inference time, each agent is instantiated with a unique role system prompt to generate an independent response, after which their outputs are aggregated via majority voting.
+Appendix D Results on Qwen2.5
+To verify the generalizability of our framework in different model architectures, we extended our experiments to the Qwen2.5 family (Yang et al., 2024). Specifically, we designated Qwen2.5-1.5B-Instruct as the Base Model (Stages Qwen2.5-3B-Instruct as the Large Model (Stages
+Figure 4 (Top Row) presents the cost-accuracy trade-off on five benchmarks. Consistent with the main results using Llama-3.2, the Qwen-based Cascade system (marked with a red star
+•
+Superiority over Static Baselines: The cascade consistently outperforms the Single Base and multi-agent-base models in accuracy by a significant margin. Crucially, it achieves performance comparable to or exceeding the computationally expensive Multi-Agent Large baseline while consuming significantly fewer tokens.
+•
+Robustness across Domains: Whether in scientific reasoning (ARC) or medical knowledge (MedQA), the framework maintains a high position on the Pareto frontier.
+The learning curves (Bottom Row) confirm the stability of our optimization algorithm in the Qwen architecture. The cumulative accuracy improves rapidly in the early phase (first 100–200 samples) as the thresholds calibrate to the data set’s difficulty. This indicates that our proposed loss function and STP method are robust transferable components that function reliably across different LLM families.
+Appendix E Additional Experimental Analysis
+In this section, we provide a deeper analysis of the cascade’s internal dynamics and conduct an ablation study of the thresholding strategy. All analyzes presented here are based on the Llama-3.2 family (1B and 3B) as backbone models.
+E.1 Comparison with Fixed Thresholds
+To validate the need for online optimization, we analyze the performance of a static cascade where all thresholds are fixed at 5).
+Unlike the online approach, the Fixed Cascade fails to achieve the optimal Pareto frontier. As shown in the stage distribution ratios (Bottom Row), a static threshold results in a rigid allocation policy—often over-spending on simple queries or under-utilizing capable models on hard queries.
+To quantify the performance gap, Table 4 compares the precision of the Fixed Threshold strategy (
+E.2 Cascade Dynamics and Elasticity
+Figure 6 shows the stage-wise distribution of query termination across benchmarks under online learned thresholds.
+•
+Elastic Resource Allocation: The cascade exhibits confidence-driven elasticity. On simpler benchmarks such as ARC-Easy, a larger fraction of queries terminate in earlier stages because the base model confidence more often exceeds the learned acceptance thresholds. On harder benchmarks such as MedQA, early-stage confidence more frequently falls below threshold, leading to increased deferral to later stages, including the multi-stages and the human expert stage.
+Appendix F Human Involvement and Cascades
+Human involvement in AI systems broadly refers to settings where people participate in an otherwise automated decision process, for example, by reviewing uncertain outputs, correcting errors, or serving as final adjudicators for unresolved or high-risk cases. A cascade is a staged architecture that routes each input through solvers with different cost-capability profiles, typically starting with cheaper models and escalating only when confidence is low or the current stage abstains (Aggarwal et al., 2024; Ong et al., 2025). The general goal is to match computation and oversight with query difficulty, so routine cases are handled efficiently, while ambiguous cases receive stronger models or human review (Fanconi and van der Schaar, 2025).
