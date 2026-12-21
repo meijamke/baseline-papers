@@ -1,6 +1,6 @@
 # 分类主清单（端边云 / 端端 / agent多步 / 理论 / 工业 / 系统 / 审计）
 
-> 覆盖 `notes/` 全部 **105 篇**精读笔记。每篇的**质量/成本/延迟定义**均来自全文精读（引原文），详见 `notes/`。⚠️=降级（非模型级路由，或纯云端多模型路由/网关，仅广义参考）。「延迟」一列能一眼看出文献缺口；**latency-aware 文献（RouterWorld/PACE）的延迟是「目标轴」而非成本成分**，口径表中如实标注。分类口径与「成本是否含延迟」逐字复核见 `成本延迟口径辨析.md`。
+> 覆盖 `notes/` 全部 **125 篇**精读笔记。每篇的**质量/成本/延迟定义**均来自全文精读（引原文），详见 `notes/`。⚠️=降级（非模型级路由，或纯云端多模型路由/网关，仅广义参考）。「延迟」一列能一眼看出文献缺口；**latency-aware 文献（RouterWorld/PACE/Timeout-Cascades 等）的延迟是「目标轴/独立轴」而非成本成分**，口径表中如实标注。分类口径与「成本是否含延迟」逐字复核见 `成本延迟口径辨析.md`。
 
 ## 一、端边云模型/服务路由（真实设备/边缘/云端拓扑的模型级/级联路由，最贴近 edge-router）
 
@@ -16,6 +16,8 @@
 | **RSI-Router** (2609.34712) | 09-28 · 预印本 | 成功率 % / reward（WebShop 0–1） | USD（官方价 + 小模型 1:30） | 未定义 | 质量-成本 2D（端边云两档）· subtask 级进化路由 | 无 | [notes](notes/2609.34712-RSI-Router.md) |
 | **PACE** (2609.10372) | 09-10 · 预印本 | LLM-as-judge 答案质量 + cache error rate + filler–answer conflict rate | **纯货币 $/token**（API token cost，式 (4) 约束项） | **(A) 独立轴且为主目标**：PTFR 感知延迟（Eq.1）最小化，PL（Eq.2） | **质量×延迟(目标)×成本(约束) 3D** · 端边云级联服务路由 | 无 | [notes](notes/2609.10372-PACE.md) |
 | **Feasibility-Condition** (2611.05394) | 11-04 · 预印本 | 质量权衡曲面（position paper，未实测） | 抽象边际成本 κ（binding currency：money/energy/throughput，**§10.1 明言折叠延迟**） | **(B) 并入成本**（非独立轴） | 质量×成本（延迟内折）· 端边云三层理论 | 无 | [notes](notes/2611.05394-Feasibility-Condition.md) |
+| **Delegent** (2611.33098) | 11-24 · 预印本 | 任务成功率（编码=隐藏测试通过；搜索=LLM-as-judge 判分） | 纯货币 $/token（frontier API 计费，含 prompt caching） | (A) 独立报告：wall-clock/任务（delegation 约慢 2×） | 质量-成本 2D · 端-云多智能体 harness（本地 SLM + 云端 frontier，subtask 级角色路由） | ✅官方 | [notes](notes/2611.33098-Delegent.md) |
+| **Structure-Aware-Uncertainty** (2612.22031) | 12-14 · 预印本 | 功能正确率（通过全部测试/Pass Rate） | 算力（cloud API calls + tokens，非货币） | (C) 缺失（全文 0 命中 latency） | 质量-成本(cloud calls/tokens) 2D · 端-云 coding-agent 路由（本地 LLM + 云端 GLM-5.3） | ✅复现包 | [notes](notes/2612.22031-Structure-Aware-Uncertainty.md) |
 
 ## 二、端端（质量-延迟）
 
@@ -40,6 +42,8 @@
 | **R2V** (2605.16604) | 05-12 · 预印本 | SR（成功率） | 抽象价格常数（c_SLM<c_LLM，实验用 LLM 调用比） | 缺失 | 质量-成本(LLM 调用比) · 步级 SLM→LLM 升级 | 待核实 | [notes](notes/2605.16604-R2V.md) |
 | **SynAct** (2610.12651) | 10-10 · 预印本 | final pass@1（正确性） | 专家/agent token 预算（分计，未折$） | 缺失 | 质量-成本(专家 token) 2D · 决策级专家分配 | 无 | [notes](notes/2610.12651-SynAct.md) |
 | **EvoRouter** (2610.35690) | 10-21 · 预印本 | success@N | 算力（FLOPs） | 缺失 | 质量-算力 2D · 多智能体配置路由 | 无 | [notes](notes/2610.35690-EvoRouter.md) |
+| **Partial-Routing** (2611.33402) | 11-24 · 预印本 | subtask 级 LLM-judge 质量分（0–10→/10）+ task 分数 | 纯货币 $/token（list price） | (C) 缺失（wall-clock 仅定性） | 质量-成本 2D · agent 内 subtask 级 delegation（云端双模型，不训练） | 无 | [notes](notes/2611.33402-Partial-Routing.md) |
+| **MASA** (2611.40631) | 11-30 · 预印本 | pass@3 / SciCode Main·Sub 得分 | 纯货币 $/token（token×unit price） | (A) 独立轴（目标函数项，式 14 显式公式） | 质量-成本-延迟 3D（J=Q−γC−δL）· 云端多智能体拓扑+模型路由联合优化 | 无 | [notes](notes/2611.40631-MASA.md) |
 
 ## 四、理论（上限 + 成本口径形式化/方法论/机制设计）
 
@@ -57,6 +61,10 @@
 | **TalentRL** (2610.41143) | 10-23 · 预印本 | 成功率 | 未定义成本（budget K 是技能检索预算） | 缺失 | 单质量轴（层级 RL） | 无 | [notes](notes/2610.41143-TalentRL.md) |
 | **Strong-Reasoners** (2611.04098) | 11-03 · 预印本 | accuracy | 算力（token + GPU-minutes + length² 代理） | 缺失（wall time 非延迟轴） | 质量×解码预算（routing oracle 测量） | 无 | [notes](notes/2611.04098-Strong-Reasoners.md) |
 | **AIM** (2611.08950) | 11-08 · 预印本 | accuracy | 纯货币 $/token | 缺失（仅 §D.1 报告） | 质量×成本 · 交互模态路由 | 无 | [notes](notes/2611.08950-AIM.md) |
+| **Islands-of-Stability** (2611.37236) | 11-27 · 预印本 | 稳定性（stable/super-stable matching，非下游质量） | 未定义（"cost" 仅采样代价） | (C) 缺失（全文 0 命中） | 无质量-成本-延迟帕累托 · 在线稳定匹配理论（LLM routing 为实例） | 无 | [notes](notes/2611.37236-Islands-of-Stability.md) |
+| **Routing-Auctions** (2612.08681) | 12-05 · 预印本 | task 级准确率（base accuracy） | 纯货币 $/token（三供应商公开价） | (C) 缺失（§8 列为开放项） | 质量-价格 2D + 货币剩余/利润/福利 · 供给侧定价博弈 | ✅官方 | [notes](notes/2612.08681-Routing-Auctions.md) |
+| **Dynamic-Routing-Admit** (2612.25237) | 10-21 · 预印本 | routing accuracy（correctness） | 纯货币 $（benchmark 记录成本，Lagrangian 并入） | (C) 缺失（仅 §2 引一句） | 质量(accuracy)单轴（附录 D 质量-成本）· 新模型准入门禁 E²-Filter | ✅匿名 | [notes](notes/2612.25237-Dynamic-Routing-Admit.md) |
+| **Why-LLM-Routing-Is-Hard** (2612.26120) | 12-16 · 预印本 | success rate / pass probability | 纯货币 $（期望推理成本，归一化） | (C) 缺失（全文 0 命中） | 质量-成本 2D（quality-cost frontier）· 统计边界分析 | 无 | [notes](notes/2612.26120-Why-LLM-Routing-Is-Hard.md) |
 
 ## 五、工业范式 / 云端多模型与级联路由（⚠️ 纯云端多模型路由/网关，降级为广义参考）
 
@@ -93,6 +101,11 @@
 | **CoSTA** (2612.15189) | 12-10 · 预印本 | tier-label accuracy / macro-F1 | 纯货币 $（列表价×输出 32K） | 缺失（完全） | 质量×成本（企业多轮助手） | HF 数据 | [notes](notes/2612.15189-CoSTA.md) |
 | **MoER** (2612.18311) | 12-11 · 预印本 | quality score q_m / AIQ | 复合：USD + FLOPs + 校验 prefill 费用 | (A) 独立报告：decode-free per-answer ms | 质量×成本(复合) | 待录用发布 | [notes](notes/2612.18311-MoER.md) |
 | **PBShareRouter** (2612.18560) | 12-11 · 预印本 | 响应质量（benchmark 得分） | 纯货币 $/token（premium charge） | 缺失（"delay" 是计费宽限） | 质量×预算（云端多模型） | 无 | [notes](notes/2612.18560-PBShareRouter.md) |
+| **CascadeRec** (2611.08566) | 11-05 · 预印本 | NDCG@10（MRR 辅助，生产 parity） | 算力/token（token-level accounting，非货币） | (A) 独立报告（定性 minimal + latency budget） | 质量(NDCG@10)×成本(token) 2D · 云端两层级联（推荐 rerank，工业部署） | ✅官方 | [notes](notes/2611.08566-CascadeRec.md) |
+| **Timeout-Cascades** (2611.24324) | 11-18 · 预印本 | resolve rate（resolved/total） | 算力（GPU-hours，wall-clock GPU 计算时长） | (A) 独立轴：RQ5 单报 wall-clock，timeout 作 cost–latency knob | 质量(resolve rate)×成本(GPU-hours) 2D，延迟独立第三轴 · 云端 coding agent 超时级联 | 无 | [notes](notes/2611.24324-Timeout-Cascades.md) |
+| **ADAPT** (2611.25754) | 11-19 · 预印本 | 路由准确率（specialist/general recall） | 能耗（mWh/query，CodeCarbon） | (A) 独立报告：ms/query 与 mWh 并列 | 质量×能耗×延迟 三维并列 · 云端 multi-service 检索式路由 | 无 | [notes](notes/2611.25754-ADAPT.md) |
+| **Carbon-Aware-Multi-Tier** (2612.19040) | 07-23 · 预印本 | QoR（SLO 对齐度，非答案准确率） | 碳排放 gCO2e（碳强度×能耗+embodied） | (C) 缺失（仅 "latency-tolerant" 定性） | 质量(QoR)×碳(gCO2e) 2D · 云端多 tier 路由 MILP | 无 | [notes](notes/2612.19040-Carbon-Aware-Multi-Tier.md) |
+| **VoI-Cascade** (2612.21516) | 12-14 · 预印本 | 期望答案质量/correctness（accuracy/F1/pass@1/win rate） | 算力（GPU-ms，归一化，非货币） | (C) 缺失（仅 GPU-ms 作成本） | 质量×成本(GPU-ms) 2D · 云端两模型级联+定价探针 | 无 | [notes](notes/2612.21516-VoI-Cascade.md) |
 
 ## 六、端边云系统/基础设施/多智能体工作流（⚠️ 非模型级路由，降级为参考）
 
@@ -124,6 +137,10 @@
 | **RADE** (2611.11659) | 11-12 · 预印本 | 效用 | 复合货币（infer+retry+review） | (A) 独立硬约束：E[T(s,d)]≤T_max | 效用×风险调整成本 · 部署框架 | 无 | [notes](notes/2611.11659-RADE.md) |
 | **SHADOWPREFILL** (2611.13176) | 11-11 · 预印本 | 精度 | 纯货币 $（缓存输入 10% 计费） | (A) 独立报告：switch/LLM-call time/TTFT | 精度×token 成本 · KV 系统（非算法） | 无 | [notes](notes/2611.13176-SHADOWPREFILL.md) |
 | **HyCoInfer** (2611.22086) | 11-18 · 预印本 | 精度 | 未定义（仅能耗） | (A) 独立轴：TTFT/TPOT/SLO | 质量×能耗×延迟 · 云边协同（非路由） | 无 | [notes](notes/2611.22086-HyCoInfer.md) |
+| **MapFlow** (2610.14688) | 10-10 · PACMMOD(SIGMOD) | 生成质量 F1（QA）/ ROUGE-L（对话/摘要） | 未定义货币（效率=延迟/吞吐/内存） | (A) 独立主目标：TTFT/prefill latency | 质量×延迟(TTFT) 2D · 跨模型 attention 复用（系统，非路由，降级） | ✅官方 | [notes](notes/2610.14688-Attention-Map-Reuse.md) |
+| **Edge-Device-6G** (2611.27994) | 08-01 · 预印本 | 仅 Model Routing 分支准确率（ARC-Easy/PIQA/SciQ） | 未定义货币（效率=延迟/通信/内存/本地性六轴） | (A) 独立第一性主度量：TTFT/TPOT | 延迟×带宽×…六轴雷达 · 端-边-云实证（四范式，非单一路由，降级） | 无 | [notes](notes/2611.27994-Edge-Device-6G.md) |
+| **ARGUS** (2612.27983) | 12-17 · 预印本 | 任务准确率（RULER/LongBench/BFCL/MBPP） | 算力(FLOPs)+内存(KV 预算)+质量扰动（非货币） | (A) 独立报告：TBT | 质量×资源(KV/FLOPs) 2D，co-runner FPS 保护 · 端侧 KV 压缩运行时（降级） | 无 | [notes](notes/2612.27983-Contention-Aware-On-Device.md) |
+| **CoolFill** (2612.28004) | 12-17 · 预印本 | 未定义（无质量轴） | 未定义货币（"cost"=延迟秒+热） | (A) 独立主目标：Post-Tool TTFT × BG delivery latency | 前景延迟×后台延迟 λ 前沿 · 端侧热感知 co-serving（降级） | 无 | [notes](notes/2612.28004-Thermal-Aware-Co-Serving.md) |
 
 ## 七、评测/审计基准
 
@@ -143,16 +160,19 @@
 | **MARC** (2611.20417) | 11-15 · 预印本 | 可靠性×部署 | 服务成本 $/query | 缺失（未计价经济成分被排除） | 可行性门禁（非算法） | 无 | [notes](notes/2611.20417-MARC.md) |
 | **RouteabilityBench** (2611.34825) | 11-24 · 预印本 | 参数代理（非真实价格） | 参数代理 | 缺失 | routeability 门禁 | 无 | [notes](notes/2611.34825-RouteabilityBench.md) |
 | **CodeRouteBench** (2612.10245) | 12-07 · 预印本 | 可替代性（AIQ） | 纯货币 $/token | 缺失 | 质量约束成本最优 | ✅官方 | [notes](notes/2612.10245-CodeRouteBench.md) |
+| **CascadeLedger** (2610.20668) | 12-07 · 预印本 | 任务正确率（归一化答案匹配 m_task） | 复合：声明资源单位(ledger units)+声明延迟分量(accounting ms) | (B) 并入成本（声明式账务时间，非实测 serving） | 质量×声明成本 2D · 级联账本审计框架（降级） | 无 | [notes](notes/2610.20668-CascadeLedger.md) |
+| **VidRouteBench** (2611.28099) | 11-17 · 预印本 | 冻结标量质量目标（9 维，BT 校准 68.7%） | 货币 $/clip（GPU-seconds×$1.5/GPU-hour） | (C) 缺失（全文无 latency） | 多目标质量(9 维)×成本($) 2D · 视频生成路由基准（非 LLM）+ OPMU | ✅官方 | [notes](notes/2611.28099-VidRouteBench.md) |
+| **RouteLeak** (2612.23842) | 12-15 · 预印本 | 未定义（无质量轴，评 AUC/identification accuracy） | 未定义（无成本轴） | 延迟=侧信道观测信号（非路由帕累托轴） | 无质量-成本-延迟帕累托 · cache-aware router 时序侧信道审计 | ✅官方 | [notes](notes/2612.23842-Contention-Leakage.md) |
 
 ## 核心结论（三列口径总结）
 
-1. **成本=纯货币/算力/能耗、延迟独立轴的「干净三维」**：ConsRoute（计算量+端到端 ms）、HybridInfer（USD+ms）、ProgRouter（能耗 J+执行时间 s）、MSAO（FLOPs+内存+ms）、PACE（token/$ 约束+PTFR 目标）；另有 MoA 以 tflops 作延迟代理（方法为多模型聚合，非路由）。
-2. **latency-aware「延迟=目标/效率轴」而非成本成分**：RouterWorld（效率=延迟、无货币，端端口径原生）、PACE（PTFR 主目标、token/$ 约束）——口径表如实标「A 独立轴（第一性目标/效率轴）」，不得记作「并入成本」。
-3. **成本含延迟、非干净分离**：Unified AI Gateway（含 RTT/传输时延）、Self-REF（"GPU hours and latency"）、Floe（训练侧通信+计算延迟）、UCCI（成本=H100 延迟）、Signed-Rescue（成本按实测 latency 换算）、Feasibility-Condition（κ 折叠延迟）。Hera §6.2 一句与 Table 分列冲突（实际评价口径分离，需标注）；NIOCIS 措辞含糊。
+1. **成本=纯货币/算力/能耗、延迟独立轴的「干净三维」**：ConsRoute（计算量+端到端 ms）、HybridInfer（USD+ms）、ProgRouter（能耗 J+执行时间 s）、MSAO（FLOPs+内存+ms）、PACE（token/$ 约束+PTFR 目标）、MASA（token/$ 成本+式 14 延迟，三轴显式分离）、ADAPT（能耗 mWh+延迟 ms 并列）、Timeout-Cascades（GPU-hours 成本+wall-clock 延迟独立第三轴）；另有 MoA 以 tflops 作延迟代理（方法为多模型聚合，非路由）。
+2. **latency-aware「延迟=目标/效率轴」而非成本成分**：RouterWorld（效率=延迟、无货币，端端口径原生）、PACE（PTFR 主目标、token/$ 约束）、Timeout-Cascades（timeout 作 cost–latency knob、RQ5 单报 wall-clock）——口径表如实标「A 独立轴（第一性目标/效率轴）」，不得记作「并入成本」。
+3. **成本含延迟、非干净分离**：Unified AI Gateway（含 RTT/传输时延）、Self-REF（"GPU hours and latency"）、Floe（训练侧通信+计算延迟）、UCCI（成本=H100 延迟）、Signed-Rescue（成本按实测 latency 换算）、Feasibility-Condition（κ 折叠延迟）、CascadeLedger（声明式延迟分量 accounting ms 计入 declared cost）。Hera §6.2、NIOCIS、CascadeRec §2(3) 措辞含糊需标注。
 4. **端端=质量-延迟**：RouterWorld 是首个原生质量×延迟 2D、无货币成本的端端基准；ConsRoute/HybridInfer/PACE/MSAO 等端边云 3D 去掉成本轴可退化出端端 2D。除此之外无专门端端设备路由论文。
-5. **CarbonRouter 成本=碳排放（gCO2e，碳强度 CI×能耗 E）**，是「质量-碳-延迟」多维而非货币成本；延迟=TTFT 仅 prefill 计算侧估算（非端到端）。
-6. **其余云端/级联/agent 多步/工业论文（70+ 篇）成本=货币/算力/能耗/通信（不含延迟）、延迟缺失或仅报告**，只能作「质量-成本」二维基线；两条前沿都需在 device-router-bench 补测延迟。
-7. 代码可跑/有官方仓库：Pro-Router、RouteLLM、RouteWeaver、GraphPlanner、BABR、CodeRouteBench、LLMRouterBench、TwinRouterBench、BudgetMem、Degenerate-Converge（均「官方/可运行」待实测）；其余无公开代码或待核实。
+5. **碳成本（碳排放 gCO2e，非货币）**：CarbonRouter（碳强度 CI×能耗 E，延迟=TTFT 独立成轴）与 Carbon-Aware-Multi-Tier（碳强度×能耗+embodied，延迟缺失）——都是「质量-碳」口径而非货币成本，需在 device-router-bench 单独建碳/能耗轴。
+6. **其余云端/级联/agent 多步/工业论文（90+ 篇）成本=货币/算力/能耗/通信（不含延迟）、延迟缺失或仅报告**，只能作「质量-成本」二维基线；两条前沿都需在 device-router-bench 补测延迟。
+7. 代码可跑/有官方仓库：Pro-Router、RouteLLM、RouteWeaver、GraphPlanner、BABR、CodeRouteBench、LLMRouterBench、TwinRouterBench、BudgetMem、Degenerate-Converge、CascadeRec、Delegent、MapFlow、Routing-Auctions、VidRouteBench、Contention-Leakage（官方/复现包）；其余无公开代码或待核实。
 
 > 完整逐篇成本实质 + 是否含延迟 + 延迟三选一总表见 `成本延迟口径辨析.md`。
 
