@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hera"
+version = "0.1.0"
+description = "Hera (arXiv 2605.24598): step-level device-cloud routing reference implementation (offline, pure Python + numpy)"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.21"]
+
+[tool.setuptools]
+packages = ["hera"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
