@@ -53,3 +53,21 @@ scripts/        arxiv_search.py / verify_seed_ids.py（可复现）
 data/           原始检索结果 + 种子核实结果
 raw/            原始论文全文 dump（成本-延迟口径逐字复核依据）
 ```
+
+## 6. 已实现的基线（`implementations/`，2026-12-21）
+
+按 `SELECTION.md` 的 P0 选型，由 dsh-superagent 实现、lead 验收合并（每个目录自带 pytest 与 README fidelity 边界）。
+
+| 目录 | 算法 | arXiv | pytest |
+|---|---|---|---|
+| `adp-ht` | ADP-HT | 2611.05835 | 25 passed |
+| `babr` | BABR | 2612.02027 | 42 passed |
+| `consroute` | ConsRoute | 2603.21237 | 18 passed |
+| `hera` | Hera | 2605.24598 | 40 passed |
+| `hybrid-llm` | Hybrid-LLM | 2404.14618 | 20 passed |
+| `pace` | PACE | 2609.10372 | 33 passed |
+| `routerdc` | RouterDC | 2409.19886 | 19 passed |
+| `routeweaver` | RouteWeaver | 2610.19705 | 33 passed |
+
+> RouteLLM（2406.18665）由 baseline-repos 侧接入官方库实现（`implementations/routellm`），本仓不重复实现。
+> 各实现为离线参考实现：按工单要求以可注入接口 + 合成数据降级，fidelity 边界见各目录 README。
