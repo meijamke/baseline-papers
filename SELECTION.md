@@ -91,3 +91,8 @@
 | 7 | PACE（2609.10372） | [#48](https://github.com/meijamke/baseline-papers/issues/48) |
 | 8 | ConsRoute（2603.21237） | [#49](https://github.com/meijamke/baseline-papers/issues/49) |
 | 9 | BABR（2612.02027） | [#50](https://github.com/meijamke/baseline-papers/issues/50) |
+
+## 七、lead 去重决定（2026-12-21）
+
+- **RouteLLM（#42）** 与 `meijamke/baseline-repos#6`（官方库 lm-sys/RouteLLM）重复 → 由 baseline-repos 侧接入官方实现，本仓 #42 关闭，不重复实现。
+- 本仓实际触发的 P0 实现工单：#43~#50（8 个：RouterDC / Hybrid-LLM / ADP-HT / Hera / RouteWeaver / PACE / ConsRoute / BABR）。
