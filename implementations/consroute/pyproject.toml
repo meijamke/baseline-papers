@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "consroute"
+version = "0.1.0"
+description = "ConsRoute: Consistency-Aware Adaptive Query Routing for Cloud-Edge-Device LLMs (arXiv 2603.21237) — reference implementation"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["consroute*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

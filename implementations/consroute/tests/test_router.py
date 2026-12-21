@@ -1,0 +1,81 @@
+"""Tier selection: the router maps ``(score, tau1, tau2)`` to an endpoint."""
+
+from consroute.encoder import HiddenStateRepresenter
+from consroute.objective import route_tier
+from consroute.router import ConsRouteRouter, _ClusterModel
+from consroute.simulator import default_endpoints, generate_samples
+from consroute.types import TIER_ORDER, Observation
+
+
+class _FixedPredictor:
+    def __init__(self, score):
+        self.score = score
+        self._fitted = True
+
+    def predict(self, rep):
+        return self.score
+
+    def predict_many(self, reps):
+        return [self.score] * len(reps)
+
+
+def _stub_router(tau1, tau2, score):
+    endpoints = default_endpoints()
+    r = ConsRouteRouter(endpoints, n_clusters=1, seed=0)
+    r.representer = HiddenStateRepresenter(1)
+    r.predictor = _FixedPredictor(score)
+    r._clusters = [_ClusterModel(centroid=(0.0,), tau1=tau1, tau2=tau2)]
+    r._fitted = True
+    return r
+
+
+def test_tier_selection_device_edge_cloud():
+    obs = Observation(query="q", representation=[0.0])
+    assert _stub_router(0.3, 0.7, 0.9).route(obs).tier == "device"
+    assert _stub_router(0.3, 0.7, 0.5).route(obs).tier == "edge"
+    assert _stub_router(0.3, 0.7, 0.1).route(obs).tier == "cloud"
+
+
+def test_route_returns_matching_endpoint():
+    eps = default_endpoints()
+    obs = Observation(query="q", representation=[0.0])
+    dec = _stub_router(0.3, 0.7, 0.9).route(obs)
+    assert dec.endpoint is not None
+    assert dec.endpoint.tier == dec.tier
+    assert dec.endpoint.name in {e.name for e in eps}
+
+
+def test_fitted_router_routes_all_samples_to_known_endpoints():
+    eps = default_endpoints()
+    samples = generate_samples(eps, 300, dim=8, seed=7)
+    router = ConsRouteRouter(eps, n_clusters=3, seed=7).fit(samples)
+    observations = [
+        Observation(query=str(i), representation=s.representation)
+        for i, s in enumerate(samples)
+    ]
+    names = {e.name for e in eps}
+    for dec in router.route_batch(observations):
+        assert dec.endpoint.name in names
+        assert dec.tier in TIER_ORDER
+        assert dec.endpoint.tier == dec.tier
+
+
+def test_route_is_consistent_with_branch_function():
+    eps = default_endpoints()
+    samples = generate_samples(eps, 200, dim=8, seed=11)
+    router = ConsRouteRouter(eps, n_clusters=3, seed=11).fit(samples)
+    for i, s in enumerate(samples):
+        obs = Observation(query=str(i), representation=s.representation)
+        dec = router.route(obs)
+        assert dec.tier == route_tier(dec.consistency, dec.thresholds[0], dec.thresholds[1])
+        assert dec.thresholds[0] <= dec.thresholds[1]
+
+
+def test_route_requires_fit():
+    eps = default_endpoints()
+    r = ConsRouteRouter(eps, n_clusters=1, seed=0)
+    try:
+        r.route(Observation(query="q", representation=[0.0]))
+    except RuntimeError:
+        return
+    raise AssertionError("route() before fit() should raise RuntimeError")
