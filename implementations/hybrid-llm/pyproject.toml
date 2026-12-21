@@ -1,0 +1,10 @@
+[project]
+name = "hybrid-llm-router"
+version = "0.1.0"
+description = "Offline reference implementation of Hybrid LLM (arXiv 2404.14618) query routing"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
