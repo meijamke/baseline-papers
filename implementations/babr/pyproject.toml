@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "babr"
+version = "0.1.0"
+description = "BABR: Boundary-Adaptive Bellman Routing for multi-stage LLM routing with finite-sample guarantees (arXiv 2612.02027) — reference implementation"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy"]
+
+[tool.setuptools.packages.find]
+include = ["babr*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
