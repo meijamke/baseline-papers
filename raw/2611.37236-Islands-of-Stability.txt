@@ -1,0 +1,668 @@
+\DTMsavedate
+date2021-07-21
+Islands of Stability: Tractable Lattice Structures for No-Regret Learning of Super-Stable Matchings
+Larkin W. Liu
+††thanks: Corresponding author email: larkin@riebaki.com
+Affiliation: Technische Universität München
+Affiliation: Riebaki AI
+Zilong Wang
+Affiliation: Shanghai Jiao Tong University
+Jalal Etesami
+Affiliation: Technische Universität München
+Shuai Li
+Affiliation: Shanghai Jiao Tong University
+Abstract
+The stable matching problem has long served as a foundational model for two-sided market design, yet classical solutions assume that complete preference orderings are known in advance. We study an online version of this setting, motivated by the challenges of learning a stable matching in a repeated game—specifically as it relates to super stability and efficient learning under partial information. Our model is designed to operate directly on pairwise comparative feedback, making it practical in settings where agents observe only comparative outcomes. This forms a more natural representation of preference elicitation, obviating the need to assign ordinal scores to represent ordinal preferences using numerical scores (common in previous work). Operating on direct pairwise feedback, we first present a learning algorithm,
+1 Introduction
+How can a two-sided market learn a stable matching from a multitude of potential solutions when neither side knows its own preferences and the only available feedback is the outcome of a noisy comparison between two alternatives? One classical answer, built on the competing-bandits formulation [24], couples preference learning across agents through competition for partners; subsequent work has extended the programme to decentralized markets [25], two-sided learning [32], many-to-one structures [17], and sharper regret analysis [18, 22]. This line of work, however, assumes each agent observes an absolute stochastic reward for every potential partner. In many modern systems — routing queries among large language models, matching users to services, assigning tasks to workers — such a scalar is never observed. What is observed is comparative: this model answered better than that one, this worker was preferred to that one. Noisy pairwise comparisons of this kind are the currency of duelling bandits and pure-exploration rank identification [30, 5, 6], and most recently of matching markets with relative feedback [19], which identifies the player-optimal stable matching with sample complexity governed by the smallest gap among all comparisons needed to recover the full ranking. Across all of these formulations one assumption persists: the learner must resolve every agent’s complete ranking before a stable matching can be certified.
+The assumption is expensive, and it is also unnecessary. Resolving a pairwise comparison to high confidence costs samples inversely proportional to its preference gap, so recovering a complete ranking is bottlenecked by the single hardest comparison in the market — even when that comparison is irrelevant to the matching ultimately chosen. Combinatorial work has long exploited this slack. The theory of stable marriage with incomplete information defines weak, strong, and super-stability for partially specified preferences [15], and possible and certain stability refine partial orderings into strict preferences [3, 2]. Preference elicitation shows that a stable matching can often be determined without eliciting every agent’s full ranking [8], and matchings robust to preference perturbations remain stable across entire families of profiles [27, 11]. The statistical translation is direct: if the observations induce a set of rankings that contains the true ranking with high probability, and a candidate matching is stable under every ranking in that set, then the matching is stable with high probability. A purely deterministic check of robust stability thereby becomes a sound statistical stopping rule, and the learning goal shifts from resolving complete rankings to resolving the sufficient partial rankings that certify a stable outcome.
+This paper develops that observation into an online learning framework for two-sided matching under pairwise uncertainty. The learner maintains the uncertainty explicitly as a partial ordering, resolves comparisons adaptively, and stops as soon as the induced lattice of candidate stable matchings certifies a single outcome — without requiring any agent’s full ranking. The framework is naturally suited to AI systems that route queries among multiple large language models, where preferences over models are learned from noisy pairwise comparisons or user context feedback [14, 23]. Fully ranking every model for every query type is costly; focusing on the comparisons needed to certify a stable assignment lets the system stop exploring earlier with high-probability guarantees, while ensuring no user context or model has a clear incentive to switch.
+Literature Comparison:
+Table 1 summarizes the closest neighbouring research directions. The final row describes a target research formulation suggested by their intersection, rather than an established result.
+Table 1 shows that while each dimension has been studied in isolation, no online stable matching work combines relative feedback, explicit partial preferences, and stable structures to achieve stability certification with selective sampling. Relative (Plackett–Luce) feedback is not new: Kong et al. [19] use it on proposer subsets, resolving each arm’s top choice along the Gale–Shapley path (OGS). Our contribution is the learning problem and its certificate, not the feedback model: we learn both sides, choose comparison pairs adaptively, and certify any stable matching as super-stable while comparisons remain unresolved, with corresponding sample-complexity guarantees. Our algorithmic contributions in this work to the online stable matching literature are primarily:
+2 Preliminaries
+Stability & Matching:
+Let
+Definition 2.1 (Partial Orderings & Bipartite Ranking Topology).
+A bipartite partial ordering on bipartite ranking topology 1)
+Definition 2.2 (Matching).
+A matching is a bijection I) For every II) For every III) For every
+Remark 2.1 (Uneven Matching).
+In practice
+Stability:
+The notion of stability captures the absence of mutually beneficial deviations. A pair of agents who are not matched to each other forms a blocking pair if they would both prefer to be together over their current assignments.
+Definition 2.3 (Blocking Pair).
+Given a matching blocking pair if: I)
+Definition 2.4 (Stable Matching).
+denotes a set of stable matchings. stable if there exists no blocking pairs. Equivalently, for every
+Existence of Stable Matchings:
+A fundamental result due to [9] is that a stable matching always exists in any bipartite set of agents. The proof is constructive and given by the Gale-Shapley algorithm, also known as deferred acceptance. In the version where agents in 5 finds at least one stable matching which happens to be the proposer optimal, receiver pessimal stable matching. The algorithm terminates after at most 11
+1
+In our case we may be left with . Moreover, it yields the matching that is optimal for the proposing side: each agent in
+2.1 Matchings on Partial Orderings
+We denote by  textitbipartite ranking topology
+Definition 2.5 (Super-Stability).
+A pair super-blocking pair if super-stable if no super-blocking pairs exist.
+Super-stability (Def. 2.5) is the strongest of these notions: a matching remains stable under every refinement of the ties into strict orders. For any bipartite partially ordered instance [15] provided a polynomial-time algorithm that either finds such an
+Weak & Strong Stability:
+In the domain of bipartite partial orderings, finer concepts of stability emerge. Weak stability permits blocking only when both agents strictly gain, ensuring existence via tie-breaking but allowing indifference-based blocks; strong stability forbids any pair where at least one strictly benefits and the other does not lose, yielding a distributive lattice when existent. Together with super-stability, these notions form the strict hierarchy super-stability 2.5) guarantees stability under the broadest interpretation of indifference. By contrast, strong stability requires stability for some refinement of a partial ordering, while weak stability may fail for refinements that resolve ties unfavourably.
+3 Structural Properties & Algorithms
+With respect to super-stability (Def. 2.5), some restricted preference models can allow for complex stable matching structures. More broadly, super-stability is closely related to lattice structure. Robust stable matchings, which remain stable across nearby instances, are known to form well-behaved structures under certain conditions, with sharp thresholds where this structure breaks down [7, 11, 27].
+Definitions and Notation:
+To combat the combinatorial complexity of exploring the full space of two-sided preference orderings, we introduce a computational budget partition functions
+For each agent we let partial ordering of
+Preference Configurations & Partition Function
+The partition function 1,
+A preference configuration
+(1)
+where
+Rotational Exploration and Lattice Construction:
+Applying Gale–Shapley to a fully-resolved configuration [12], where
+Intersection of Lattices and Islands
+Within centroidal lattice matching, island, A.1; Algorithm 6 in §E). The key advantage: given any A.1 in §A.7). Thus
+Theorem 1.
+Super-Stability and the Single Island Rule: Given any bipartite ordering topology
+Proof.
+For any super-stable per Def. 2.5.
+∎
+3.1 Tractability of the Lattice Island Construction
+Eq. (1) shows that in the worst case a combinatorially large number of configurations leads to a combinatorially large number of candidate matchings. To control this growth, we impose a budget 4.3).
+Tractability via Optimal Partitioning:
+Although enumerating all orderings in 1), sufficient partitioning can control the problem: generating tractable sub-problems can reduce complexity more than the factorial explosion, while incrementally resolving preference certainty among one agent at a time sequentially controls combinatorial explosion. In the worst case, A.3, we demonstrate that complexity can be made tractable given a sufficient partition function (specifically Thm. 6, §A.3). As we introduce online learning in Sec. 4, the intuitive idea that sampling leads to partitions of
+4 Online Learning
+We extend optimisation under perfect information to a setting with parameter uncertainty, namely the parameters which govern agent preferences, [20, 18, 25], drawing enough samples so that an estimate
+Consequently, cut
+between consecutive agents 1).
+Although the size of the space of configurations grows exponentially with the number of agents, we can compute the
+Lemma 4.1.
+Size of the Bipartite Raking Topology  Given any any partition scheme A.2.)
+Sketch of Proof: The expression contains
+We present our initial baseline algorithm, 4.2). We further devise 4.3).
+Interaction Protocol:
+We now extend from optimisation under perfect information to parameter uncertainty, where both sides may not know their own preferences and must learn them while obtaining a stable matching. We adopt an explore-then-commit framework, drawing enough samples so that an estimate [20, 18, 25]. We adopt this framework with two extensions: we allow both sides to be uncertain, and we embed the Bradley–Terry pairwise comparison model directly into the online learning algorithm and its regret analysis. Works such as [18] hinge on observability of a utility function, but in matching a utility can typically only be compared via a measure over an outcome (e.g. from
+Feedback Mechanism:
+Building on [20, 18, 25], in our setting the bandit-feedback model is comparative rather than a real-valued reward. Instead of a sub-Gaussian reward
+At each round, a set of pairwise comparisons are determined by the system - constituting a matching,
+This preference over outcomes is governed by their internal preference parameters 4.1), we denote this as
+Definition of Regret:
+Our notion of regret applies the optimal benchmark of attaining any stable matching, expressed as,
+(2)
+Here, regret declares a maximum loss of any stable matching - which could be multiple thereof.
+Previous work in this area typically defines regret with respect to the
+single proposer-optimal, receiver-pessimal stable matching [20, 17]. In our setting, we need not adhere to any specific stable matching, we measure regret simply as whether or not a stable matching has been obtained, i.e. no regret occurs when
+Definition 4.1.
+Stopping Time: The stopping time
+4.1 The Bradley–Terry Model Model for Preference Relation
+The Bradley–Terry model is a probability model for
+paired comparisons [4]. It provides a principled framework for estimating the
+relative strengths or abilities of items (players, teams, products, etc.) based
+on observed pairwise contest outcomes. For a pair of items [29]. It follows that preference parameter gap,
+(3)
+and symmetrically for the B-side22
+2
+Often in literature, we can also express [29].. Because the two sides hold independent
+parameter vectors, the learning problem is genuinely two-sided: no side has
+access to the ground truth. The standard method to estimate Bradley Terry parameters via maximum liklihood estimation is presented in §C.2.
+Relation to Plackett–Luce.
+Under Assumption 4.1, 3) is its two-element case. Relative (Plackett–Luce) feedback in matching-market bandits is due to Kong et al. [19], whose subset rule reduces to Eq. (3) at
+Assumption 4.1.
+Bradley–Terry Parameter Normalisation. The parameters of each agent are normalised so that
+4.2 Pairwise Two-Sided Explore-then-Gale-Shapley Algorithm
+We now describe the Pairwise Two-Sided Explore-then-Gale–Shapley algorithm (2 in §B.2, and key empirical results in Fig. 5.
+Theorem 2.
+Regret. Pairwise Two-Sided Explore-then-Gale-Shapley Algorithm (
+with respect to the any stable matching is.
+(Proof is provided in §B.3.)
+4.3 Preference Resolution via Lattice Island Detection (
+global stability of a committed matching by verifying that all configurations compatible with the current uncertainty lead to a single lattice island. It improves on the sample complexity of B.4 along with full algorithmic details. Key empirical results are presented in Fig. 5.
+Targeted Round-Robin Sampling (RRT):
+Targeted Round-Robin (RRT) Sampling (see §7) rather than sampling every pair uniformly. Specifically, each round centers on a single agent
+Theorem 3.
+Regret and Stopping Dominance of
+Under the same preference–feedback model and confidence sequences as
+where
+Proof.
+shares the sampling rule of 1 that the shared centroidal matching
+4.4 LLM Routing Markets - A Modern Application of Online Stable Matching
+We provide a novel application for the stable matching framework within the context of LLM routing, specifically instantiated from the LLMRouterBench evaluation suite [21]. Here 4. Key empirical results are presented in Fig. 5, along with an extensive manifest of additional experiments and specifications can be found in §F.1.
+5 Conclusion
+We developed an online learning framework for two-sided stable matching via pairwise comparison. By representing uncertainty explicitly as a partial ordering — whose indifference classes form a partition into cells, with refinements being total orders on those cells — and exploiting the lattice–island structure of the induced stable matching space, we showed that a stable outcome can be certified without resolving every agent’s complete ranking: our algorithm
+AI Use Statement
+Generative AI tools were used to assist with manuscript editing, literature and citation checking, proof checking, and experimental design. AI-generated suggestions were independently reviewed and verified by the authors. All mathematical claims, proofs, algorithms, experiments, citations, and conclusions are the responsibility of the authors.
+References
+[1]
+A. Athanasopoulos and C. Dimitrakakis (2025)
+Learning equilibria in matching markets from bandit feedback.
+arXiv preprint arXiv:2506.03802.
+External Links: Link
+Cited by: Table 1.
+[2]
+H. Aziz, P. Biró, T. Fleiner, S. Gaspers, R. de Haan, N. Mattei, and B. Rastegari (2022)
+Stable matching with uncertain pairwise preferences.
+Theoretical Computer Science 909, pp. 1–11.
+External Links: Document
+Cited by: Table 1,
+§1.
+[3]
+H. Aziz, P. Biró, S. Gaspers, R. de Haan, N. Mattei, and B. Rastegari (2020)
+Stable matching with uncertain linear preferences.
+Algorithmica 82, pp. 1410–1433.
+External Links: Document
+Cited by: Table 1,
+§1.
+[4]
+R. A. Bradley and M. E. Terry (1952)
+Rank analysis of incomplete block designs: i. the method of paired comparisons.
+Biometrika 39 (3/4), pp. 324–345.
+Cited by: §4.1.
+[5]
+R. Busa-Fekete, B. Szörényi, and E. Hüllermeier (2014)
+PAC rank elicitation through adaptive sampling of stochastic pairwise preferences.
+In Proceedings of the Twenty-Eighth AAAI Conference on Artificial Intelligence,
+External Links: Document
+Cited by: §1.
+[6]
+W. Chen, Y. Du, L. Huang, and H. Zhao (2020)
+Combinatorial pure exploration for dueling bandit.
+In Proceedings of the 37th International Conference on Machine Learning,
+Proceedings of Machine Learning Research, Vol. 119, pp. 1531–1541.
+Cited by: §1.
+[7]
+C. T. Cheng and W. Rosenbaum (2023)
+Stable matchings with restricted preferences: structure and complexity.
+ACM Transactions on Economics and Computation 10 (3), pp. 1–45.
+Cited by: §3.
+[8]
+J. Drummond and C. Boutilier (2014)
+Preference elicitation and interview minimization in stable matchings.
+In Proceedings of the Twenty-Eighth AAAI Conference on Artificial Intelligence,
+pp. 645–653.
+External Links: Document
+Cited by: Table 1,
+§1.
+[9]
+D. Gale and L. S. Shapley (1962)
+College admissions and the stability of marriage.
+The American Mathematical Monthly 69 (1), pp. 9–15.
+External Links: Document
+Cited by: §2,
+Algorithm 5.
+[10]
+R. R. Gangam, T. Mai, N. Raju, and V. V. Vazirani (2026)
+Robust stable matchings: dealing with changes in preferences.
+arXiv preprint arXiv:2601.07959.
+Cited by: Table 1.
+[11]
+R. R. Gangam, T. Mai, N. Raju, and V. V. Vazirani (2026)
+Robust stable matchings: dealing with changes in preferences.
+arXiv preprint arXiv:2601.07959.
+Cited by: §1,
+§3.
+[12]
+D. Gusfield (1988)
+The structure of the stable roommate problem: efficient representation and enumeration of all stable assignments.
+SIAM Journal on Computing 17 (4), pp. 742–769.
+External Links: ISSN 0097-5397,
+Document
+Cited by: §3.
+[13]
+H. Hosseini, S. Roy, and D. Zhang (2024)
+Putting Gale & Shapley to work: guaranteeing stability through learning.
+In Advances in Neural Information Processing Systems,
+Vol. 37.
+Cited by: Table 1.
+[14]
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay (2024)
+RouterBench: a benchmark for multi-LLM routing system.
+arXiv preprint arXiv:2403.12031.
+Cited by: §1.
+[15]
+R. W. Irving (1994)
+Stable marriage and indifference.
+Discrete Applied Mathematics 48 (3), pp. 261–272.
+External Links: Document,
+MathReview Entry
+Cited by: §1,
+§2.1.
+[16]
+F. Kong and S. Li (2023)
+Player-optimal stable regret for bandit learning in matching markets.
+In Proceedings of the 2023 Annual ACM-SIAM Symposium on Discrete Algorithms,
+pp. 1512–1522.
+External Links: Document
+Cited by: Table 1.
+[17]
+F. Kong and S. Li (2024)
+Improved bandits in many-to-one matching markets with incentive compatibility.
+In Proceedings of the Thirty-Eighth AAAI Conference on Artificial Intelligence,
+Vol. 38, pp. 13256–13264.
+Cited by: §1,
+§4.
+[18]
+F. Kong, Z. Wang, and S. Li (2024)
+Improved analysis for bandit learning in matching markets.
+In Advances in Neural Information Processing Systems,
+External Links: Link
+Cited by: Table 1,
+§1,
+§4,
+§4,
+§4.
+[19]
+F. Kong, X. Zhang, X. Huang, L. Zhang, and S. Li (2026)
+Bandit learning in matching markets with relative feedback.
+Theoretical Computer Science 1071, pp. 115846.
+External Links: Document
+Cited by: §1,
+§1,
+Table 1,
+§1,
+§4.1.
+[20]
+F. Kong and S. Li (2023)
+Bandit learning in many-to-one matching markets.
+In International Conference on Machine Learning,
+External Links: Link
+Cited by: §4,
+§4,
+§4,
+§4.
+[21]
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, Z. Wang, and S. Hu (2026)
+LLMRouterBench: a massive benchmark and unified framework for llm routing.
+arXiv preprint arXiv:2601.07206.
+Cited by: §F.1,
+§F.2,
+§4.4.
+[22]
+S. Li, Z. Wang, and F. Kong (2025)
+A survey on bandit learning in matching markets.
+In Proceedings of the Thirty-Fourth International Joint Conference on Artificial Intelligence,
+pp. 10546–10554.
+External Links: Document
+Cited by: §1.
+[23]
+L. Liu and J. Etesami (2026)
+Online mixture of experts: no-regret learning for optimal collective decision-making.
+Advances in Neural Information Processing Systems 38, pp. 166827–166873.
+Cited by: §1.
+[24]
+L. T. Liu, H. Mania, and M. I. Jordan (2020)
+Competing bandits in matching markets.
+In Proceedings of the Twenty Third International Conference on Artificial Intelligence and Statistics,
+Proceedings of Machine Learning Research, Vol. 108, pp. 1618–1628.
+Cited by: Table 1,
+§1.
+[25]
+L. T. Liu, F. Ruan, H. Mania, and M. I. Jordan (2021)
+Bandit learning in decentralized matching markets.
+In International Conference on Learning Representations,
+External Links: Link
+Cited by: Table 1,
+§1,
+§4,
+§4,
+§4.
+[26]
+T. Mai and V. V. Vazirani (2018)
+Finding stable matchings that are robust to errors in the input.
+In 26th Annual European Symposium on Algorithms,
+Leibniz International Proceedings in Informatics.
+External Links: Document
+Cited by: Table 1.
+[27]
+T. Mai and V. V. Vazirani (2018)
+Finding stable matchings that are robust to errors in the input.
+arXiv preprint arXiv:1804.00553.
+Cited by: §1,
+§3.
+[28]
+A. Mirfakhar, X. Wang, M. Xu, H. Beyhaghi, and M. Hajiesmaili (2026)
+Bandit learning in matching markets with interviews.
+arXiv preprint arXiv:2602.12224.
+External Links: Link
+Cited by: Table 1.
+[29]
+G. Simons and Y. Yao (1999)
+Asymptotics when the number of parameters tends to infinity in the bradley-terry model for paired comparisons.
+The Annals of Statistics 27 (3), pp. 1041–1060.
+External Links: Document,
+Link
+Cited by: §C.1,
+§C.1,
+§C.3,
+§C.3,
+§C.3,
+§C.3,
+§4.1,
+footnote 2.
+[30]
+Y. Sui, M. Zoghi, K. Hofmann, and Y. Yue (2018)
+Advancements in dueling bandits.
+In Proceedings of the Twenty-Seventh International Joint Conference on Artificial Intelligence,
+pp. 5502–5510.
+External Links: Document
+Cited by: §1.
+[31]
+E. Zermelo (1929)
+Die berechnung der turnier-ergebnisse als ein maximumproblem der wahrscheinlichkeitsrechnung.
+Mathematische Zeitschrift 29, pp. 436–460.
+External Links: Document,
+Link
+Cited by: §C.2.
+[32]
+Y. Zhang and Z. Fang (2024)
+Decentralized two-sided bandit learning in matching market.
+In The 40th Conference on Uncertainty in Artificial Intelligence,
+External Links: Link
+Cited by: Table 1,
+§1.
+Appendix A Algorithmic Theory
+A.1 Size of the Bipartite Ranking Topology
+Size of the Bipartite Raking Topology  Given any any partition scheme
+A.2 Proof of Lemma 4.1
+Proof.
+The number of unique configurations (refinements) over 1) is presented again,
+(4)
+Let the input size be
+For each factor
+multiplications total. Multiplying the
+which is polynomial in
+A.3 Tractability & Optimal Partitions
+Optimal Partitioning (Cuts):
+Let 4 argues that the optimal partition is the one where there is an equal (or near-equal) number of agents in each partition.
+Theorem 4.
+Budget-Cut Tradeoff:
+Let
+where A.4.)
+Sketch of Proof: The proof reduces the problem to minimizing over the allowable number of subsets
+Theorem 5.
+Non-existence of Bounded Cut-Tradeoff Constant: Let
+Consequently, no such trade-off constant A.6.)
+Sketch of Proof: The proof assumes such
+Theorem 5 demonstrates that generating the lattice set slicewise polynomial tractability.
+Definition A.1.
+Slicewise Polynomial (XP) Tractability: A parametrized problem is in the class of Slicewise Polynomial (
+(5)
+where
+Theorem 6.
+XP Tractability of  Given a free arbitrary selection of cuts, A.5)
+Sketch of Proof: The partition function
+A.4 Proof of Theorem 4
+Budget-Cut Tradeoff:
+Let
+where
+Proof.
+We prove the theorem in several steps.
+Reduction to Fixed Number of Subsets
+Let D.2, for any
+where
+Now, a constraint of at most
+Let
+Monotonicity of
+We claim that
+To prove this, take the balanced partition achieving
+By the convexity of the factorial function, for any
+with equality only when
+Thus
+Optimality of Using All Available Cuts
+Since
+Therefore, the optimal strategy is to use exactly
+Derivation of the Explicit Formula
+Let D.2, the minimal cost for exactly
+where
+Substituting
+with
+∎
+A.5 Proof of Theorem 6
+XP Tractability of  Given a free arbitrary selection of cuts,
+Proof.
+We establish that
+Design Choice of the Cut Budget:
+The partition function
+(6)
+for some 4, the optimal budget under this choice is
+(7)
+where
+Collapse of the Inner Problem:
+For
+(8)
+for some constant
+(9)
+which is polynomial in
+Tightening
+The outer problem—enumerating all configurations in
+Crucially, the design choice
+Sequential Agent Addition with Bounded Complexity:
+Consider a sequential method starting with
+(10)
+Island Construction is Polynomial:
+By Lemma A.1, given the set of lattices
+(11)
+where
+Combining the Bounds:
+The total complexity of
+(12)
+for some constant
+Super-Stability from a Single Island:
+If the algorithm yields a single island, i.e., 1 all lattices in
+Therefore, under the specific design choice
+∎
+A.6 Proof of Theorem 5
+Non-existence of Bounded Cut-Tradeoff Constant: Let
+Consequently, no such trade-off constant
+Proof.
+Assume such 4). Then,
+Taking logarithms,
+Thus
+for some constant
+Now
+which cannot be
+contradicting
+∎
+A.7 Finding the Intersection(s) of Lattice Islands
+Lemma A.1.
+Finding the Intersection(s) of Lattice Islands in Polynomial Time: Given a family of A.8. )
+Sketch of Proof: The proof is constructive. First,
+build an inverted index
+A.8 Proof of Lemma A.1
+Finding the Intersection(s) of Lattice Islands in Polynomial Time: Given a family of
+Proof.
+We prove the lemma by giving a constructive algorithm with
+three polynomial-time steps.
+Inverted Index & Intersecting Vertices:
+Initialize a hash map
+Island Construction:
+Build an undirected graph
+Complexity Analysis:
+Let
+which is polynomial in the input size. Using a disjoint set union (DSU), instead of adding edges explicitly, we union all
+sets in
+which is nearly linear.
+∎
+Appendix B Learning theory
+B.1 Definition of Breakage Event
+Definition B.1.
+Breakage Event: Given a confidence parameter breakage event at round
+where
+B.2
+B.3 Proof of Theorem 2
+Regret. Pairwise Two-Sided Explore-then-Gale-Shapley Algorithm (
+with respect to the any stable matching is.
+Proof.
+With the sample complexity results, we derive the regret bound, via the ETC until breakage, Br where,
+(13)
+This means that for all pairs, the estimated comparative advantage
+Let us define a failure event as
+Reg
+(14)
+(15)
+(16)
+(17)
+Regret Decomposition:
+At each time step the maximum instantaneous regret is exploration phase consists of round-robin exploration of all possible pair matching, and doubling the number of exploratory trials so long as breakage is not achieved. The second contribution to regret the risk of insufficient sample size, after drawing more the catastrophic failure, such that breakage Br has occurred, therefore obtaining high confidence estimates, but we’ve estimated them incorrectly, inducing catastrophic error - occurring with probability
+Reg
+(18)
+(19)
+(20)
+(21)
+Note 7, where the for any parameter
+(22)
+selecting 22), denoted as
+Therefore, assuming sufficiently large sample size
+(23)
+To combine the above additive terms into a single term, let
+Since
+Therefore,
+Accounting for the constant
+(24)
+∎
+B.4
+We now describe the Preference Resolution via Lattice Island
+Detection algorithm (global stability of a
+committed matching by verifying that all configurations compatible with
+the current uncertainty lead to a single lattice island. It improves on
+the sample complexity of 4.2) by
+certifying a matching at the level of refinements rather than at the
+level of individual pairs.
+Targeted Round-Robin (RRT) Sampling:
+Rather than sampling every pair
+Stopping Condition:
+We therefore introduce a stopping condition, where if
+Appendix C Statistical Theory
+C.1 Concentration Bound
+Let there be
+(25)
+Let
+(26)
+denote the total number of victories of object
+(27)
+and define the maximum merit ratio
+(28)
+For any fixed
+(29)
+Taking a union bound over all
+(30)
+(31)
+To obtain a finite-sample concentration bound with prescribed failure probability
+(32)
+Solving this equation gives
+(33)
+(34)
+and hence
+(35)
+Therefore,
+(36)
+Thus,
+(37)
+It remains to translate this concentration inequality for the sufficient statistics [29] Lemma 3 implies that, whenever,
+(38)
+one obtains a bound of the form,
+(39)
+where
+(40)
+In the asymptotic statement of [29], the radius is chosen as
+(41)
+which gives
+(42)
+For a prescribed confidence level
+(43)
+Therefore,
+(44)
+(45)
+(46)
+Hence,
+(47)
+C.2 Estimation of Bradley-Terry Preference Parameters
+Estimation:
+For a given agent
+(48)
+and the maximum-likelihood estimate 48) subject to the normalisation in
+Assumption 4.1. Symmetric expressions hold for each
+(49)
+where
+We employ the Bradley-Terry model, in which the probability that player
+Let
+The maximum likelihood estimators
+These equations are solved using Zermelo’s iterative method [31].
+After convergence, the estimates may be normalized (e.g., by setting
+C.3 A Sample Complexity Result for P2ETC-GS
+We ask the question of how many samples does it to require, such that with high probability [29] we have the result,
+(50)
+Where from [29]
+(51)
+Where,
+(52)
+The key idea is that we must draw a sufficient amount of samples for between any proposer C.1 for derivation of
+Theorem 7.
+Sample Complexity for GS: For
+where,
+Proof.
+For any agent
+The result is obtained from Hoeffding’s inequality together with a union bound. Thus for
+Setting the right-hand side equal to
+Hence,
+The proof of Lemma 3 from [29] is purely deterministic once the above event holds.
+Replacing the threshold
+by
+throughout the proof gives,
+where
+Exactly as in Lemma 3 [29],
+Therefore,
+Finally, to guarantee an estimation error at most
+which is equivalent to
+Specifically, for the gap
+since via Ass. 4.1
+Squaring both sides and rearranging yields
+which proves the claim, where
+∎
+Appendix D Auxilliary Lemmas and Corollaries
+Lemma D.1.
+For any integers
+Proof.
+Compute:
+Since
+Thus the difference is positive, proving the lemma.
+∎
+Lemma D.2.
+Balanced Partition Minimisation: For a fixed number of subsets
+is minimized if and only if the subset sizes differ by at most 1.
+Equivalently, if
+The minimum cost is
+Proof.
+Suppose a minimizer has two subsets of sizes D.1, moving one element from the larger to the smaller subset strictly decreases
+the total cost, contradicting minimality. Hence all sizes differ by at most 1.
+The unique integer solution to
+∎
+Lemma D.3.
+Fixed Parameter Polynomial Growth of  When cuts
+Proof.
+We choose
+For
+hence,
+Thus, the factorial argument is strictly less than
+For
+∎
+Appendix E Supplemental Algorithms
+Appendix F Empirical Study
+F.1 Experiments on Real LLM Routing Markets
+We instantiate the framework on real evaluation data and evaluate
+Environments:
+We use the LLMRouterBench evaluation suite [21] (20 models 4.1. Exact utility ties — which would produce coin-flip comparisons no algorithm can resolve — are removed by a probability floor of 2).
+Configuration:
+Both learners use Hoeffding confidence intervals and certified stopping. F. Each cell reports 10 seeds, horizon
+Results:
+Table 2 shows three findings. (i) Real markets are learnable to perfection. Across all four sizes, both algorithms recover the unique stable matching in every run: all 40 committed and final matchings equal (ii) Certification scales better than full resolution. At simultaneously, and only 3 of 10 seeds manage within the horizon, whereas (iii) Correctness is a hyperparameter, not luck. With the upstream constant
+F.2 Data Source and Market Construction
+Source:
+The environments are built from the LLMRouterBench evaluation suite [21]
+(20 models full aligned data (no train/test split — the
+online setting has a fixed ground truth).
+Market selection:
+From the full
+Preferences and oracle:
+Task-side utility is the mean score; model-side preference is the
+transpose of the same matrix (reciprocal structure). Exact ties within
+F.3 Feedback Model
+Probability floor (no-tie guarantee):
+Every win probability is clamped to

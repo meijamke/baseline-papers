@@ -1,0 +1,565 @@
+ADAPT: Adaptive Decision and Abstention with Pool-Size-Aware Thresholds for Service Routing
+Manile Srun *
+Muntasir Adnan
+Arslan Shaukat
+Carlos C. N. Kuhn
+Abstract
+Retrieval-based classifiers efficiently route queries to specialised services, but they typically select a candidate even when no suitable service exists.
+We introduce Adaptive Decision and Abstention with
+Pool-Size-Aware Thresholds for Service Routing (ADAPT), a lightweight routing architecture with an explicit fallback option that enables queries to abstain from specialist selection.
+ADAPT uses the separation between the highest relevance score and the candidate score distribution as routing confidence.
+Experiments across retrieval models and increasing numbers of services reveal a consistent empirical behaviour: the confidence distribution changes systematically with candidate-pool size
+keywordsquery routing; retrieval models; large language models; out-of-distribution detection; threshold calibration; multi-service systems
+††firstpage: 1††volume: 1††issue: 1††articlenumber: 0††year: 2026††copyright-year: 2026††address: 1  Open Source Institute, Faculty of Science and Technology, University of Canberra, Canberra, Australia.††corresponding: Correspondence: manile.srun@canberra.edu.au††reftitle: References
+1 Introduction
+Modern AI systems increasingly orchestrate collections of specialised models, tools, knowledge sources and external services rather than relying on a single general-purpose model
+Adnan et al. (2024); Su et al. (2025); Shen et al. (2023).
+Such architectures require a routing mechanism that maps each incoming query to the capability best suited to process it. This pattern appears in model routing, tool-augmented language models, multi-agent systems and modular AI architectures.
+In systems such as the Cognitive System of Machine Intelligent Computing (CoSMIC)  Adnan et al. (2024), for example, a query analyser sits between the user and heterogeneous specialist services such as a chess engine and a vector-database update service, and selects the capability that should process each request.
+This architectural pattern lets you add and update capabilities independently, but it also makes routing harder as the number and diversity of available specialists grow Sorathiya et al. (2026).
+A practical router must therefore select the appropriate specialist accurately, introduce little computational and latency overhead, remain effective as the candidate pool grows Ratnakar et al. (2026); Sorathiya et al. (2026), and accommodate new or updated specialists without requiring repeated retraining.
+Several routing strategies have been developed across related settings. Model-routing approaches select among candidate LLMs according to expected quality, cost, or task suitability, whereas capability-routing approaches select among heterogeneous specialised models, tools, or services. Researchers have used both generative models and learned routers for these decisions.
+For example, CoSMIC Adnan et al. (2024) uses an LLM-based query analyser, while RouteLLM Ong et al. (2025), HybridLLM Ding et al. (2024), RouterDC Chen et al. (2024a), FrugalGPT Chen et al. (2024b), AutoMix Aggarwal et al. (2024), MoDEM Simonds et al. (2024), ToolOrchestra Su et al. (2025) and LatentGate Ratnakar et al. (2026) rely on learned routing mechanisms.
+These approaches show the growing importance of routing, but generative routers add the cost of a full model call to every request, while learned routers must be retrained whenever specialists change.
+More recently, retrieval has emerged as a lightweight alternative for selecting tools or capabilities.
+They can be deployed without task-specific router training by matching a query against textual descriptions of the available capabilities, as in ToolRet Shi et al. (2025), Re-Invoke Chen et al. (2024), Tool-DE Lu et al. (2025), Tool-to-Agent Retrieval Lumer et al. (2025), mmRAG Xu et al. (2026) and Enrich-Retrieve-Rank Sorathiya et al. (2026).
+These studies indicate that retrieval can provide an efficient and extensible mechanism for reducing the search space of increasingly large capability collections.
+Nevertheless, retrieval alone is not yet a complete router.
+A retrieval model ranks candidates but does not decide whether any are appropriate, so it returns the highest-scoring specialist even for a query that falls outside every specialist’s capabilities.
+A practical router needs a fallback mechanism that sends such queries to a general service when the top specialist is not convincing enough, and this mechanism must stay reliable as specialists are added.
+How well such a router works also depends on the retrieval architecture, from bi-encoders Reimers and Gurevych (2019) and late-interaction models such as ColBERT Khattab and Zaharia (2020) to cross-encoders Nogueira and Cho (2019), which differ in accuracy and cost, and it remains unclear how these families compare with LLM routers.
+In this work, we introduce Adaptive Decision and Abstention with Pool-Size-Aware Thresholds for Service Routing (ADAPT), a lightweight retrieval-based routing architecture that extends a conventional classifier with an explicit fallback option.
+Rather than relying on the top specialist’s absolute score, ADAPT measures how far that score stands out from the median score of all specialists.
+This separation acts as a confidence signal, calibrated on off-topic queries alone, and queries with a gap that is too small fall back to the general service.
+Because specialists are represented by descriptions rather than fixed classifier outputs, we can add or update them without retraining the retrieval model.
+We evaluate ADAPT with bi-encoders, ColBERT models and cross-encoders against LLM routers, on two specialist domains and pools of up to 14 specialists.
+This work makes two contributions.
+•
+We identify an empirical property of retrieval-based routing.
+The confidence required to distinguish specialist and off-topic queries changes with the number of available specialists, because off-topic score separation grows with
+•
+We introduce ADAPT, in which the routing threshold is modelled as a function of
+Although we observe similar growth trends across retrieval architectures, we use this relationship as an empirical basis for adapting the routing threshold, without assuming that it generalises universally.
+The observed convergence after score normalisation suggests potentially model-agnostic scaling behaviour, whose statistical and theoretical foundations remain open to future investigation.
+2 Related Work
+Language model routing aims to select the most suitable model or service for a given query, balancing task performance, computational cost, and resource requirements.
+RouteLLM Ong et al. (2025), HybridLLM Ding et al. (2024) and RouterDC Chen et al. (2024a) train routers, where RouteLLM and HybridLLM send easy queries to a smaller model and RouterDC sends each query to the LLM expected to answer it best.
+FrugalGPT Chen et al. (2024b) and AutoMix Aggarwal et al. (2024) escalate to a larger model only when needed.
+Other methods route each request to a specialised model or service.
+MoDEM Simonds et al. (2024) fine-tunes a domain classifier, CoSMIC Adnan et al. (2024) uses an LLM-based query analyser, ToolOrchestra Su et al. (2025) trains a small orchestrator with reinforcement learning, and LatentGate Ratnakar et al. (2026) trains a lightweight classifier over a frozen language model.
+Retrieval models are widely used to select tools or capabilities for LLM agents.
+ToolRet Shi et al. (2025) compares keyword-based and semantic retrieval for selecting tools from large tool collections.
+Re-Invoke Chen et al. (2024) and Tool-DE Lu et al. (2025) improve retrieval by enriching tool descriptions.
+Tool-to-Agent Retrieval Lumer et al. (2025) selects agents using the capabilities of their tools, not only broad agent descriptions.
+mmRAG Xu et al. (2026) evaluates query routing across heterogeneous data sources, with a baseline that matches queries to dataset descriptions using dense embeddings.
+Enrich-Retrieve-Rank Sorathiya et al. (2026) shortlists capabilities with keyword-based and embedding-based retrieval, and an LLM then ranks them.
+Abstention lets a model decline to answer instead of risking an error, and it has long been studied for classification Chow (1957); El-Yaniv and Wiener (2010).
+It is closely related to detecting out-of-distribution inputs Liang et al. (2018) and prediction errors Hendrycks and Gimpel (2017).
+In retrieval, it has received little attention Gisserot-Boukhlef et al. (2024).
+Retrieval systems return a ranking even when the collection holds no relevant item, so a few recent works study when a system should abstain, either from the relevance scores alone, such as the maximum score or the gap between the top two scores Gisserot-Boukhlef et al. (2024), or with a classifier trained on in-domain and out-of-domain queries Triantafyllopoulos et al. (2026).
+Taken together, these works leave three gaps.
+Most routing studies compare learned and LLM-based routers, but not retrieval models of different architectures against LLM routers on identical queries, especially as the specialist pool grows.
+Additionally, retrieval-based capability selection typically assumes that a suitable capability exists, so it cannot send an off-topic request elsewhere.
+Current retrieval abstention methods are developed for a single ranker over a single knowledge base and do not consider how confidence behaves as the number of candidate specialists grows.
+We investigate this effect by comparing retrieval-based and LLM-based routers over specialist pools ranging from
+3 Methodology
+3.1 Problem formulation
+Let there be in-scope if it belongs to the topic of exactly one specialist, and off-topic if it belongs to none.
+For each query, let 3.2) exceeds a cutoff 3.3), and the general service otherwise:
+(1)
+3.2 Gap-based decision rule
+The decision rule is inspired by an observation on the scores, shown in
+Figure 1.
+For in-scope queries, the highest score lies well above the typical (median) score, whereas for off-topic queries the scores are generally similar, so the difference is small.
+We therefore define the gap of a query as the difference between its highest and its median score,
+(2)
+which measures how far the best specialist stands out from the other scores and helps to separate the two types of query.
+3.3 Empirical Pool-Size Scaling of the Abstention Threshold
+The router compares a query’s gap with a threshold 2).
+We model this dependence with the two-parameter function
+(3)
+where
+(4)
+so that, for 3.3.1).
+We do not use candidate-pool sizes above 3).
+3.3.1 Fitting the constants
+For each scoring model, we fit 3) on the 100 off-topic queries of the CLINC-OOS Larson et al. (2019) validation split, using the pool of 14 specialists from MMLU Hendrycks et al. (2021).
+Thus, for each calibration pool size 2)), take the 90th percentile of the 100 gaps (the choice of A), and average over all groups of the same size to get one cutoff per 2).
+All cutoffs are computed from the off-topic validation queries only, so no labelled in-scope data is needed, and the test queries play no part in the fit.
+To compare all 14 retrieval models on one axis, we rescale the measured cutoffs
+If the measured cutoffs follow Equation (3) exactly, the rescaled values equal 3 shows that all models lie close to this line.
+The cutoffs of all models therefore approximately follow a logarithmic shape over
+3.4 Use of AI Tools in Manuscript Preparation
+Generative AI tools (Claude Sonnet 5.5, Anthropic; GitHub Copilot with GPT-5.6, OpenAI) were used during manuscript preparation for two purposes.
+First, they assisted in drafting and refining explanatory text, including identifying inconsistencies between reported claims and their supporting data.
+Second, they assisted in debugging during implementation and with the plotting code used to prepare the figures.
+4 Experimental Setup
+All experiments ran on a machine with two NVIDIA A100 80GB (PCIe) GPUs.
+4.1 Dataset
+We use three datasets.
+MMLU Hendrycks et al. (2021) provides the specialists, and BANKING77 Casanueva et al. (2020) and CLINC-OOS Larson et al. (2019) provide the off-topic queries.
+MMLU consists of multiple-choice questions from 57 subjects.
+We treat each subject as a specialist.
+Its validation split is used to build the specialist descriptions (Section 4.2) and for the percentile analysis (Appendix A), and its test split is used for testing, with 100 queries per specialist.
+BANKING77 contains 13,083 customer-service queries from the banking domain annotated with 77 intents.
+CLINC-OOS has 23,700 queries, made up of 22,500 in-scope queries across 150 intents and 10 domains and 1,200 out-of-scope queries.
+We fit the threshold on 100 queries from the CLINC-OOS validation split (Section 3.3.1).
+For testing, we combine 150 queries from the BANKING77 test split and 150 queries from the CLINC-OOS test split into 300 off-topic queries.
+4.2 Constructing Specialists and Descriptions
+Each specialist is one MMLU subject.
+We test pool sizes 1 lists the specialists added at each size.
+Each specialist is represented by a short text description that the models use to choose it.
+We set up the descriptions from all questions in the MMLU validation split for each specialist (between 11 and 60 per specialist), which are not used for testing.
+We build the descriptions in three steps.
+(5)
+First, Qwen2.5-32B reads the subject’s validation questions and answer choices and extracts the concepts they test, giving a fine-grained list of 9 to 58 concepts depending on the number of validation questions.
+Second, the same model selects the 6 to 9 most representative concepts, reducing near-duplicates and giving each specialist a similar number of concepts.
+Third, Qwen3-32B writes a 40- to 60-word description from the core concepts and the full set of extracted concepts.
+All steps run with temperature 0 in Ollama Ollama (2026).
+For a quick setup of the descriptions, no model reviews another model’s output, and we use two different models to reduce self-confirmation by a single model.
+4.3 Routing Models
+We compare bi-encoders, ColBERT models and cross-encoders (Sentence
+Transformers Reimers and Gurevych (2019)) with LLM routers (Ollama Ollama (2026)).
+Bi-encoders. A bi-encoder embeds the query and each description separately and scores them by cosine similarity.
+We compute the description vectors once, so a query costs one encoder pass. We use bge-large-en-v1.5 Xiao et al. (2023), all-MiniLM-L6-v2 Wang et al. (2020); Reimers and Gurevych (2019), and Qwen3-Embedding at 0.6B, 4B and 8B Zhang et al. (2025).
+Cross-encoders. A cross-encoder reads the query and one description together in a single pass and outputs one relevance score.
+We use bge-reranker-v2-m3 Chen et al. (2024); Li et al. (2023), Qwen3-Reranker at 0.6B, 4B and 8B Zhang et al. (2025), and mxbai-rerank-large-v2 Li et al. (2025); Lee et al. (2025).
+ColBERT models. A ColBERT model Khattab and Zaharia (2020) keeps one vector for each token and not one for the whole text.
+Each query token is matched to its most similar description token, and these best matches are summed (MaxSim).
+Longer queries give larger sums, so we divide each score by Santhanam et al. (2022), mxbai-colbert-large-v1 Mixedbread (2024), Reason-ModernColBERT LightOn (2025) and LFM2-ColBERT-350M Liquid AI (2025).
+LLM routers. An LLM router receives the descriptions of all specialists and the query in one prompt (Appendix C).
+It answers with the name of one specialist, or with Grattafiori et al. (2024), Phi-4 14B Abdin et al. (2024), Qwen2.5 at 7B, 14B and 32B Qwen et al. (2024), and Qwen3 32B Yang et al. (2025), served with Ollama Ollama (2026).
+4.4 Metrics
+We report three numbers.
+Specialist recall is the percentage of specialist queries that the model sends to the correct specialist.
+A specialist query sent to another specialist or to the general service counts as a miss.
+General recall is the percentage of off-topic queries that the model sends to the general service.
+Accuracy is the percentage of all test queries that the model sends to the expected service.
+For the cost, we report the energy needed to route the test queries, measured with CodeCarbon CodeCarbon contributors (2024).
+4.5 Second Domain Setup
+To test the gate outside MMLU, we use MedMCQA Pal et al. (2022), a multiple-choice dataset of medical questions grouped by specialty.
+We use nine specialties as specialists: Radiology, Social & Preventive Medicine, Forensic Medicine, Ophthalmology, Microbiology, Gynaecology & Obstetrics, ENT, Skin and Dental.
+Their descriptions are built as in Section 4.2, and each specialty has 60 test questions.
+As with MMLU, we use pools of high school US history, abstract algebra, business ethics and marketing.
+We use 75 questions from each, so 300 general queries for every
+5 Results
+5.1 Can retrieval models route with a fallback mechanism?
+Table 2 shows two main things.
+First, retrieval models can provide competitive routing performance without generative inference in the evaluated settings.
+A model that only scores how well a query fits each description can route as well as an LLM when the pool is small, and stays competitive when the pool is large.
+For example, Qwen3-Reranker-4B, which has eight times fewer parameters than qwen2.5:32b, is more accurate at every without generating any text, which saves all output tokens.
+Second, a larger pool of services lowers the accuracy of every family, but not by the same amount.
+Taking one representative from each family, we observe that from
+5.2 How well are specialist and off-topic queries routed?
+Two things stand out in Figure 4.
+First, retrieval routers route off-topic queries reliably, even when the pool is large.
+At the two best cross-encoders reach the same zone as the best LLM, with four to eight times fewer parameters.
+At
+The other retrieval models fall outside this region because their specialist recall declines as
+5.3 What does routing cost?
+We examine 5 shows that ten of the 14 retrieval models are both faster and more energy-efficient than every LLM, and five of these ten are also more accurate than the two smallest LLMs.
+The most noticeable ones are Reason-ModernColBERT and Qwen3-Reranker-0.6B, which are more accurate than the two smallest LLMs, llama3.1:8b and qwen2.5:7b (about 72% and 70%, against 66% and 55%).
+They are also cheaper: Reason-ModernColBERT takes about 16 ms and 1.5 mWh per query and Qwen3-Reranker-0.6B about 41 ms and 4.4 mWh, against about 52 to 54 ms and 5 mWh for the two LLMs.
+Moreover, the most accurate retrieval models come close to the most accurate LLM at a fraction of its cost.
+Qwen3-Reranker-8B is about 4 points less accurate than qwen3:32b, but roughly 30 times faster and uses about 30 times less energy.
+Qwen3-Reranker-4B is about 5 points less accurate, but roughly 45 times faster and uses about 50 times less energy.
+In the middle of the range, mxbai-rerank-large-v2 is cheaper than phi4:14b, qwen2.5:14b and qwen2.5:32b (about 60 ms and 6 mWh, against 80 ms and 11 mWh, 95 ms and 10 mWh, and 150 ms and 16 mWh), but about 3 to 5 points less accurate.
+Figure 6 shows that the bi-encoder and ColBERT models grow only minimally with
+5.4 Does the gate work in a second domain?
+We applied the constants fitted on MMLU, without any refitting, to the MedMCQA setup described in Section 4.5.
+Based on Table 3, every retrieval model sends most general queries to the general service, with general recall of roughly 60–96% at 5.3).
+Specialist recall is relatively low for most models, including several LLMs, which is consistent with the overlap between medical specialties.
+Refitting the constants on MedMCQA changes the results only slightly for most models.
+Table 4 shows that, for four of the six models, specialist recall changes by at most about 4 points and general recall by at most about 7 points.
+Only two models shift more: bge-large-en-v1.5 becomes stricter and loses about 13 points of specialist recall, and Qwen3-Reranker-4B becomes more permissive and lets about 6 to 9 points more general queries through.
+6 Ablations
+6.1 Fixed versus
+We compare the fixed threshold: the 90th percentile of the off-topic validation gaps at 5 illustrates that a fixed threshold fails silently as specialists are added.
+At The
+It sacrifices 1 to 5 points of specialist recall to gain 28 to 40 points of general recall, is more accurate for every model at every
+7 Discussion
+The results indicate that reliable routing in modular AI systems is not solely a problem of identifying the most relevant specialist, but also of determining when no available specialist should be selected.
+This distinction becomes increasingly important as the specialist pool grows.
+While retrieval-based routing remains attractive because it avoids invoking multiple models to determine relevance, our experiments show that the statistical conditions under which the routing decision is made are not invariant to the number of available specialists.
+In particular, increasing “one specialist clearly matches” and “none of the specialists sufficiently matches” as the candidate pool expands.
+One alternative to a threshold is to describe the general service like a specialist and treat it as one more service, so that a query goes to the general service only when its description scores highest.
+This removes the threshold, but it asks a single description to cover everything the specialists do not, such as banking requests, travel and small talk.
+Such a description must be very broad, and it would have to be rewritten whenever the off-topic queries change.
+A threshold avoids this, because it only asks whether any specialist fits well enough, not what the off-topic queries are about.
+ADAPT can also be moved to a new domain with little effort.
+On MedMCQA, most models continued to reject the majority of off-topic queries using the constants fitted on MMLU, despite both the specialists and the off-topic queries originating from different sources.
+Where recalibration was required, it remained inexpensive, since the constants are estimated from off-topic queries alone and do not depend on labelled specialist queries.
+Deploying ADAPT in a new domain therefore requires only the specialist descriptions and a representative set of off-topic queries, with no additional model training.
+Figure 1 also suggests a scaling limit of the proposed approach.
+As
+8 Limitations and Future Work
+The main limitation is that we evaluated pools of up to 14 specialists on MMLU and 9 on MedMCQA.
+As 7 discusses this limit and how hierarchical routing could extend ADAPT to larger pools.
+Moreover, the constants do not always transfer to a new domain, since on MedMCQA most models could reuse the MMLU constants but a few needed refitting (Section 5.4).
+Additionally, we modelled the threshold as a function of C), the same for all six models, which asks for the service name only, without examples or reasoning.
+Other prompts may change their accuracy, although longer prompts would also make each query slower and more costly to route.
+In our next work, we will compare these functional forms, test ADAPT on much larger pools, study whether it can be applied to new domains without refitting, and implement and evaluate hierarchical routing in a real modular AI platform such as CoSMIC.
+9 Conclusions
+This paper examined whether retrieval models can act as practical service routers that either select an appropriate specialist or abstain to a general service when no suitable specialist exists, and found that they can, provided the abstention threshold grows with the number of specialists.
+The central observation is that off-topic queries behave differently as a system grows.
+Their gaps rise steadily with pool size.
+This movement is consistent across bi-encoders, ColBERT models and cross-encoders, and it follows
+Author Contributions
+Conceptualization, M.S. and M.A. and C.C.N.K.; methodology, M.S. and M.A. and C.C.N.K.; software, M.S. and M.A.; validation, M.S. and M.A. and A.S. and C.C.N.K.; formal analysis, M.S. and M.A.;
+investigation, M.S.; writing, M.S. and M.A. and A.S. and C.C.N.K.; supervision, C.C.N.K. All authors have read and agreed to the published version of the manuscript.
+Funding
+This work is funded under the agreement with the ACT Government, Future Jobs Fund – Open Source Institute (OpenSI) – R01553; and NetApp Technology Alliance Agreement with OpenSI – R01657.
+This research was supported by the Australian Government through the Department of Education’s National Industry PhD Program (project 36337).
+The views expressed herein are those of the authors and are not necessarily those of the Australian Government or the Department of Education.
+Data Availability Statement
+Our code will be made available upon publication.
+During the preparation of this manuscript, the authors used Claude Sonnet 5.5 and GitHub Copilot with GPT-5.6 for debugging, assisting in the preparation of figures and refining the draft text.
+The authors have reviewed and edited all AI-assisted output and take full responsibility for the content of this publication.
+Conflicts of Interest
+The authors declare no conflicts of interest.
+Appendix A Percentile Sensitivity Analysis
+We chose the percentile 6).
+A higher
+Appendix B Prompts for Description Construction
+B.1 Concept Extraction
+⬇
+You are analyzing validation questions from an academic subject.
+SUBJECT:
+{subject}
+VALIDATION QUESTIONS:
+{formatted_questions}
+TASK:
+Analyze all of the questions and answer choices above.
+Extract the domain knowledge concepts that the questions are testing.
+Use the answer choices only as context for understanding what knowledge
+the question tests. Do NOT treat every answer choice or named entity as
+a separate concept.
+For extracted_concepts:
+- Identify the specific domain knowledge concept, principle, structure,
+mechanism, theory, or process being tested by each question.
+- Prefer meaningful and reusable domain concepts over isolated entities,
+answer options, or question-specific wording.
+- Use the narrowest concept that accurately represents the knowledge
+being tested, while avoiding unnecessary details that apply only to
+one particular question.
+- Merge concepts only when they are true semantic near-duplicates and
+represent essentially the same knowledge.
+- Keep concepts separate when they represent genuinely different
+knowledge, even if they belong to the same broader topic.
+- Ensure the extracted concept set collectively covers the full
+validation set.
+- Multiple questions may map to the same concept when they genuinely
+test closely related knowledge.
+- Do NOT force one concept per question.
+- Exclude concepts that appear only as irrelevant distractor choices.
+- Do not simply copy answer choices.
+- Do not introduce concepts unsupported by the validation questions.
+- Do not broaden specific concepts into vague umbrella categories.
+- Use concise, natural-language noun phrases.
+- Do not use snake_case.
+- Do not answer the questions.
+- There is no required number of extracted concepts.
+Return ONLY valid JSON in this format:
+{{
+"subject": "{subject}",
+"extracted_concepts": []
+}}
+B.2 Core Concept Selection
+⬇
+You are constructing a semantic profile for an academic routing service.
+SUBJECT:
+{subject}
+EXTRACTED CONCEPTS:
+{concepts_text}
+TASK:
+Select the core concepts that best characterize the knowledge domain
+represented by this subject.
+For core_concepts:
+- Select 6-9 concepts when at least 6 valid concepts are available.
+- Select only from the extracted concepts provided above.
+- Do not introduce new concepts.
+- Prefer concepts that are central, specific, and representative of the
+subject’s knowledge domain.
+- Prefer concepts that are specific and characteristic of this subject,
+rather than concepts that could broadly describe many academic domains.
+- Avoid vague umbrella concepts.
+- Avoid redundant or near-duplicate concepts.
+- Select concepts from different important areas of the subject when possible.
+Avoid selecting several concepts that represent essentially the same subarea
+while excluding other clearly represented subareas.
+- Do not broaden concepts beyond their original meaning.
+- If fewer than 6 extracted concepts are available, retain all valid concepts.
+- There is no need to select 9 concepts if fewer concepts adequately
+represent the domain.
+Return ONLY valid JSON in this format:
+{{
+"subject": "{subject}",
+"core_concepts": []
+}}
+B.3 Specialist Description
+⬇
+You are constructing a semantic description for an academic specialist
+routing service.
+SUBJECT:
+{subject}
+CORE CONCEPTS:
+{core_text}
+FULL EXTRACTED CONCEPTS:
+{extracted_text}
+TASK:
+Create one concise semantic description of the academic knowledge covered
+by this specialist service.
+The core concepts represent the strongest anchors of the subject.
+The full extracted concepts provide broader coverage of the knowledge
+represented by the subject.
+For the description:
+- Use the core concepts as the primary anchors.
+- Use the full extracted concepts to preserve broader subject coverage.
+- Represent multiple important areas of the subject when supported by
+the concepts.
+- Summarize related concepts into meaningful domain areas rather than
+listing every concept individually.
+- Begin directly with the subject name or subject-specific knowledge.
+- Avoid generic boilerplate openings such as "This domain encompasses",
+"This service covers", or "The academic knowledge domain encompasses".
+- Prioritize domain-specific terminology over generic descriptive language.
+- Describe the academic knowledge domain rather than individual questions.
+- Use only information supported by the supplied concepts.
+- Do not introduce unsupported topics.
+- Do not mention validation questions, concept extraction, routing
+experiments, or benchmarking.
+- Do not use procedural wording such as "choose this service when".
+- Use concise, natural academic language.
+- Write between 40 and 60 words.
+Before returning the final description:
+- Refine the description for clarity, coherence, and semantic precision.
+- Remove unnecessary repetition and generic boilerplate language.
+- Ensure the wording is natural and academically appropriate.
+- Ensure the subject name is written naturally rather than in snake_case.
+- Check that the description represents both the core concepts and the
+broader extracted concepts.
+- Check that no unsupported concepts have been introduced.
+Return ONLY valid JSON in this format:
+{{
+"subject": "{subject}",
+"description": ""
+}}
+B.4 Example description of a specialist
+Abstract algebra focusing on group theory structures, including element and subgroup orders, Lagrange’s theorem, homomorphisms, normal subgroups, factor groups, and isomorphism theorems. Encompasses symmetric groups, permutation properties, integral domains, fields of quotients, and applications of Euler’s phi function in structural analyses.
+Appendix C Prompt for LLM Routers
+⬇
+You are a query router for a multi-service assistant system. You will be
+given a list of available specialist services with short descriptions,
+followed by a user query. Decide which single specialist service is best
+suited to handle that query, using only the descriptions provided below.
+Rules:
+- Match the query against the core intent of each specialist service
+description, not just surface keywords.
+- If more than one specialist service seems plausible, choose the one whose
+description is the more specific and direct match.
+- If the query does not match any of the listed specialist services,
+return -1.
+- For a fallback query, respond exactly ’service -1’.
+- Never assume a specialist service exists beyond those listed below.
+- Respond only in the exact form ’service $name’.
+- For a specialist query, $name must exactly match one of the listed
+specialist names.
+- Do not include any explanation or additional text.
+Specialist services:
+{active_services_joined}
+Query: "{query}"
+Which service should handle this query?
+References
+Adnan et al. (2024)
+Adnan, M.; Gamage, B.; Xu, Z.; Herath, D.; Kuhn, C.C.N.
+Unleashing Artificial Cognition: Integrating Multiple AI Systems.
+In Proceedings of the Australasian Conference on Information Systems (ACIS 2024) Proceedings, 2024, number 31.
+Su et al. (2025)
+Su, H.; Diao, S.; Lu, X.; Liu, M.; Xu, J.; Dong, X.; Fu, Y.; Belcak, P.; Ye, H.; Yin, H.; et al.
+ToolOrchestra: Elevating Intelligence via Efficient Model and Tool Orchestration, 2025, [2511.21689].
+https://doi.org/10.48550/arXiv.2511.21689.
+Shen et al. (2023)
+Shen, Y.; Song, K.; Tan, X.; Li, D.; Lu, W.; Zhuang, Y.
+HuggingGPT: Solving AI Tasks with ChatGPT and its Friends in Hugging Face.
+In Proceedings of the Advances in Neural Information Processing Systems; Oh, A.; Naumann, T.; Globerson, A.; Saenko, K.; Hardt, M.; Levine, S., Eds. Curran Associates, Inc., 2023, Vol. 36, pp. 38154–38180.
+https://doi.org/10.52202/075280-1657.
+Sorathiya et al. (2026)
+Sorathiya, N.; Zhang, D.; Akhbari, B.
+Enrich-Retrieve-Rank: Scaling Capability Discovery Beyond In-Context Routing, 2026, [2608.22695].
+Ratnakar et al. (2026)
+Ratnakar, S.; Talasila, A.; Doifode, V.K.
+LatentGate: Low-Latency Semantic Routing via Frozen-Backbone Probing of Small Language Models.
+In Proceedings of the Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 6: Industry Track); Li, Y.; Rehm, G.; Tu, M., Eds. Association for Computational Linguistics, 2026, pp. 2284–2294.
+https://doi.org/10.18653/v1/2026.acl-industry.153.
+Ong et al. (2025)
+Ong, I.; Almahairi, A.; Wu, V.; Chiang, W.L.; Wu, T.; Gonzalez, J.E.; Kadous, M.; Stoica, I.
+RouteLLM: Learning to Route LLMs from Preference Data.
+In Proceedings of the International Conference on Learning Representations; Yue, Y.; Garg, A.; Peng, N.; Sha, F.; Yu, R., Eds., 2025, Vol. 2025, pp. 34433–34448.
+Ding et al. (2024)
+Ding, D.; Mallick, A.; Wang, C.; Sim, R.; Mukherjee, S.; Rühle, V.; Lakshmanan, L.V.S.; Awadallah, A.H.
+Hybrid LLM: Cost-Efficient and Quality-Aware Query Routing.
+In Proceedings of the The Twelfth International Conference on Learning Representations, 2024.
+Chen et al. (2024a)
+Chen, S.; Jiang, W.; Lin, B.; Kwok, J.T.; Zhang, Y.
+RouterDC: Query-Based Router by Dual Contrastive Learning for Assembling Large Language Models.
+In Proceedings of the Advances in Neural Information Processing Systems. Curran Associates, Inc., 2024, Vol. 37, pp. 66305–66328.
+https://doi.org/10.52202/079017-2120.
+Chen et al. (2024b)
+Chen, L.; Zaharia, M.; Zou, J.
+FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance.
+Transactions on Machine Learning Research 2024.
+Aggarwal et al. (2024)
+Aggarwal, P.; Madaan, A.; Anand, A.; Potharaju, S.P.; Mishra, S.; Zhou, P.; Gupta, A.; Rajagopal, D.; Kappaganthu, K.; Yang, Y.; et al.
+AutoMix: Automatically Mixing Language Models.
+In Proceedings of the Advances in Neural Information Processing Systems, 2024, Vol. 37.
+https://doi.org/10.52202/079017-4164.
+Simonds et al. (2024)
+Simonds, T.; Kurniawan, K.; Lau, J.H.
+MoDEM: Mixture of Domain Expert Models.
+In Proceedings of the Proceedings of the 22nd Annual Workshop of the Australasian Language Technology Association; Baldwin, T.; Rodríguez Méndez, S.J.; Kuo, N., Eds. Association for Computational Linguistics, 2024, pp. 75–88.
+Shi et al. (2025)
+Shi, Z.; Wang, Y.; Yan, L.; Ren, P.; Wang, S.; Yin, D.; Ren, Z.
+Retrieval Models Aren’t Tool-Savvy: Benchmarking Tool Retrieval for Large Language Models.
+In Proceedings of the Findings of the Association for Computational Linguistics: ACL 2025. Association for Computational Linguistics, 2025, pp. 24497–24524.
+https://doi.org/10.18653/v1/2025.findings-acl.1258.
+Chen et al. (2024)
+Chen, Y.; Yoon, J.; Sachan, D.S.; Wang, Q.; Cohen-Addad, V.; Bateni, M.; Lee, C.Y.; Pfister, T.
+Re-Invoke: Tool Invocation Rewriting for Zero-Shot Tool Retrieval.
+In Proceedings of the Findings of the Association for Computational Linguistics: EMNLP 2024; Al-Onaizan, Y.; Bansal, M.; Chen, Y.N., Eds. Association for Computational Linguistics, 2024, pp. 4705–4726.
+https://doi.org/10.18653/v1/2024.findings-emnlp.270.
+Lu et al. (2025)
+Lu, X.; Huang, H.; Meng, R.; Jin, Y.; Zeng, W.; Shen, X.
+Tools Are Under-Documented: Simple Document Expansion Boosts Tool Retrieval, 2025, [2510.22670].
+https://doi.org/10.48550/arXiv.2510.22670.
+Lumer et al. (2025)
+Lumer, E.; Nizar, F.; Gulati, A.; Basavaraju, P.H.; Subbiah, V.K.
+Tool-to-Agent Retrieval: Bridging Tools and Agents for Scalable LLM Multi-Agent Systems, 2025, [2511.01854].
+Xu et al. (2026)
+Xu, C.; Chen, Q.; Feng, Y.; Cheng, G.
+mmRAG: A Modular Benchmark for Retrieval-Augmented Generation over Text, Tables, and Knowledge Graphs.
+In Proceedings of the The Semantic Web – ISWC 2025, Cham, 2026; pp. 3–21.
+https://doi.org/10.1007/978-3-032-09530-5_1.
+Reimers and Gurevych (2019)
+Reimers, N.; Gurevych, I.
+Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks.
+In Proceedings of the Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP). Association for Computational Linguistics, 2019, pp. 3982–3992.
+https://doi.org/10.18653/v1/D19-1410.
+Khattab and Zaharia (2020)
+Khattab, O.; Zaharia, M.
+ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT.
+In Proceedings of the Proceedings of the 43rd International ACM SIGIR Conference on Research and Development in Information Retrieval. Association for Computing Machinery, 2020, pp. 39–48.
+https://doi.org/10.1145/3397271.3401075.
+Nogueira and Cho (2019)
+Nogueira, R.; Cho, K.
+Passage Re-ranking with BERT, 2019, [arXiv:cs.IR/1901.04085].
+https://doi.org/10.48550/arXiv.1901.04085.
+Chow (1957)
+Chow, C.K.
+An Optimum Character Recognition System Using Decision Functions.
+IRE Transactions on Electronic Computers 1957, EC-6, 247–254.
+https://doi.org/10.1109/TEC.1957.5222035.
+El-Yaniv and Wiener (2010)
+El-Yaniv, R.; Wiener, Y.
+On the Foundations of Noise-free Selective Classification.
+Journal of Machine Learning Research 2010, 11, 1605–1641.
+Liang et al. (2018)
+Liang, S.; Li, Y.; Srikant, R.
+Enhancing the Reliability of Out-of-Distribution Image Detection in Neural Networks.
+In Proceedings of the International Conference on Learning Representations, 2018.
+Hendrycks and Gimpel (2017)
+Hendrycks, D.; Gimpel, K.
+A Baseline for Detecting Misclassified and Out-of-Distribution Examples in Neural Networks.
+In Proceedings of the International Conference on Learning Representations, 2017.
+Gisserot-Boukhlef et al. (2024)
+Gisserot-Boukhlef, H.; Faysse, M.; Malherbe, E.; Hudelot, C.; Colombo, P.
+Towards Trustworthy Reranking: A Simple yet Effective Abstention Mechanism.
+Transactions on Machine Learning Research 2024.
+Triantafyllopoulos et al. (2026)
+Triantafyllopoulos, I.; Qu, R.; Giorgi, S.; Curtis, B.; Ungar, L.; Sedoc, J.
+Knowing When Not to Answer: Lightweight KB-Aligned OOD Detection for Safe RAG.
+In Proceedings of the Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers); Liakata, M.; Moreira, V.P.; Zhang, J.; Jurgens, D., Eds. Association for Computational Linguistics, 2026, pp. 16266–16301.
+https://doi.org/10.18653/v1/2026.acl-long.740.
+Larson et al. (2019)
+Larson, S.; Mahendran, A.; Peper, J.J.; Clarke, C.; Lee, A.; Hill, P.; Kummerfeld, J.K.; Leach, K.; Laurenzano, M.A.; Tang, L.; et al.
+An Evaluation Dataset for Intent Classification and Out-of-Scope Prediction.
+In Proceedings of the Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP), 2019.
+Hendrycks et al. (2021)
+Hendrycks, D.; Burns, C.; Basart, S.; Zou, A.; Mazeika, M.; Song, D.; Steinhardt, J.
+Measuring Massive Multitask Language Understanding.
+Proceedings of the International Conference on Learning Representations (ICLR) 2021.
+Casanueva et al. (2020)
+Casanueva, I.; Temcinas, T.; Gerz, D.; Henderson, M.; Vulic, I.
+Efficient Intent Detection with Dual Sentence Encoders.
+In Proceedings of the Proceedings of the 2nd Workshop on NLP for ConvAI - ACL 2020, mar 2020.
+Data available at https://github.com/PolyAI-LDN/task-specific-datasets.
+Ollama (2026)
+Ollama.
+Ollama.
+https://ollama.com, 2026.
+Accessed 23 October 2026.
+Xiao et al. (2023)
+Xiao, S.; Liu, Z.; Zhang, P.; Muennighoff, N.
+C-Pack: Packaged Resources To Advance General Chinese Embedding, 2023, [arXiv:cs.CL/2309.07597].
+Wang et al. (2020)
+Wang, W.; Wei, F.; Dong, L.; Bao, H.; Yang, N.; Zhou, M.
+MiniLM: Deep Self-Attention Distillation for Task-Agnostic Compression of Pre-Trained Transformers.
+In Proceedings of the Advances in Neural Information Processing Systems, 2020, Vol. 33, pp. 5776–5788.
+Zhang et al. (2025)
+Zhang, Y.; Li, M.; Long, D.; Zhang, X.; Lin, H.; Yang, B.; Xie, P.; Yang, A.; Liu, D.; Lin, J.; et al.
+Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models.
+arXiv preprint arXiv:2506.05176 2025.
+Chen et al. (2024)
+Chen, J.; Xiao, S.; Zhang, P.; Luo, K.; Lian, D.; Liu, Z.
+BGE M3-Embedding: Multi-Lingual, Multi-Functionality, Multi-Granularity Text Embeddings Through Self-Knowledge Distillation, 2024, [arXiv:cs.CL/2402.03216].
+Li et al. (2023)
+Li, C.; Liu, Z.; Xiao, S.; Shao, Y.
+Making Large Language Models A Better Foundation For Dense Retrieval, 2023, [arXiv:cs.CL/2312.15503].
+Li et al. (2025)
+Li, X.; Shakir, A.; Huang, R.; Lipp, J.; Clavié, B.; Li, J.
+ProRank: Prompt Warmup via Reinforcement Learning for Small Language Models Reranking.
+arXiv preprint arXiv:2506.03487 2025.
+Lee et al. (2025)
+Lee, S.; Huang, R.; Shakir, A.; Lipp, J.
+Baked-in Brilliance: Reranking Meets RL with mxbai-rerank-v2, 2025.
+Santhanam et al. (2022)
+Santhanam, K.; Khattab, O.; Saad-Falcon, J.; Potts, C.; Zaharia, M.
+ColBERTv2: Effective and Efficient Retrieval via Lightweight Late Interaction.
+In Proceedings of the Proceedings of the 2022 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, 2022, pp. 3715–3734.
+https://doi.org/10.18653/v1/2022.naacl-main.272.
+Mixedbread (2024)
+Mixedbread.
+mxbai-colbert-large-v1.
+Hugging Face model card, 2024.
+LightOn (2025)
+LightOn.
+Reason-ModernColBERT.
+Hugging Face model card, 2025.
+Liquid AI (2025)
+Liquid AI.
+LFM2-ColBERT-350M.
+Hugging Face model card, 2025.
+Grattafiori et al. (2024)
+Grattafiori, A.; et al.
+The Llama 3 Herd of Models.
+arXiv preprint arXiv:2407.21783 2024.
+Abdin et al. (2024)
+Abdin, M.; et al.
+Phi-4 Technical Report.
+arXiv preprint arXiv:2412.08905 2024.
+Qwen et al. (2024)
+Qwen.; Yang, A.; et al.
+Qwen2.5 Technical Report.
+arXiv preprint arXiv:2412.15115 2024.
+Yang et al. (2025)
+Yang, A.; et al.
+Qwen3 Technical Report.
+arXiv preprint arXiv:2505.09388 2025.
+CodeCarbon contributors (2024)
+CodeCarbon contributors.
+CodeCarbon.
+https://codecarbon.io, 2024.
+Accessed 23 October 2026.
+Pal et al. (2022)
+Pal, A.; Umapathi, L.K.; Sankarasubbu, M.
+MedMCQA: A Large-scale Multi-Subject Multi-Choice Dataset for Medical Domain Question Answering.
+In Proceedings of the Proceedings of the Conference on Health, Inference, and Learning. PMLR, 2022, Vol. 174, Proceedings of Machine Learning Research, pp. 248–260.

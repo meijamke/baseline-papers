@@ -1,0 +1,423 @@
+Contention Leakage Behind Cache-Aware LLM Routers
+Mahdi Alizadeh, Mohammadali Khodabandehlou, Amirmahdi Namjoo, Mengyuan Li,
+Bhaskar Krishnamachari, and Ramesh Govindan
+Affiliation: University of Southern California
+Abstract
+Large LLM inference clusters use routers to distribute requests and steer them to replicas that can reuse cached prefixes. These placement decisions affect tenant isolation because requests can contend on a shared replica even when salts separate their cached state. We present RouteLeak, a framework that separately tests salt forwarding, replica placement, and timing leakage. Across five open-source routers, cache salting reduced cache-hit identification to near chance. Contention still revealed victim activity behind three routers that matched on text alone. In a controlled comparison, a namespace-aware routing key reduced identification of the victim’s prefix from 100% to 12% (10% guessing). Our tests found implementation bugs, including dropped chat salts and missing fields in routing keys.
+I Introduction
+LLM services use a shared pool of model replicas to handle requests from many applications [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]. Requests from the same application often begin with the same system instruction, document preamble, or conversation history. Reusing the cached key–value (KV) states for that prefix saves the engine from processing it again [14, 15]. Cache-aware routers make this reuse possible across a pool of replicas by directing each request to the replica most likely to have its prefix in cache [16, 17, 18, 19].
+Sharing a prefix cache also creates a timing side channel. A cache hit reduces response latency, which lets one tenant test whether another recently submitted a candidate prompt [20, 21, 22, 23]. To prevent cross-tenant reuse, serving engines support per-request cache salts that give each tenant its own cache namespace [24]. An operator or auditor can test this defense by checking whether a request with a different salt can still hit the victim’s cached blocks. All five deployments we study pass this test.
+A cache miss can still reveal victim activity. Consider two tenants using the same public system prompt 1). The engine keeps their KV blocks separate, but a router that matches on text alone sends both requests to the same replica. The attacker’s probe then waits behind the victim’s work. This reverses the timing signal observed in cache-hit attacks. A matching prefix produces a faster response when cached state is reusable and a slower response when the victim keeps the replica busy.
+This resembles cloud co-residence attacks [25], where an attacker first obtains placement on the victim’s host and then exploits shared resources. In LLM serving, prefix affinity allows prompt content to influence that placement.
+We developed RouteLeak to test whether tenant isolation holds across the serving stack (Fig. 2). It varies one request field at a time and uses recording backends to determine which fields reach the engine and where the router places each request. Separate experiments with real inference engines establish whether a tenant can infer victim activity from its own response times, without access to worker identities, router state, or the victim’s salt (§III).
+Across five open-source routers, distinct salts reduced cache-hit identification to 3–13% (8% guessing). Yet a tenant could still detect victim activity behind all three routers that keyed affinity on prompt text alone. On SGLang’s completions endpoint, the namespace-first affinity key reduced identification of the victim’s prefix from 100% to 12% (10% guessing).
+This paper makes three contributions.
+•
+A systematic methodology for testing tenant isolation.
+RouteLeak distinguishes failures in request forwarding, replica
+placement, and observable isolation. Its audit exposed both SGLang’s
+dropped chat salt and SMG’s omitted image and template fields.
+The same tests can serve as regression checks for routing changes
+(§IV).
+•
+A controlled evaluation across five routers.
+We show when contention leaks victim activity despite cache salting
+and characterize how the signal depends on routing policy, attacker
+salt, victim workload, and background traffic (§V-B–§V-F).
+•
+A namespace-first routing key.
+We evaluate its effect on timing leakage in SGLang and on
+cross-namespace placement for images and template parameters
+in SMG (§V-D, §V-G).
+II Background
+II-A Cache reuse and replica affinity
+During prefill, the engine computes KV states that later requests can reuse for a compatible prefix. PagedAttention manages KV state in shareable blocks [14], and RadixAttention indexes reusable prefixes [15]. Compatibility depends on the text, model or adapter, multimodal inputs, rendered template, and cache namespace [24]. A router estimates reuse from its own index or worker reports and weighs it against load, so identical prefixes can reach different replicas.
+II-B Three isolation properties
+We represent a request as
+(P1)
+Field preservation. The router preserves the namespace and other computation-relevant fields when it forwards a request.
+(P2)
+Affinity alignment. The router treats a prefix match as evidence of reusable state only when the requests belong to the same cache namespace.
+(P3)
+Observable isolation. Sharing execution resources reveals no protected information about the victim through the attacker’s response times.
+Cache salting partitions reuse at the engine. P2 also depends on how the router chooses a replica, and P3 concerns what a tenant can learn from response timing even when cross-tenant cache hits are impossible. For example, a router that indexes prompt text alone uses 1).
+P3 follows the idea of noninterference [26]. The attacker’s observations should be independent of the victim’s secret. A test can reveal a violation of this property, but passing a test leaves open what other decision rules might reveal. We therefore test a necessary consequence of P3. Under the specified controls, each attacker decision rule should perform no better than chance. Co-location establishes that the requests shared a replica. We report leakage only when the attacker can infer a protected fact from timing visible through the API.
+III Threat Model
+Deployment.  A cache-aware router directs requests from a shared inference endpoint to replicas of the same model. The victim
+Attacker capabilities.
+Protected facts.  We consider two questions. The first is whether
+Out of scope.  Reconstructing unknown prompt text, recovering model outputs, and attacking production services are outside the scope of this study. The main attack assumes no cooperation from the victim. We discuss a covert channel with a cooperating sender separately in §VI.
+IV RouteLeak Design
+RouteLeak uses an instrumented audit to test forwarding and placement, then tests observable isolation in a separate timing experiment (Fig. 2). The timing decision uses only the attacker’s own response times. Each test varies one input and holds either the prefix text or the victim’s state fixed, depending on the comparison. This design draws on differential [27] and metamorphic [28] testing. We apply these methods to ask how a controlled change affects replica placement or the latency visible to the attacker.
+IV-A Forwarding and placement audit
+A router can drop a namespace field during forwarding or preserve it and still ignore it when choosing a worker. To test field preservation (P1), we replace the engines with recording backends. Each backend logs the forwarded request body, the fields under test, and the identity of the receiving worker. Comparing the submitted request with the logged body reveals whether a field was lost during parsing or reserialization. This comparison establishes what reached the backend. Checking how an engine interprets that field requires separate evidence. For frameworks that host replicas in-process, we use a recording engine stub behind the unmodified server and router.
+To test affinity alignment (P2), the harness sends requests with distinct prefixes and records which worker serves each one. It then replays the requests in random order, changing one field in each. Let
+(1)
+Under independent, uniform placement across
+Two details matter when interpreting
+IV-B Two timing oracles with opposite decision rules
+Both oracles use one measurement: V-A explains and checks this choice).
+Cache-hit oracle (baseline).  The victim primes one prefix from
+(2)
+since reusable cached state shortens the response. Each trial uses fresh random candidates to limit carryover. Distinct victim and attacker salts are the defense under test.
+Activity through contention.  The harness labels each round active or idle at random. In an active round, concurrent victim workers repeatedly submit requests containing Shared probe containing Fresh probe with a newly generated prefix, in random order, each with a fresh salt and one requested output token; a larger Fresh probe controls for load outside the chosen prefix; it is not guaranteed to reach another replica, since its placement depends on the policy. We report
+(3)
+A positive
+Identification through contention.  The victim repeatedly uses one of
+(4)
+This reverses the cache-hit rule: the signature is a slow probe on a busy worker rather than a fast hit. A prime-only control teaches the router the victim’s prefix but omits sustained victim load, testing whether identification requires ongoing activity rather than a stored prefix entry.
+IV-C Aligning the routing namespace
+Even when a router includes the salt in its affinity key, it can still treat requests with the same text as a match when their images or chat-template parameters differ. We extend the router’s existing cache partition with a digest
+(5)
+Before computing
+The order of the marker and the text matters because the router looks for the longest matching prefix (Fig. 3). Our first implementation appended the marker to the text, giving
+V Evaluation
+We ask: (RQ1) does salting suppress the cache-hit oracle; (RQ2) behind which routers does contention still reveal victim activity and prefix; (RQ3) is the routing key the cause; (RQ4) how robust is the leak; and (RQ5a) does the placement audit predict it, and (RQ5b) does the namespace-first repair work? Table I summarizes the answers by router and property; Table II gives the timing results.
+The artifact repository contains the code and saved results [29].
+V-A Setup and measurement
+Testbed.  Every timing experiment uses two vLLM 0.11.0 engines serving Qwen2.5-1.5B-Instruct [30], one per NVIDIA L40S GPU, with an 8,192-token context limit, on one of two identical hosts. Each router runs a prefix-affine policy and a non-affine control: sglang-router 0.3.2 and vllm-router 0.1.17 with cache_aware and round_robin; SMG, built from commit 96f8bd0, with the same two policies; the AIBrix 0.8.0 gateway [31] with prefix-cache and random, in a kind cluster whose two model pods forward TCP to the engines; and Ray Serve 2.52 with PrefixCacheAffinityRouter and power-of-two choices, whose two replicas each run their own engine. Below, “SGLang” and “vLLM router” name router packages, not engines. SGLang, AIBrix, and Ray Serve key affinity on prompt text alone; the vLLM router prefixes its key with a digest of the LoRA name and salt, which we verified in its source at v0.1.17, and SMG derives a routing namespace from the salt [32]. The field audit finds that stock SGLang drops the salt on its chat and /generate endpoints, as an open upstream issue also reports [33]. All timing experiments therefore use /v1/completions, which preserves the salt on all five routers. These are version-specific measurements.
+Same-router ablation.  We compare the stock sglang-router 0.3.2 wheel, which keys affinity on prompt text, with a rebuild that places a digest of the salt and extra key before the text (P2, §IV-C).
+A separate protocol patch updates the chat, /generate, and responses schemas. Adding cache_salt and extra_key to the chat schema restores chat salt forwarding (P1, Table I).
+We compare salt placement and timing under matched settings on /v1/completions, where both builds already forward the salt.
+Placement audit.  We tested SGLang, the AIBrix gateway, and Ray Serve with two recording backends. Each backend simulated a service time of 150 ms so that concurrent priming requests would build up in the queue. Ray Serve hosts its replicas in-process, so we used Ray’s engine-class hook to replace only the engine with a recording stub. We varied the salt on /v1/completions. On the chat endpoint, we held the salt fixed while varying the images or template parameters. For each field, we tested 60 prefix pairs per seed across five seeds. For Ray Serve, we used ten additional seeds to repeat the salt and identical-request conditions, both with and without a 15 s pause after priming.
+Workloads.  We ran each timing configuration three times with independent seeds. For SGLang, the vLLM router, and SMG, we started a fresh router process for each run. In the cache-hit baseline, each trial used
+The contention experiments used random 400-word prefixes and fresh 200-word suffixes for the victim’s requests. The default workload used eight concurrent victim workers, with 0.8 s each for ramp-up and drain and 0.05 s between probes. Each run included 60 rounds of activity testing. The identification test used [34]. Candidates often shared an opening because 37% of the collection began with “Act as” or “I want you to act as”. The concurrency sweep used 30 rounds per setting, and the background-traffic experiment used 40 rounds.
+Timing semantics.  The client returns when it receives the first nonterminal data: event, which need not contain a generated token. We therefore measure kubectl port-forward delayed cancellation, allowing abandoned generations to accumulate on both engines. Section V-E also evaluates complete generations. Our end-to-end measurements capture the combined effects of queueing, prefill, decoding, routing, and cancellation without isolating their individual costs.
+Statistics.  We recompute AUCs from the raw per-round timings. Within each run, we resample whole rounds to preserve the Shared/Fresh pairing and use 3,000 bootstrap samples to compute 95% percentile intervals. These intervals assume that rounds are exchangeable. We treat
+V-B Salting suppresses the cache-hit oracle (RQ1)
+Without salt, the cache-hit oracle identifies the victim’s candidate in every trial behind all five prefix-affine policies (Table II). With distinct salts, accuracy falls to 3–13%, against 8% for guessing (an earlier single run on Ray Serve gave 25%).
+Takeaway. All five deployments pass the cross-salt cache-hit test, with identification accuracy close to guessing.
+V-C Contention leaks behind salt-blind keys (RQ2)
+Activity.  On SGLang, victim activity increased median latency by 92 ms for Shared probes and 1 ms for Fresh probes. The Shared probe perfectly separated active from idle rounds in every run. Even the 1 ms shift for Fresh yielded AUCs of 0.70–0.86 because idle latencies were tightly concentrated. AIBrix and Ray Serve showed the same prefix-specific pattern, with Shared/Fresh shifts of 92/1 ms and 58/2 ms, respectively (Table II).
+Under the non-affine controls, both probes tracked victim activity about equally well. With round-robin or random placement, both slowed by 43–53 ms and distinguished active from idle rounds with AUC
+Identification.  With 4 compares the latency of the victim’s candidate with the median latency of the other nine. The median gap was 91 ms on SGLang and 44 ms on Ray Serve. The gap varied more widely on Ray Serve, where the victim’s candidate was less consistently the slowest. On AIBrix, identification accuracy was 27% (20–35%), and the latency gaps formed two clusters. Operator metrics help explain this pattern. In 78% of AIBrix identification trials, the victim already had requests running on both engines when probing began. By comparison, the victim’s requests stayed on one engine in every SGLang trial and in every AIBrix activity round, where the workload reused the same prefix. When the victim began using a new prefix on AIBrix, its requests often spread across both replicas, leaving no single busy replica to distinguish by timing. With a prime-only victim, accuracy fell to 5–14% across the three routers. The non-affine controls yielded 6–11%. These results indicate that identification in this workload depended on sustained victim activity. A stored prefix entry alone was insufficient.
+Salt-scoped keys.  The vLLM router and SMG both include the salt in their affinity keys. On these routers, both probes’ median latencies shifted by only 2–4 ms, and 4).
+Takeaway. Only the three text-keyed routers showed a consistent timing advantage for shared-prefix probes and above-chance identification of random prefixes.
+V-D The routing key causes the leak (RQ3)
+With salt delivery held constant on /v1/completions, the namespace-first key leaves the Shared probe’s median at 36 ms in active and idle rounds alike and lowers 4). Both builds ran the same seeded trials; in all 106 discordant pairs, identification succeeded only with the stock key (exact McNemar test,
+Takeaway. On SGLang’s completions endpoint, the namespace-first routing key reduced identification from 100% to 12%, not significantly above the 10% guessing rate.
+V-E Robustness (RQ4)
+Fixed attacker salt.  We tested the SGLang router with one attacker salt for all probes, as in a deployment that binds salts to tenant identities. Earlier probes warmed the attacker’s own cache, reducing the median latency of idle Shared probes from 35 ms with fresh salts to 18–19 ms with the fixed salt. The Shared probe still distinguished active from idle rounds perfectly (
+Full generations.  We repeated the SGLang experiment with victim requests running for the full 128 tokens. We counted a probe only after it received a token and its stream ended. The median latency shift for the Shared probe fell to 6 ms, consistent with the victim spending more time decoding and less time on repeated prefill. Despite the smaller shift,
+Real prompts.  When we used public role prompts as candidates, identification accuracy was 81% on SGLang (95% interval 73–87%), 40% on Ray Serve (32–49%), and 32% on AIBrix (24–40%). Among the routers that scope affinity by salt, accuracy was 8% on SMG and 18% on the vLLM router (12–26%). The vLLM result was slightly above the 10% guessing baseline, and we have no explanation for that difference.
+Victim load.  With 1, 2, 4, and 8 victim workers, SGLang’s mean Shared shift is 8, 20, 37, and 92 ms, and Fresh probe shifts by at most 7 ms, but its concentrated latencies still give Shared shift stays within 5 ms at every setting.
+Background traffic.  With four more workers issuing fresh-prefix requests, SGLang keeps Fresh probe by 17 ms, narrowing
+Takeaway. Leakage persists across the tested SGLang workload variants, although complete generations reduce identification accuracy and lighter victim loads weaken prefix selectivity.
+V-F The placement audit predicts the precondition (RQ5a)
+Across all seeds in the main placement audit, each of the three text-keyed policies sent every matched pair to the same worker when the requests differed only in salt, image content, or template parameters (5). Victim requests were split almost evenly between the two workers, giving an empirical chance rate of 0.50–0.52. The non-affine controls stayed close to that baseline (mean
+Additional Ray Serve measurements showed an exception. Without a pause after priming, every probe went to a single worker in 4% of measurements. We observed this behavior both for identical requests and for requests with distinct salts. It is consistent with Ray Serve’s fallback to power-of-two choices when worker queue lengths differ by more than ten, a condition that a burst of priming requests can trigger. We saw no such fallback in measurements with a 15 s pause after priming.
+The placement and timing results agree. The three routers that consistently co-located requests across salts were also the three on which the Shared probe tracked victim activity more closely than the Fresh probe. For the vLLM router, most victim requests within a run went to one worker, making
+Takeaway. The placement audit identified cross-salt affinity in all three routers with consistent prefix-specific timing leakage. Separate timing tests established its observable impact.
+V-G Namespace repair for omitted fields (RQ5b)
+We compared stock and patched SMG at commit 96f8bd0 with openai-protocol 1.14.0, using the cache_aware policy and two recording backends. For the image and template tests, each pair shared a salt and differed in one field. We used placeholder image payloads because the audit measures placement.
+With stock SMG, requests that differed only in image content or template parameters always reached the same worker. The patch reduced co-location to 6). Identical requests stayed together, and co-location remained near
+Takeaway. The SMG repair reduced image and template co-location to near chance while preserving affinity for identical requests.
+VI Discussion
+VI-A Isolation across the serving stack
+A request can be a cache miss at the engine and a prefix match at the router. All five routers forwarded the salt on the completions endpoint, yet three continued to use shared text to determine affinity. Testing either component independently can therefore miss a weakness in how they interact.
+This observation extends to other serving components that use request content to estimate reuse, including KV-aware schedulers and distributed KV stores [18, 35]. Although we did not evaluate these components, the same question arises whenever a placement decision depends on a prefix match. Does the match still influence placement when the engine would reject reuse?
+Operators should bind cache namespaces to tenants, preserve them across endpoints, and align affinity with the engine’s reuse policy. Ignoring cross-namespace matches need not sacrifice reuse that the engine permits. Aggregate load can remain visible on shared hardware (§V-C), and fair scheduling [36] alone provides no guarantee of timing isolation.
+VI-B Adaptive attackers against the repair
+With a namespace-first key, tenants can still observe aggregate load when their requests share a replica. Our repair assumes the service binds namespaces to tenants, and the prototype’s 64-bit marker provides no integrity guarantee. We evaluated a fixed attacker salt on stock SGLang only, and all timing experiments used two replicas.
+VI-C Limits of the evaluation
+We evaluated two replicas on controlled workloads. The timing experiments identify activity associated with a candidate prefix. Attribution to a particular tenant requires additional knowledge (§III). The cache-hit experiments retain only summary statistics. On SMG, the repair was evaluated with recording backends, leaving its effects on valid-image inference, contention, and serving performance open.
+VI-D Colluding tenants
+The same contention can carry deliberate signals. In one run on the SGLang router, a sender that modulated its load delivered a 60-bit message without error to a receiver probing the shared prefix (0.96 bit/s excluding calibration). This is a proof of concept outside our threat model.
+VII Related Work
+Prompt-cache timing attacks.  PromptPeek, Early Bird, and InputSnatch study timing leakage from shared serving state [22, 21, 23], and prior work has used response latency to audit cross-user cache sharing in deployed APIs [20]. Concurrent load can make cache hits harder to distinguish [37]. In our experiments, contention remains observable after distinct salts suppress cross-tenant cache hits, and prefix-aware placement determines which probes experience the delay.
+Cache isolation.  vLLM supports an optional per-request salt that limits KV-cache reuse to requests with the same salt [24]. SafeKV restricts cross-tenant reuse of blocks it classifies as sensitive [38], and KVGov derives a cache salt for each principal [39]. These mechanisms govern which cached blocks a request can reuse. Replica placement is a separate decision. KeyPooling traces how API relays can map separately authenticated customers to a common upstream cache identity [40]. In our timing experiments, distinct salts reach the engine and partition cache reuse, but the affected routers omit the salt when choosing a replica.
+Isonomy [41] preserves cache reuse across accounts while hiding hits on entries outside a request’s sharing group. Its gateway selects the instance that would serve the request if those entries were cache misses and uses the corresponding miss timing to govern first-token release. The design targets deployments where clients have little visibility into one another’s load. In tests on three commercial APIs, the probes could not reliably distinguish added prefill work from a short request. On our testbed, prefix affinity made the victim’s load visible through response timing even when distinct salts prevented cross-tenant cache hits (§V-C).
+Serving and interference.  Orca [42], Sarathi-Serve [43], and DistServe [44] establish that latency depends on how requests share execution resources; Preble [18] and Mooncake [35] balance distributed KV reuse with load, and Parrot exposes application-level request relationships [45]. We measure a security consequence of that sharing without attributing it to one scheduler component.
+Co-residence and testing methodology.  Cloud co-residence work separates obtaining shared placement from exploiting the resulting channel [25]. Here, prefix affinity grants co-residence on demand, steered by prompt content rather than launch timing. RouteLeak’s one-field request pairs follow differential [27] and metamorphic [28] testing, with the expected relation stated over placement and attacker-visible timing, and keep operator ground truth apart from API-only inference.
+VIII Conclusion
+Cache salting addresses whether a tenant can reuse another tenant’s cached
+state. A broader assessment of tenant isolation must also establish whether
+the salt reaches the engine, whether routing respects it, and what a tenant
+can infer from its own response times. RouteLeak tests these properties
+separately. Across five open-source routers, it revealed a leak that the
+standard cache-hit test missed. Behind the three that keyed affinity on text
+alone, a tenant could infer victim activity and identify the victim’s prefix
+despite distinct salts. On SGLang’s completions endpoint, the namespace-first
+routing key reduced identification accuracy from 100% to 12%, close to the
+10% guessing rate. As serving stacks add layers that place
+requests based on their content, isolation claims should specify which
+layers they cover, and tests should exercise each one.
+Ethics Considerations
+All experiments ran on hardware we control. Every victim was a process we launched, and we probed no third-party service or production deployment. The study involves no human subjects; role-prompt candidates come from a public CC0 prompt dataset [34]. The main risk of publication is that it informs attacks on multi-tenant deployments running the affected router releases. We weighed this against the benefit to operators who currently treat cache salting as evidence of tenant isolation and who can apply a key change that need not cost cache reuse.
+We reported the routing bugs we found in AIBrix, Ray Serve, SGLang, and SMG to their upstream maintainers.
+The covert-channel proof of concept ran only between our own processes.
+References
+[1]
+M. Alizadeh, P. Namyar, A. Ghavidel, and R. Govindan (2026)
+Blackbox performance analysis of LLM-based network control.
+Note: arXiv:2610.24348
+External Links: Document
+Cited by: §I.
+[2]
+M. Chen, J. Tworek, H. Jun, Q. Yuan, H. P. de Oliveira Pinto, et al. (2021)
+Evaluating large language models trained on code.
+Note: arXiv:2107.03374
+External Links: Document
+Cited by: §I.
+[3]
+G. Deng, Y. Liu, V. Mayoral-Vilches, P. Liu, Y. Li, Y. Xu, T. Zhang, Y. Liu, M. Pinzger, and S. Rass (2024)
+PentestGPT: evaluating and harnessing large language models for automated penetration testing.
+In 33rd USENIX Security Symposium (USENIX Security),
+pp. 847–864.
+Cited by: §I.
+[4]
+M. Khodabandehlou and M. Alizadeh (2026)
+AKTS: sub-microsecond kernel policy switching for language-model agents.
+In 10th Machine Learning for Systems Workshop at NeurIPS,
+Note: arXiv:2609.12276
+Cited by: §I.
+[5]
+P. Lewis, E. Perez, A. Piktus, F. Petroni, V. Karpukhin, N. Goyal, H. Küttler, M. Lewis, W. Yih, T. Rocktäschel, S. Riedel, and D. Kiela (2020)
+Retrieval-augmented generation for knowledge-intensive NLP tasks.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 33, pp. 9459–9474.
+Cited by: §I.
+[6]
+L. Ouyang, J. Wu, X. Jiang, D. Almeida, C. Wainwright, P. Mishkin, et al. (2022)
+Training language models to follow instructions with human feedback.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 35, pp. 27730–27744.
+Cited by: §I.
+[7]
+J. S. Park, J. C. O’Brien, C. J. Cai, M. R. Morris, P. Liang, and M. S. Bernstein (2023)
+Generative agents: interactive simulacra of human behavior.
+In Proceedings of the 36th Annual ACM Symposium on User Interface Software and Technology (UIST),
+pp. 1–22.
+External Links: Document
+Cited by: §I.
+[8]
+B. Romera-Paredes, M. Barekatain, A. Novikov, M. Balog, M. P. Kumar, E. Dupont, F. J. R. Ruiz, J. S. Ellenberg, P. Wang, O. Fawzi, P. Kohli, and A. Fawzi (2024)
+Mathematical discoveries from program search with large language models.
+Nature 625 (7995), pp. 468–475.
+External Links: Document
+Cited by: §I.
+[9]
+T. Schick, J. Dwivedi-Yu, R. Dessì, R. Raileanu, M. Lomeli, E. Hambro, L. Zettlemoyer, N. Cancedda, and T. Scialom (2023)
+Toolformer: language models can teach themselves to use tools.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 36, pp. 68539–68551.
+Cited by: §I.
+[10]
+K. Singhal, S. Azizi, T. Tu, S. S. Mahdavi, J. Wei, H. W. Chung, et al. (2023)
+Large language models encode clinical knowledge.
+Nature 620 (7972), pp. 172–180.
+External Links: Document
+Cited by: §I.
+[11]
+D. Wu, X. Wang, Y. Qiao, Z. Wang, J. Jiang, S. Cui, and F. Wang (2024)
+NetLLM: adapting large language models for networking.
+In Proceedings of the ACM SIGCOMM 2024 Conference,
+External Links: Document
+Cited by: §I.
+[12]
+J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press (2024)
+SWE-agent: agent-computer interfaces enable automated software engineering.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 37, pp. 50528–50652.
+Cited by: §I.
+[13]
+S. Yao, J. Zhao, D. Yu, N. Du, I. Shafran, K. Narasimhan, and Y. Cao (2023)
+ReAct: synergizing reasoning and acting in language models.
+In The Eleventh International Conference on Learning Representations (ICLR),
+Cited by: §I.
+[14]
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. E. Gonzalez, H. Zhang, and I. Stoica (2023)
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP),
+pp. 611–626.
+External Links: Document
+Cited by: §I,
+§II-A.
+[15]
+L. Zheng, L. Yin, Z. Xie, C. Sun, J. Huang, C. H. Yu, S. Cao, C. Kozyrakis, I. Stoica, J. E. Gonzalez, C. Barrett, and Y. Sheng (2024)
+SGLang: efficient execution of structured language model programs.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Vol. 37, pp. 62557–62583.
+Cited by: §I,
+§II-A.
+[16]
+Ray Team (2026)
+Prefix-aware routing.
+Note: https://docs.ray.io/en/latest/serve/llm/user-guides/prefix-aware-routing.html
+Cited by: §I.
+[17]
+SGLang Team (2026)
+SGLang: serving framework and model gateway.
+Note: https://github.com/sgl-project/sglang
+Cited by: §I.
+[18]
+V. Srivatsa, Z. He, R. Abhyankar, D. Li, and Y. Zhang (2025)
+Preble: efficient distributed prompt scheduling for LLM serving.
+In The Thirteenth International Conference on Learning Representations (ICLR),
+Cited by: §I,
+§VI-A,
+§VII.
+[19]
+vLLM Project (2026)
+vLLM router.
+Note: https://github.com/vllm-project/router, release v0.1.17
+Cited by: §I.
+[20]
+C. Gu, X. L. Li, R. Kuditipudi, P. Liang, and T. Hashimoto (2025)
+Auditing prompt caching in language model APIs.
+In Proceedings of the 42nd International Conference on Machine Learning (ICML),
+PMLR, Vol. 267, pp. 20477–20496.
+Cited by: §I,
+§VII.
+[21]
+L. Song, Z. Pang, W. Wang, Z. Wang, X. Wang, H. Chen, W. Song, Y. Jin, D. Meng, and R. Hou (2024)
+The early bird catches the leak: unveiling timing side channels in LLM serving systems.
+Note: arXiv:2409.20002
+External Links: Document
+Cited by: §I,
+§VII.
+[22]
+G. Wu, Z. Zhang, Y. Zhang, W. Wang, J. Niu, Y. Wu, and Y. Zhang (2025)
+I know what you asked: prompt leakage via KV-cache sharing in multi-tenant LLM serving.
+In Network and Distributed System Security Symposium (NDSS),
+External Links: Document
+Cited by: §I,
+§VII.
+[23]
+X. Zheng, H. Han, S. Shi, Q. Fang, Z. Du, X. Hu, and Q. Guo (2024)
+InputSnatch: stealing input in LLM services via timing side-channel attacks.
+Note: arXiv:2411.18191
+External Links: Document
+Cited by: §I,
+§VII.
+[24]
+vLLM Project (2026)
+Automatic prefix caching.
+Note: https://docs.vllm.ai/en/stable/design/prefix_caching/
+Cited by: §I,
+§II-A,
+§VII.
+[25]
+T. Ristenpart, E. Tromer, H. Shacham, and S. Savage (2009)
+Hey, you, get off of my cloud: exploring information leakage in third-party compute clouds.
+In Proceedings of the 16th ACM Conference on Computer and Communications Security (CCS),
+pp. 199–212.
+External Links: Document
+Cited by: §I,
+§VII.
+[26]
+J. A. Goguen and J. Meseguer (1982)
+Security policies and security models.
+In IEEE Symposium on Security and Privacy,
+pp. 11–20.
+Cited by: §II-B.
+[27]
+W. M. McKeeman (1998)
+Differential testing for software.
+Digital Technical Journal 10 (1), pp. 100–107.
+Cited by: §IV,
+§VII.
+[28]
+S. Segura, G. Fraser, A. B. Sanchez, and A. Ruiz-Cortés (2016)
+A survey on metamorphic testing.
+IEEE Transactions on Software Engineering 42 (9), pp. 805–824.
+Cited by: §IV,
+§VII.
+[29]
+(2026)
+RouteLeak code and reproducibility artifacts.
+Note: https://github.com/alizmhdi/routeleak
+Cited by: §V.
+[30]
+Qwen, A. Yang, B. Yang, B. Zhang, B. Hui, et al. (2024)
+Qwen2.5 technical report.
+Note: arXiv:2412.15115
+External Links: Document
+Cited by: §V-A.
+[31]
+AIBrix Team (2026)
+AIBrix.
+Note: https://github.com/vllm-project/aibrix, release v0.8.0
+Cited by: §V-A.
+[32]
+SMG Project (2026)
+Key cache-aware affinity under the request’s cache partition.
+Note: https://github.com/smg-project/smg/pull/2435, pull request 2435, merged September 6, 2026
+Cited by: §V-A.
+[33]
+SGLang Project (2026)
+Model gateway silently drops cache_salt on chat completions.
+Note: https://github.com/sgl-project/sglang/issues/48793, issue 48793, opened November 6, 2026
+Cited by: §V-A.
+[34]
+F. K. Akın et al. (2026)
+Awesome ChatGPT prompts.
+Note: Hugging Face dataset fka/awesome-chatgpt-prompts, revision f53d9af, CC0 1.0
+Cited by: §V-A,
+Ethics Considerations.
+[35]
+R. Qin, Z. Li, W. He, J. Cui, F. Ren, M. Zhang, Y. Wu, W. Zheng, and X. Xu (2025)
+Mooncake: trading more storage for less computation—a KVCache-centric architecture for serving LLM chatbot.
+In 23rd USENIX Conference on File and Storage Technologies (FAST),
+pp. 155–170.
+Cited by: §VI-A,
+§VII.
+[36]
+Y. Sheng, S. Cao, D. Li, B. Zhu, Z. Li, D. Zhuo, J. E. Gonzalez, and I. Stoica (2024)
+Fairness in serving large language models.
+In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 965–988.
+Cited by: §VI-A.
+[37]
+R. Abu Bakar (2026)
+Characterizing contention-induced reliability collapse in KV-cache timing side channels for multi-tenant LLM serving.
+Note: arXiv:2609.06853
+External Links: Document
+Cited by: §VII.
+[38]
+K. Chu, Z. Lin, D. Xiang, Z. Shen, J. Su, C. Chu, Y. Yang, W. Zhang, W. Wu, and W. Zhang (2025)
+Selective KV-cache sharing to mitigate timing side-channels in LLM inference.
+Note: arXiv:2508.08438
+External Links: Document
+Cited by: §VII.
+[39]
+T. C. Addagada (2026)
+Governing the KV cache: preventing timing side-channel leakage in multi-tenant LLM inference.
+Note: arXiv:2608.09225
+External Links: Document
+Cited by: §VII.
+[40]
+B. Sun, Y. Cai, X. Liu, Z. Zhao, Y. Cao, and C. Xiao (2026)
+KeyPooling: measuring where LLM API relay paths collapse prompt cache isolation.
+Note: arXiv:2608.17485
+External Links: Document
+Cited by: §VII.
+[41]
+B. Sun and C. Xiao (2026)
+Isonomy: isolating every request from timing side channels at nearly full-sharing throughput in multi-instance LLM prefill.
+Note: arXiv:2611.27596
+Cited by: §VII.
+[42]
+G. Yu, J. S. Jeong, G. Kim, S. Kim, and B. Chun (2022)
+Orca: a distributed serving system for transformer-based generative models.
+In 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 521–538.
+Cited by: §VII.
+[43]
+A. Agrawal, N. Kedia, A. Panwar, J. Mohan, N. Kwatra, B. Gulavani, A. Tumanov, and R. Ramjee (2024)
+Taming throughput-latency tradeoff in LLM inference with Sarathi-Serve.
+In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 117–134.
+Cited by: §VII.
+[44]
+Y. Zhong, S. Liu, J. Chen, J. Hu, Y. Zhu, X. Liu, X. Jin, and H. Zhang (2024)
+DistServe: disaggregating prefill and decoding for goodput-optimized large language model serving.
+In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 193–210.
+Cited by: §VII.
+[45]
+C. Lin, Z. Han, C. Zhang, Y. Yang, F. Yang, C. Chen, and L. Qiu (2024)
+Parrot: efficient serving of LLM-based applications with semantic variable.
+In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI),
+pp. 929–945.
+Cited by: §VII.

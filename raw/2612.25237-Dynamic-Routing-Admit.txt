@@ -1,0 +1,575 @@
+\tl_set:Ne\tcboxmath
+tcboxmath
+\tl_set:Ne\tcbhighmathtcbhighmath
+Dynamic LLM Routing: When to Admit a New Model?
+Ruijiang Dong
+Zesheng Ye
+Jianzhong Qi
+Feng Liu
+Affiliation: The University of Melbourne
+Abstract
+To leverage newly released Large Language Models (LLMs) cost-effectively, dynamic routing methods onboard new LLMs using observations of whether they answer the queries correctly (i.e., correctness observations). Such observations may mislead the routers to redirect queries from existing LLMs that would answer correctly to a new LLM that answers incorrectly. Consequently, this worsens the overall system accuracy. However, existing dynamic routing methods focus solely on router updating, leaving the deployment decision: whether to admit a candidate LLM, unaddressed.
+To bridge this gap, we propose the Dual-Evidence Admission Filter (, an admission decision method that can operate on top of existing dynamic routing methods.
+pool-history evidence with self-simulated evidence. The former quantifies the reliability of predicted routing gains using residuals from pseudo-onboarding trials; the latter uses the candidate LLM’s observations to assess whether redirecting queries to the candidate improves accuracy.
+These dual-channel evidences are then jointly used to determine whether to admit the candidate.
+Experiments across multiple benchmarks and routing methods demonstrate that
+1 Introduction
+Large language model (LLM) routing assigns input queries to suitable models to exploit their complementary strengths while balancing answer quality and inference costs (Ong et al., 2025; Chen et al., 2024; Jiang et al., 2023; Aggarwal et al., 2024; Dekoninck et al., 2024; Chen et al., 2023).
+To leverage newly released LLMs, routing methods need to be able to adapt to an expanding model pool.
+While repeatedly retraining the router for newly arrived models (i.e., LLMs) is computationally prohibitive, dynamic routing methods bypass this requirement by enabling unseen models to be incorporated without fully retraining the routers (Feng et al., 2025; Zhang et al., 2025; Shirkavand et al., 2025).
+Typically, these methods construct a candidate model’s capability representation from correctness observations over a number of known queries, based on which the router predicts the candidate model’s accuracy on unseen queries and dynamically selects the predicted best-performing model for each input query (Jitkrittum et al., 2026; Patel et al., 2026; Wang et al., 2026a).
+Although incorporating a new model expands the router’s available choices, it does not guarantee that the overall system becomes more accurate. With limited candidate observations, the updated router may redirect queries from existing models that would answer correctly to the candidate, which answers
+them incorrectly (Polo et al., 2024; Vivek et al., 2024).
+To investigate this empirically, we examine how incorporating a new model changes routing accuracy. Fig. 1(a) shows that, at a fixed observation size, onboarding can improve or degrade accuracy across different combinations of existing model pools and candidates. This phenomenon occurs with different onboarding methods (kNN and UniRoute-LearnedMap (Jitkrittum et al., 2026)) on two benchmarks (LLMRouterBench (Li et al., 2026) and RouterBench (Hu et al., 2024)), indicating that the issue is general rather than confined to a particular method or benchmark. Moreover, Fig. 1(b) shows that as observations increase, onboarding shifts from degrading accuracy to improving it—eventually driving deployed accuracy above the original router.
+These observations motivate an explicit new-model admission decision: whether to deploy the updated router constructed from the available candidate observations or retain the original router.
+The key challenge is to assess the update’s accuracy gain using the same limited candidate observations used to construct it, without access to correctness labels for the target queries.
+As shown in Fig. 1(a), the predicted gain reflects the scores that drive rerouting, but does not establish whether those reroutings will correct more errors than they introduce.
+To address this challenge, we propose the Dual-Evidence Admission Filter (, a plug-in admission decision method that can operate on top of any existing dynamic routing method. pool-history evidence with self-simulated evidence (Sec. 3). To correct potential bias in routing gains resulting from limited candidate observations (Smith and Winkler, 2006; Cawley and Talbot, 2010), the pool-history component simulates pseudo-onboarding on existing models to compare their predicted and realized routing gains. These pseudo-onboarding residuals provide an empirical basis to adjust the predicted gain of admitting the new model.
+However, the new candidate may exhibit different correctness patterns from existing models (Polo et al., 2024), so historical residuals may not fully capture its gain-estimation bias. The self-simulated component leverages candidate observations to evaluate whether query reroutings yield a net accuracy gain by correcting more errors than they introduce. Recognizing that candidate-specific evidence alone can be sparse at small budgets,
+We evaluate 4).
+Our results show that
+2 Related Work and Problem Formulation
+Related Work: Static and Dynamic LLM Routing.
+LLM routing selects an optimal LLM for each query to balance model utility, cost, and latency (Jiang et al., 2023; Aggarwal et al., 2024; Dekoninck et al., 2024; Somerstep et al., 2025; Zhuang et al., 2025).
+For simplicity, we focus on accuracy in this paper, as additional constraints can be incorporated via Lagrangian penalties without loss of generality (Jitkrittum et al., 2026; Bhatti et al., 2026).
+Let
+For a given model pool
+(1)
+Dynamic onboarding incorporates a new candidate (Yan et al., 2026; Wang et al., 2026b) or support-conditioned prediction (Jitkrittum et al., 2026; Patel et al., 2026; Wang et al., 2026a).
+Holding the old-model predictions fixed, the updated router is
+(2)
+A detailed discussion of related work is provided in Appendix A.
+Our Perspective: New-Model Admission Decision.
+Although dynamic onboarding expands the router’s candidate choices, the updated router 1.
+This finding motivates an explicit new-model admission decision: determining whether to deploy the updated router or retain the original one.
+Specifically, both historical observations 2).
+The admission method makes a binary decision: whether to deploy 3.
+3 Dual-Evidence Admission Filter
+A simple approach to new-model admission is to admit a candidate whenever its average predicted score advantage over the original router is positive (as in Predicted-Gain Admit in Sec. 4.1).
+However, limited candidate data can make predicted advantages misleading, yielding no actual routing improvements.
+Thus, the core challenge lies in evaluating candidate quality from limited observations.
+Existing models provide richer historical observations, allowing us to simulate onboarding and assess errors in predicted routing gains.
+However, this history may not fully capture the new candidate’s behavior.
+The candidate’s own observations offer specific evidence about whether rerouting corrects or introduces errors, but are sparse.
+These complementary limitations motivate combining historical calibration with evidence from the candidate itself.
+We therefore propose the
+Dual-Evidence Admission Filter (, which
+integrates pool-history evidence and self-simulated evidence into a unified admission score.
+Algorithm 1 outlines the complete procedure of the proposed
+3.1 Pool-History Evidence
+When onboarding a new candidate
+(3)
+Here,
+To estimate the bias in 3), with the maximum taken over
+(4)
+The corresponding estimation residual is
+(5)
+3.2 Self-Simulated Evidence
+Pool-history evidence estimates prediction bias across existing models, but may not fully capture that of candidate
+To evaluate candidate predictions on held-out observations, for (Chernozhukov et al., 2018).
+For each fold beneficial reroutings harmful reroutings
+Let (Jeffreys, 1946; Gelman et al., 1995).
+Hence, the self-simulated evidence score is the posterior probability that beneficial reroutings are more likely than harmful ones:
+(6)
+where
+3.3 Admission Decision
+Inspired by Bayesian log-odds evidence aggregation (Hinton, 2002; Friedman et al., 2000),
+(7)
+where 11
+1
+Inputs are clipped away from 0 and 1 for numerical
+stability. At
+The hyperparameter
+(8)
+4 Experiments
+We evaluate (RQ1) How does it compare with admission baselines across benchmarks, routing methods, and candidate observation budgets? (RQ2) Does it reject harmful updates while retaining beneficial ones? (RQ3) How do its evidence components and hyperparameters affect accuracy gains?
+4.1 Experimental setup
+Benchmarks and routing methods. We evaluate (Hu et al., 2024), LLMRouterBench (Li et al., 2026), and EmbedLLM (Zhuang et al., 2025) (details in App. B.1). We combine pool sizes (Hu et al., 2024; Li, 2025), UniRoute-Cluster (clustering-based mapping), UniRoute-LearnedMap (parameterized mapping network) (Jitkrittum et al., 2026), and LOCUS (Patel et al., 2026) (details in App. B.2).
+Evaluation protocol and implementation.
+For each benchmark, we evaluate every model as a candidate B.3).
+We use official open-source implementations and a fixed B.5.
+Baselines. We compare jev-1.13.0 to assess expected routing gains from current-episode summaries and unlabeled training-query examples (TypeSafe AI, 2026).
+(4) Budget Threshold rejects for B.4.
+Evaluation metrics. We evaluate admission decisions across candidate observation sizes 2). We therefore propose Area Under Deployment Gain (AUDG) as our primary metric, summarizing accuracy gains over the original router as the normalized signed area along the logarithmic support-size axis:
+(9)
+where
+4.2 Results on Multi-Benchmark New-Model Onboarding
+Overall comparison.
+Tab. 1 shows that 2 illustrates the corresponding accuracy curves in six selected settings.
+At small observation sizes (2(f)), where Always Admit remains below the original router.
+These curves illustrate how limiting losses at small support sizes while retaining gains at larger sizes contributes to its higher AUDG.
+Complete accuracy tables and curves for all settings are provided in App. C.
+Generalization and robustness.
+Across benchmarks.
+Across old-model pool sizes.
+Across routing methods.
+Evaluation with inference costs.
+As discussed in Sec. 2, inference cost can be incorporated into the routing objective through a Lagrangian penalty. Following Jitkrittum et al. (2026), we further evaluate accuracy–cost performance on EmbedLLM and RouterBench using the Area under the accuracy–cost curve. Cost-aware AUDG integrates the Area improvement over the original router across D.
+4.3 Admission Selectivity
+The overall performance gains in Table 1 summarize each admission method’s accuracy gains across observation sizes but do not explain which new model updates drive these gains. We therefore examine this question through the selection behavior of
+Selectivity dynamics across support sizes. We classify a new model update as beneficial if the updated router achieves higher test accuracy than the original router, and as harmful if it achieves lower accuracy. Fig. 3 reports the proportions of all evaluations in which each method admits beneficial or harmful updates, including neutral updates in the denominator.
+Always Admit deploys harmful updates in more than
+Understanding the oracle gap.
+Despite its low harmful admission rate,
+Selection quality at matched admission rates.
+To further assess whether 2.
+Uniform random selection yields an AUDG near zero (
+4.4 Ablation Study and Hyperparameter Analysis
+Ablation of admission evidence.
+To test the contribution of each evidence source, we evaluate pool-history evidence and self-simulated evidence separately, and compare their combination under different weights 3.
+Both evidence sources independently yield positive AUDG, with self-simulated evidence offering safer, more conservative filtering and pool-history evidence capturing broader update opportunities.
+Combining the two evidence sources with equal weights achieves the highest aggregate AUDG among the evaluated configurations, supporting their complementary roles in admission decisions. The weight
+Hyperparameter sensitivity.
+We systematically evaluate the sensitivity of 4(a)).
+Second, AUDG increases with 4(b)).
+Finally, varying the fold count 4(c)),
+suggesting limited additional benefit from more than five folds.
+The selected configuration uses
+5 Discussion, Future Work, and Conclusion
+Active sampling and improved estimation.
+An admission method inherently relies on candidate observations to evaluate proposed routing updates. Consequently, if insufficient observation quantity or quality causes the methods to underestimate the updated router, achievable gains remain uncaptured—even when the new model is genuinely capable of producing correct answers. To overcome this limitation, future work could draw on active testing to deliberately sample query candidates that are maximally informative about potential routing gains (Kossen et al., 2021; Berrada et al., 2025). Combined with improved correctness predictors and prediction-assisted estimation frameworks (Kossen et al., 2022; Angelopoulos et al., 2023), such active sampling strategies can simultaneously refine the candidate router and provide richer, unbiased evidence for admission, ultimately preventing the systemic under-admission of capable models under adaptive sampling.
+More realistic onboarding benchmarks.
+While holding out models from an existing pool enables controlled comparisons of admission rules, it fails to simulate the temporal arrival of models with novel capabilities. Indeed, some candidates offer minimal accuracy gains over a strong baseline pool, leaving virtually no headroom for beneficial admission even under oracle decisions (App. E). Future benchmarks should consider chronologically ordered model arrivals and explicitly quantify candidate-pool complementarity, addressing both redundant additions and models covering existing router failure modes. To maintain a focused analysis on routing updates, we intentionally scope this study to single-candidate onboarding at a time, directly reflecting the primary deployment paradigm where model candidates are evaluated sequentially. We leave joint, multi-candidate admission as future work, as multi-model interactions introduce non-trivial combinatorial evaluation challenges.
+Conclusion.
+In summary, our findings highlight that expanding a model pool does not guarantee superior routing performance, making selective admission a consequential gatekeeper when candidate observations are limited. To navigate this uncertainty, we introduce
+References
+Aggarwal et al. (2024)
+P. Aggarwal, A. Madaan, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, et al.
+AutoMix: Automatically mixing language models.
+In NeurIPS, 2024.
+Angelopoulos et al. (2023)
+A. N. Angelopoulos, S. Bates, C. Fannjiang, M. I. Jordan, and T. Zrnic.
+Prediction-powered inference.
+Science, 2023.
+Berrada et al. (2025)
+G. Berrada, J. Kossen, F. Bickford Smith, M. Razzak, Y. Gal, and T. Rainforth.
+Scaling up active testing to large language models.
+In NeurIPS, 2025.
+Bhatti et al. (2026)
+A. S. Bhatti, V. Vaddina, and D. Birru.
+Proteus: Sla-aware routing via lagrangian rl for multi-llm serving systems.
+In EuroMLSys, 2026.
+Cawley and Talbot (2010)
+G. C. Cawley and N. L. Talbot.
+On over-fitting in model selection and subsequent selection bias in performance evaluation.
+JMLR, 2010.
+Chen et al. (2023)
+L. Chen, M. Zaharia, and J. Zou.
+Frugalgpt: How to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176, 2023.
+Chen et al. (2024)
+S. Chen, W. Jiang, B. Lin, J. Kwok, and Y. Zhang.
+Routerdc: Query-based router by dual contrastive learning for assembling large language models.
+In NeurIPS, 2024.
+Chernozhukov et al. (2018)
+V. Chernozhukov, D. Chetverikov, M. Demirer, E. Duflo, C. Hansen, W. Newey, and J. Robins.
+Double/debiased machine learning for treatment and structural parameters, 2018.
+Dekoninck et al. (2024)
+J. Dekoninck, M. Baader, and M. Vechev.
+A unified approach to routing and cascading for llms.
+arXiv preprint arXiv:2410.10347, 2024.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. Lakshmanan, and A. H. Awadallah.
+Hybrid llm: Cost-efficient and quality-aware query routing.
+In ICLR, 2024.
+Feng et al. (2025)
+T. Feng, Y. Shen, and J. You.
+GraphRouter: A graph-based router for LLM selections.
+In ICLR, 2025.
+Friedman et al. (2000)
+J. Friedman, T. Hastie, and R. Tibshirani.
+Additive logistic regression: a statistical view of boosting (with discussion and a rejoinder by the authors).
+The annals of statistics, 2000.
+Gelman et al. (1995)
+A. Gelman, J. B. Carlin, H. S. Stern, and D. B. Rubin.
+Bayesian data analysis.
+chapman and hall/cRc, 1995.
+Hinton (2002)
+G. E. Hinton.
+Training products of experts by minimizing contrastive divergence.
+Neural computation, 2002.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay.
+Routerbench: A benchmark for multi-LLM routing system.
+arXiv preprint arXiv:2403.12031, 2024.
+Huang et al. (2025)
+Z. Huang, G. Ling, Y. Lin, Y. Chen, S. Zhong, H. Wu, and L. Lin.
+Routereval: A comprehensive benchmark for routing llms to explore model-level scaling up in llms.
+arXiv preprint arXiv:2503.10657, 2025.
+Jeffreys (1946)
+H. Jeffreys.
+An invariant form for the prior probability in estimation problems.
+Proceedings of the Royal Society of London. Series A, Mathematical and physical sciences, 1946.
+Jiang et al. (2023)
+D. Jiang, X. Ren, and B. Y. Lin.
+LLM-Blender: Ensembling large language models with pairwise ranking and generative fusion.
+In ACL, 2023.
+Jitkrittum et al. (2026)
+W. Jitkrittum, H. Narasimhan, A. S. Rawat, J. Juneja, C. Wang, Z. Wang, A. Go, C.-Y. Lee, P. Shenoy, R. Panigrahy, et al.
+Universal model routing for efficient llm inference.
+In ICLR, 2026.
+Kossen et al. (2021)
+J. Kossen, S. Farquhar, Y. Gal, and T. Rainforth.
+Active testing: Sample-efficient model evaluation.
+In ICML, 2021.
+Kossen et al. (2022)
+J. Kossen, S. Farquhar, Y. Gal, and T. Rainforth.
+Active surrogate estimators: An active learning approach to label-efficient model evaluation.
+In NeurIPS, 2022.
+Li et al. (2026)
+H. Li, Y. Zhang, Z. Guo, C. Wang, S. Tang, Q. Zhang, Y. Chen, B. Qi, P. Ye, L. Bai, Z. Wang, and S. Hu.
+LLMRouterBench: A massive benchmark and unified framework for LLM routing.
+arXiv preprint arXiv:2601.07206, 2026.
+Li and Li (2026)
+S. Li and J. Li.
+Near-optimal online deployment and routing for streaming llms.
+In ICLR, 2026.
+Li (2025)
+Y. Li.
+Rethinking predictive modeling for llm routing: When simple knn beats complex learned routers.
+arXiv preprint arXiv:2505.12601, 2025.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W.-L. Chiang, T. Wu, J. E. Gonzalez, M. Kadous, and I. Stoica.
+Routellm: Learning to route llms from preference data.
+In ICLR, 2025.
+Patel et al. (2026)
+S. Patel, W. Cocke, and G. Joshi.
+LOCUS: Low-dimensional model embeddings for efficient model exploration, comparison, and selection.
+arXiv preprint arXiv:2601.21082, 2026.
+Polo et al. (2024)
+F. M. Polo, L. Weber, L. Choshen, Y. Sun, G. Xu, and M. Yurochkin.
+tinybenchmarks: evaluating llms with fewer examples.
+arXiv preprint arXiv:2402.14992, 2024.
+Reimers and Gurevych (2019)
+N. Reimers and I. Gurevych.
+Sentence-bert: Sentence embeddings using siamese bert-networks.
+In EMNLP, 2019.
+Šakota et al. (2024)
+M. Šakota, M. Peyrard, and R. West.
+Fly-swat or cannon? cost-effective language model choice via meta-modeling.
+In WSDM, 2024.
+Shirkavand et al. (2025)
+R. Shirkavand, S. Gao, P. Yu, and H. Huang.
+Cost-aware contrastive routing for llms.
+In NeurIPS, 2025.
+Shnitzer et al. (2023)
+T. Shnitzer, A. Ou, M. Silva, K. Soule, Y. Sun, J. Solomon, N. Thompson, and M. Yurochkin.
+Large language model routing with benchmark datasets.
+arXiv preprint arXiv:2309.15789, 2023.
+Smith and Winkler (2006)
+J. E. Smith and R. L. Winkler.
+The optimizer’s curse: Skepticism and postdecision surprise in decision analysis.
+Management Science, 2006.
+Somerstep et al. (2025)
+S. Somerstep, F. M. Polo, A. F. M. de Oliveira, P. Mangal, M. Silva, O. Bhardwaj, M. Yurochkin, and S. Maity.
+Carrot: A cost aware rate optimal router.
+arXiv preprint arXiv:2502.03261, 2025.
+Song et al. (2025)
+W. Song, Z. Huang, C. Cheng, W. Gao, B. Xu, G. Zhao, F. Wang, and R. Wu.
+Irt-router: Effective and interpretable multi-llm routing via item response theory.
+In ACL, 2025.
+Sun and Yang (2026)
+A. Sun and K. Yang.
+Routeguard: Certifying routing gain in llm multi-agent systems when complementarity is not enough.
+arXiv preprint arXiv:2608.07583, 2026.
+TypeSafe AI (2026)
+TypeSafe AI.
+Introducing system one models & jev.
+https://typesafe.ai/blog/introducing-system-one-models-and-jev, 2026.
+Varangot-Reille et al. (2026)
+C. Varangot-Reille, C. Bouvard, and A. Gourru.
+Generalising LLM routing using past performance retrieval: A few-shot router is sufficient.
+In EACL Student Research Workshop, 2026.
+Vivek et al. (2024)
+R. Vivek, K. Ethayarajh, D. Yang, and D. Kiela.
+Anchor points: Benchmarking models with much fewer examples.
+In EACL, 2024.
+Wang et al. (2026a)
+C. Wang, H. Li, Y. Zhang, L. Chen, J. Chen, P. Jian, Q. Zhang, and S. Hu.
+ICL-router: In-context learned model representations for llm routing.
+In AAAI, 2026a.
+Wang et al. (2026b)
+Z. Wang, X. Yan, C. Wang, Z. Zihao, L. Xiao, and W. Y. B. Lim.
+SEMIROUTER: Sparse-data enhanced routing for adaptive multi-LLM system.
+In EACL, 2026b.
+Yan et al. (2026)
+C. Yan, W. Zhang, Z. Ning, F. Xu, Z. Tao, L. Zhang, B. Yin, and Y. Zhang.
+Breaking model lock-in: Cost-efficient zero-shot llm routing via a universal latent space.
+In AAAI, 2026.
+Yu et al. (2024)
+P. Yu, L. Merrick, G. Nuti, and D. Campos.
+Arctic-embed 2.0: Multilingual retrieval without compromise.
+arXiv preprint arXiv:2412.04506, 2024.
+Zhang et al. (2025)
+Y.-K. Zhang, D.-C. Zhan, and H.-J. Ye.
+Capability instruction tuning.
+In AAAI, 2025.
+Zhuang et al. (2025)
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran.
+Embedllm: Learning compact representations of large language models.
+In ICLR, 2025.
+Appendix A Related Work
+LLM routing over static model pools.
+LLM routing selects a model for each query based on query-dependent model strengths, exploiting complementary capabilities to improve response quality and, in cost-aware settings, reduce inference cost (Shnitzer et al., 2023; Šakota et al., 2024). Hybrid LLM trains a query encoder to estimate query difficulty relative to a small–large model pair and routes queries between the two models accordingly (Ding et al., 2024).
+RouteLLM learns strong–weak model selection from the training data, including similarity-weighted ranking, matrix-factorization, and classifier-based routers (Ong et al., 2025).
+For multi-model routing, RouterDC (Chen et al., 2024) learns query and model representations through dual contrastive learning, while EmbedLLM (Zhuang et al., 2025) combines learned model representations with query representations to predict the probability that each model answers a given query correctly.
+IRT-Router instead models performance through model abilities and query difficulty and discrimination (Song et al., 2025).
+Overall, these methods focus on learning query–model relationships to support effective model selection within an established model pool.
+LLM routing over dynamic model pools.
+In more realistic deployment scenarios, a router trained on the old model pool may need to incorporate newly released LLMs (Huang et al., 2025). A common strategy leverages knowledge from the existing router, together with observations from the new model, to predict its correctness on incoming queries.
+Some methods incorporate these observations through model-specific parameter updates.
+ZeroRouter (Yan et al., 2026) estimates a new model’s latent abilities by optimizing against anchor-query outcomes, while SemiRouter (Wang et al., 2026b) trains
+a lightweight adapter with the existing router backbone frozen.
+Other methods accommodate new models without updating router parameters during onboarding.
+GraphRouter represents tasks, queries, and models in a heterogeneous graph and uses inductive edge prediction to support newly introduced models with limited interaction data (Feng et al., 2025).
+Model-SAT constructs model capability representations from aptitude-test results and conditions performance predictions on these representations and the input query (Zhang et al., 2025).
+UniRoute aggregates observations over query clusters defined by fixed clustering or a learned query-to-cluster mapping (Jitkrittum et al., 2026).
+LOCUS uses a Set Transformer to encode query–correctness pairs into a model representation, which is combined with the target query
+representation for correctness prediction (Patel et al., 2026).
+ICL-Router formulates correctness prediction as an in-context learning task, using an LLM conditioned on model-specific query–correctness
+demonstrations (Wang et al., 2026a).
+Retrieval-based methods estimate correctness from similar historical queries through kNN averaging or learned reweighting, as in
+ContextualRouter (Varangot-Reille et al., 2026).
+Model admission and deployment in LLM routing.
+Deploying an LLM routing system involves assessing the benefit of routing and deciding which models to include.
+RouteGuard estimates the benefit of routing by certifying a prespecified router’s correctness gain over a fixed primary
+model (Sun and Yang, 2026).
+For evolving model pools, StageRoute jointly optimizes stage-wise model deployment and online routing under streaming arrivals
+and operational constraints (Li and Li, 2026).
+Our work focuses on whether a routing policy updated with a new candidate should replace a fixed incumbent policy, given only limited candidate observations.
+We assess the incremental routing gain of candidate inclusion using existing historical data and candidate support observations, without requiring additional model evaluations.
+Appendix B Experimental and Implementation Details
+B.1 Benchmarks
+We evaluate 4.
+Query splits and the pool of 1,024 training anchors are fixed across admission methods.
+RouterBench.
+We retain the supplied query splits and recorded scores (Hu et al., 2024).
+For historical realized gains, self-simulated correctness counts, and test accuracy, source scores equal to 1 are mapped to binary correctness 1, and all other scores are mapped to 0.
+Candidate profiling uses fractional observations for all methods at
+LLMRouterBench.
+We use the performance-oriented pool of 20 models and a correctness subset drawn from 15 tasks covering reasoning, coding, mathematics, science, medicine, finance, and emotion classification (Li et al., 2026).
+We retain queries with matching content and observed binary outcomes across all models, removing incomplete records rather than imputing missing outcomes.
+We construct task-stratified splits by allocating 1,024 training queries approximately proportionally to task size and dividing the remaining queries approximately equally between validation and test sets within each task.
+All 1,024 training queries serve as anchors.
+EmbedLLM.
+We retain the supplied binary outcomes, query splits, embeddings, and training-anchor pool for all 112 models (Zhuang et al., 2025).
+The benchmark covers knowledge, mathematics, medicine, commonsense, and reasoning tasks.
+Every model is evaluated as a candidate.
+B.2 Routing Methods
+We evaluate
+kNN.
+We retrieve neighboring queries by cosine similarity between snowflake-arctic-embed-m-v2.0 (Yu et al., 2024) embeddings.
+Old-model predictions average observed scores over the 40 nearest training anchors, excluding the query itself during anchor-to-anchor retrieval.
+Candidate predictions average observed scores over the
+UniRoute variants.
+Both UniRoute variants (Jitkrittum et al., 2026) use cluster-based performance profiles and query embeddings from the Sentence Transformers (Reimers and Gurevych, 2019) checkpoint all-mpnet-base-v2.
+During onboarding, each observed cluster receives the mean candidate outcome over its support queries, while unobserved clusters receive the mean over all
+We construct clusters using
+LOCUS.
+LOCUS (Patel et al., 2026) uses a Set Transformer encoder to map observed query–outcome pairs into a candidate embedding, which a decoder combines with MPNet query features to predict correctness.
+The encoder has two layers, four attention heads, 64 inducing points, and a latent dimension of 128.
+The MLP decoder has hidden width 64, and both modules use dropout of
+We train LOCUS using binary cross-entropy and AdamW, with encoder and decoder learning rates of
+B.3 Experimental Setup
+Onboarding episodes and model pools.
+For each candidate model
+Support sampling.
+We evaluate the observation budgets
+Information access.
+Routing predictors use old-model observations on training queries, with configurations and checkpoints selected using old-model validation outcomes.
+Deployable admission methods access only historical old-model
+observations, current candidate support observations, and
+unlabeled test query inputs.
+The protocol is therefore transductive with respect to query inputs.
+Method development included exploratory experiments on these benchmarks; the separation of decision inputs and evaluation labels applies to individual evaluation runs.
+Result aggregation.
+Deployment gain is measured as the test accuracy difference between the deployed router and the original router, using their complete routing predictions.
+Within each setting, we average gains over the three old-model pools and ten support draws for each candidate, then average candidates equally.
+Each test query receives equal weight, without task-level macro-averaging.
+AUDG is computed by trapezoidal integration over
+B.4 Admission Baselines
+We compare
+Always Admit.
+This baseline unconditionally deploys the updated router constructed from the candidate support observations.
+Predicted-Gain Admit.
+This baseline admits the candidate when its mean predicted score advantage over the best old model is strictly positive on the unlabeled target queries.
+The mean retains negative margins, whereas the gain proxy within
+JEV-Guided Admit.
+We use jev-1.13.0 as an admission judge while replaying the same frozen routers (TypeSafe AI, 2026).
+The judge receives a structured state containing old-model training correctness, candidate support correctness, unlabeled target-query counts, and predicted routing scores and selections over 64 training-derived clusters.
+The state includes global statistics and cluster-level summaries weighted by target-query counts and candidate selections.
+Candidate correctness is represented by observed rates and Beta
+Is the updated router’s expected target accuracy higher than the
+existing router’s? Prioritize observed candidate SUPPORT correctness
+and old-model TRAIN correctness over predicted router scores.
+Evaluate how the supplied cluster-level support evidence overlaps
+the target clusters in which the candidate is selected.
+Respect the supplied sample sizes: unobserved candidate outcomes
+remain unknown. Candidate-versus-old-pool summaries are imperfect
+evidence because neither the old router’s realized accuracy nor
+selected-subset correctness is available. A larger predicted score
+or more candidate selections alone does not establish a gain.
+Yes means the net expected mean accuracy change is positive;
+no means it is zero or negative. Do not require significance,
+near-certainty, or a minimum gain.
+Jev returns a probability
+Budget Threshold.
+This reference rejects candidates for
+Admission Oracle.
+This reference selects between the original and updated routers using their test accuracies, admitting only when the measured gain exceeds the numerical tolerance of
+B.5 Implementation Details
+Implementation.
+We implement the experiments in Python, using PyTorch for neural routing predictors and NumPy and SciPy for admission computations.
+Admission evaluation runs on CPUs using saved model outcomes, query embeddings, and predictor checkpoints.
+Historical residuals are computed offline and reused across candidate support draws.
+Our anonymous code is available at https://anonymous.4open.science/r/E2-Filter.
+Historical evidence.
+For each evaluation episode and observation size 3.1.
+Each model
+Self-simulated evidence.
+For 3.2.
+Old-model scores remain fixed throughout this procedure.
+The resulting rescue and corruption counts determine the
+self-simulated evidence score.
+Cross-fitting reuses the same
+Hyperparameter settings.
+Unless otherwise specified, we use
+Appendix C Detailed Experimental Results across Observation Sizes
+This appendix extends the main comparison with complete accuracy curves and tables for all 24 settings, showing how admission filtering affects deployment performance as candidate observations increase.
+We report accuracy (%) at observation sizes B.3.
+Admission methods and hindsight references follow the definitions in App. B.4.
+Overall results.
+The complete results demonstrate the effectiveness of 1).
+Although individual methods can attain slightly higher accuracy at particular observation sizes,
+Presentation of results.
+Original Router denotes the fixed accuracy of
+C.1 RouterBench
+Fig. 5 presents the eight RouterBench settings, with corresponding accuracies in Tabs. 5 and 6.
+The RouterBench results illustrate how filtering mitigates the substantial accuracy losses that can arise from onboarding with very limited observations.
+For kNN with nine old models at
+The benefit of selective admission also extends to larger observation sizes.
+For LOCUS with five old models at
+C.2 LLMRouterBench
+Fig. 6 presents the eight LLMRouterBench settings, with corresponding accuracies in Tabs. 7 and 8.
+On LLMRouterBench, admission filtering remains useful beyond the smallest observation sizes.
+Always Admit stays below the original router in all eight settings at
+The LOCUS results further demonstrate that collecting more observations does not by itself ensure a beneficial routing update.
+Even at
+C.3 EmbedLLM
+Fig. 7 presents the eight EmbedLLM settings, with corresponding accuracies in Tabs. 9 and 10.
+The EmbedLLM results show that filtering retains the benefits of candidate onboarding as the observation budget increases.
+At
+The magnitude of the observed gains also varies with pool size.
+At
+Appendix D Cost-aware Model Admission
+As discussed in Sec. 2, inference cost can be
+incorporated into routing through a Lagrangian penalty. We extend our
+evaluation to this setting and examine whether Jitkrittum et al. (2026), we summarize this trade-off using the
+normalized area under the accuracy–cost curve (Area). The adaptation
+expresses predicted gains and pool-history residuals in terms of Area,
+while retaining the self-simulated evidence and admission rule from
+Sec. 3.
+D.1 Cost-aware routing and evaluation
+Let
+(10)
+where
+Varying
+(11)
+Below the cheapest evaluated operating point, we extend its quality to
+D.2 Adapting Dual-Evidence Admission Filter
+Pool-history evidence.
+We first compute predicted Area values 3) is then replaced by
+(12)
+This calculation uses the target inputs
+We calibrate this prediction using the pseudo-onboarding procedure in
+Sec. 3.1. In each trial
+(13)
+Each trial uses a common cost interval for its original and updated
+routers, as in Eq. (11).
+The resulting pool-history evidence is
+(14)
+Thus, both the predicted benefit and its calibration residuals measure
+the same cost–quality objective.
+Self-simulated evidence and admission.
+We retain 6), computed
+from beneficial and harmful reroutings using cross-fitted candidate
+observations
+(15)
+Following Eq. (8), we deploy the updated routing
+family if
+D.3 Experiments
+Setup.
+We evaluate on RouterBench (Hu et al., 2024) and
+EmbedLLM (Zhuang et al., 2025), using kNN, UniRoute-Cluster,
+UniRoute-LearnedMap, and LOCUS with
+22
+2
+One
+retired EmbedLLM model is assigned an unverified estimate of 34B
+parameters. The EmbedLLM results should therefore be interpreted with
+respect to this specified model-size proxy.
+We omit LLMRouterBench because nine of its 20 models have zero recorded
+cost for all test responses.
+For each router, we evaluate 75 fixed cost penalties, including zero
+and a penalty enforcing the cheapest-model endpoint, and numerically
+integrate Area over 1,001 uniformly spaced cost budgets.
+For each episode and support size
+Baselines and metric.
+We compare
+Cost-aware AUDG follows the same definition as accuracy-based AUDG,
+replacing accuracy gain with
+Results.
+Table 11 shows that
+On RouterBench,
+These results extend the evidence for
+Appendix E Admission Headroom and Pool Size
+Holding out an existing model provides a controlled onboarding setting,
+but does not guarantee that admitting it offers a substantial accuracy gain.
+This appendix examines three aspects of this limitation:
+the admission gains available in the main evaluation,
+their variation across larger old-model pools,
+and the additional query coverage provided by a candidate in the full model pool.
+The first two analyses concern the constructed routing policies;
+the third measures candidate complementarity independently of a learned router.
+Measuring admission headroom.
+For a fixed benchmark, routing method, and old-pool size, Admission Oracle
+selects the more accurate of the original and updated routers for each
+candidate, old-model pool, support draw, and observation size.
+Let
+(16)
+Here
+Headroom in the main evaluation.
+Table 12 summarizes the available gains across
+the three benchmarks and four routing methods.
+Mean oracle AUDG decreases from
+Headroom with larger old-model pools.
+Table 13 extends the analysis on EmbedLLM
+to 16.
+Across these evaluated settings, mean oracle AUDG decreases from
+0.6211 pp at
+Candidate complementarity in the full pool.
+The preceding analyses depend on learned routing predictions.
+To examine overlap in observed correctness independently of a routing
+predictor, we hold out each EmbedLLM model and use the other 111
+models as incumbents.
+Let
+(17)
+For binary correctness,
+Table 14 reports this additional coverage
+on the 3,000 test queries.
+Of the 112 candidates, 81 add no coverage and 110 add at most 0.1 pp.
+The mean is 0.0247 pp and the median is zero, indicating substantial
+correctness overlap within the full pool.
+Nevertheless, the maximum of 1.3667 pp shows that some candidates
+provide additional coverage.
+This quantity is independent of support size and differs from oracle AUDG.
+In particular,
+Choice of pool sizes and evaluation implications.
+Our main evaluation uses
+Together, these analyses show why held-out-model evaluations should
+report available admission headroom alongside realized gains.
+Small deployment gains can reflect limited opportunities under the
+constructed routers as well as limitations of the admission method.
+Future benchmarks should include candidates with measurable
+complementarity and chronological model arrivals, while retaining
+low-headroom cases to test the rejection of harmful updates.

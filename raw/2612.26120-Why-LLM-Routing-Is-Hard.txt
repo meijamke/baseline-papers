@@ -1,0 +1,502 @@
+Why LLM Routing Is Hard
+From Apparent Specialization to Learnable Advantage
+Lucas Fievet, ETH Zürich alumnus
+lucas.fievet@gmail.com
+Working paper
+To share these ideas promptly, this working paper was developed through iterative human–AI collaboration and is released as a preliminary, not fully polished draft.
+Abstract
+Learning to route between language models seems straightforward: evaluate their capabilities, identify their strengths, and train a router. Using repeated evaluations per task and model, we derive the statistical limitations of learning routing policies from finite observations. Experiments on SWE-bench Verified, Terminal-Bench 2.0 and SuperGPQA demonstrate these limitations in practice.
+Apparent specialization. Two identical models with a 50% success probability, evaluated independently ten times per model and task, exhibit 8.81 percentage points of expected apparent routing gain despite having no genuine advantage from routing. We introduce noise-corrected measures of specialization. On coding benchmarks, noise-corrected specialization estimates are closer to fresh estimates, and independently scored gains are much smaller than naive routing estimates suggest.
+Identifiable specialization. Adding models can hurt routing under a finite evaluation budget, and the hardest comparisons are often the least consequential. We derive optimal evaluation allocations that prioritize the impact of routing errors. Adaptive regret-based allocation yields only modest improvements over uniform sampling in our coding experiments.
+Learnable specialization. Even perfect knowledge of task winners does not guarantee that they can be predicted from incoming requests. We characterize the limits imposed by observable task information. None of four learned text-based routers outperforms static selection on 58 held-out tasks, despite positive same-task gains. Our production model shows how imperfect recognition reduces recoverable gain and increases data requirements.
+Same-task cost savings at comparable observed quality vary substantially across benchmarks. For coding agents, these findings motivate complementing request context with task context to make consequential model advantages more recognizable.
+1 Introduction
+The goal of model routing is to make the best use of different model strengths while keeping inference costs low. A more capable model may be needed for a complex debugging problem but be unnecessarily expensive for a routine edit. Similarly, a model that performs worse on average may be better suited to certain tasks. For coding agents, the cost of choosing the wrong model extends beyond inference: failed attempts may require further execution, testing or human intervention.
+Task difficulty alone, however, is not enough to guide model selection. A hard task that every model fails offers little routing opportunity, while an easy task that every model solves may offer substantial cost savings. What matters is how models differ in their ability to solve individual tasks. Aggregate leaderboards tell us how well models perform on average, but reveal little about these differences.
+Benchmarks such as SWE-bench [1] and Terminal-Bench [2] allow us to measure model performance through executable tests. However, a single benchmark outcome tells us only part of the story. A model that succeeds where another fails may be better suited to the task, or it may simply have been luckier. With a limited number of evaluations, we can easily mistake random outcomes for genuine model strengths.
+This raises a more fundamental question than how to train a router: under what conditions can useful model specialization be measured, identified and learned?
+1.1 Scope and contributions
+We study single-commit routing: one model is chosen before attempting a task. The selected agent can use tools, inspect its environment and revise its work throughout the attempt. We leave strategies such as model switching, cross-model retries and selection between completed solutions outside the scope of this paper.
+Offline, we can evaluate every candidate model on the same task multiple times. Online, we must choose a model using only pre-execution information and typically observe only its outcome. This asymmetry between evaluation and deployment shapes the routing problem (Figure 1).
+Turning these offline observations into effective routing decisions involves three statistical challenges, illustrated in Figure 2.
+Apparent specialization. Limited evaluations can make models appear to have complementary strengths even when they do not. We quantify this effect and introduce noise-corrected measures of specialization. Together with measures of model dominance, these help us determine whether there is a genuine opportunity for routing.
+Identifiable specialization. Finding the best model for every task is expensive and often unnecessary. The hardest comparisons to resolve can be the ones that matter least, while adding more models can make selection less reliable. We derive optimal evaluation allocations that focus on the cost of choosing the wrong model rather than the number of incorrect choices.
+Learnable specialization. Another hundred runs of a known bug fix may tell us precisely which model is better, but cannot tell us which unseen bug fixes favor that same model. We characterize how the information available to a router limits what it can learn, and how sharing observations across tasks can both help and hurt.
+We investigate these three challenges for both quality-driven and cost-aware routing through repeated evaluations of four contemporary models on SWE-bench Verified, Terminal-Bench 2.0 and SuperGPQA [3]. Fresh evaluations help us understand the effects of sampling noise and limited evaluation budgets, while held-out tasks reveal how well the learned routing decisions generalize. Mathematical examples and controlled simulations complement these experiments by isolating the underlying mechanisms.
+2 Related work
+2.1 When does routing improve the quality–cost frontier?
+RouterBench [4] introduced a common evaluation framework and more than 405,000 model outcomes, making systematic comparisons between routing strategies possible. RouteLLM [5] demonstrated that preference-based selection between a strong and a weak model can reduce cost substantially: on MT-Bench it reports about 73% lower cost while retaining 95% of GPT-4 performance. These results establish the potential of learned routing, but gains depend on the candidate pool and the comparison policy. LLMRouterBench [6] finds diminishing returns to larger ensembles and persistent failures to retrieve the right model. Wang et al. [7] report that none of six commercial routers in their study beats a carefully chosen two-model random mixture at matched cost. A natural question is therefore how much of a router’s failure is attributable to the architecture, and how much to the opportunity available in the first place. We separate those factors and study the effect of finite evaluation budgets on pool selection.
+2.2 What does the oracle actually measure?
+Chen [8] distinguishes a retrospective oracle that sees realized outcomes from the ceiling of a router that commits before generation; the gap depends on how stochastic outputs are coupled and scored. Shihab et al. [9] separate hindsight opportunity, signal-restricted opportunity and held-out policy gain; their simultaneous intervals do not certify a positive gain for the tested router family. Routeability Before Routing [10] audits score matrices and finds generic router improvements inconsistent across four benchmarks. Fowler et al. [11] explicitly correct noisy maxima while studying the frontier achievable through model and generation selection. Their multi-attempt setting differs from our single-commit decision class. We instead ask how repeated measurements can distinguish reproducible task-specific differences from noisy maxima, and how those differences translate into the value of a single-commit decision. Our analysis includes an exact identical-model control, a noise-corrected gap statistic, and independent evaluation of selected policies. These answer different questions; none alone proves realizable routing gain.
+2.3 What should additional evaluations buy?
+Multi-bandit best-arm identification [12, 13] studies how to allocate observations across multiple identification problems. Classical Neyman allocation [14] and posterior value-of-information methods provide established tools for reducing uncertainty. The relevant loss in our setting is production-weighted simple regret: confusing two nearly equivalent models costs much less than missing a decisive specialist. We use this distinction to connect evaluation budgets to attainable routing value, and contrast known-parameter allocation with adaptive rules that must learn the gaps themselves.
+2.4 Can a router recognize the relevant differences?
+RouterDC [15] uses contrastive learning to align queries with suitable models; EmbedLLM [16] learns model representations that also predict benchmark performance. These approaches suggest that shared representations can support transfer. Wei et al. [17] train preference-conditioned routers using feedback only from the chosen model, matching an important constraint of deployment. Related work on observational policy learning [18] and online bandit clustering [19] addresses evaluation under partial feedback and sharing information across contexts. Even with an accurate outcome model, however, indistinguishable requests may favor different models. We quantify the resulting ambiguity separately from estimation error and show how pooling can attenuate opposing advantages. The open empirical question is which of these barriers binds on coding workloads. The contribution is their joint analysis, rather than a claim that each underlying statistical identity is new.
+3 Problem formulation
+3.1 Task outcomes and evaluation budgets
+A task is a fixed problem, such as a bug fix or terminal operation, with a fixed evaluation contract. Throughout, model refers to the model as evaluated under fixed serving settings and an agent harness. For each of 1 distinguishes these latent probabilities from observed pass rates and evaluation budgets.
+Tasks and observations
+Routing decisions and budgets
+Task and model indices
+Model chosen for task
+Number of tasks and models
+True and empirical best model
+Probability of task  in target traffic
+Learned routing policy
+True pass probability
+Evaluation episodes for model
+Number of evaluation episodes
+Total evaluation episodes
+Pass count and empirical pass rate
+Common per-model budget, if imposed
+We treat the task-level model performance probabilities as fixed. Conditional on these probabilities, we assume mutually independent executions and stationary success probabilities. The binomial model below uses fixed evaluation counts. Independence of evaluation noise does not require unrelated task-performance profiles.
+For independent binary attempts, and nonnegative task weights summing to one,
+(1)
+(2)
+Budgets may differ across tasks and models. Only for matched per-model designs do we set 3.4).
+3.2 Routing opportunity, oracles and regret
+A task-ID routing policy 7.1.
+(3)
+(4)
+Here 3). Recovery is undefined at
+3.3 Complementarity, dominance and routing regimes
+For two models A and B, define the signed gap
+(5)
+We write
+(6)
+The index 4), neither of which determines whether a winner is recognizable from a prompt.
+A clear dominant model needs little quality routing. Weak dominance may require many samples to prove, but pooling globally is often preferable to resolving every task. Strong specialists justify targeted routing; weak specialists can demand expensive evaluation for little absolute return. Rare specialists deserve attention proportional to their frequency and gap, not just the count of tasks they win.
+The correct objective is therefore not necessarily winner accuracy. For each task, choosing the wrong model costs
+(7)
+Exact ties incur no regret because
+3.4 Routing objectives: quality and cost
+We distinguish two routing objectives: increasing success rate and reducing inference cost while maintaining a target success rate. A weaker model may be well suited to the second objective when it offers similar quality on some tasks at lower cost. Let
+(8)
+For any policy, define 5).
+The fixed-quality objective minimizes
+4 Experimental setup
+We study two coding and technical agent benchmarks and a supplementary non-agentic knowledge benchmark.
+4.1 Benchmarks and models
+The three benchmarks use distinct success criteria and harnesses (Table 2).
+Benchmark
+Success criterion
+Evaluation harness
+SWE-bench Verified
+Repository issue resolved;
+hidden tests pass
+mini-swe-agent 2.4.6
+swebench 5.0.2
+Terminal-Bench 2.0
+Terminal task completed;
+verifier passes
+Harbor 0.27.0
+Terminus-2
+SuperGPQA
+Correct multiple-choice answer
+Single zero-shot call
+We compare Claude Opus 5.5, GPT-6.1 Sol, Kimi K3.1 Pro and DeepSeek V4.1 Flash 1017. Model selection was informed by OpenRouter rankings for software implementation tasks [20], which change over time. They span four providers and a range of inference costs; available execution settings are in the supplementary methods (arXiv ancillary files).
+Each execution starts from a fresh task environment; graders are validated and infrastructure failures excluded. Shared serving conditions may still violate independence or stationarity. We use grouped train, validation and test splits (60/20/20) and group-bootstrap intervals by repository, terminal category or SuperGPQA discipline to account for related tasks. Routers use only pre-run information.
+4.2 Evaluation design
+We scored 5,328 evaluations across 314 tasks and four models (Table 3).
+Benchmark
+Tasks
+Opus
+GPT
+Kimi
+DeepSeek
+SWE-bench
+134
+305
+533
+305
+533
+Terminal-Bench
+80
+213
+413
+213
+413
+SuperGPQA
+100
+600
+600
+600
+600
+Total
+314
+1,118
+1,546
+1,118
+1,546
+The unequal repeat counts allow us to study both performance across tasks and the effects of repeated evaluation. Two additional initial attempts per model on 32 development tasks allow us to test whether measured advantages persist on fresh attempts. Each experiment specifies which observations it uses; the supplementary methods detail sampling and test coverage.
+Measuring routing gain.
+Apparent routing gain is measured on the same observations used to select models. To avoid this source of bias, we split repeated attempts into two disjoint subsets (first and second attempts, or odd and even attempts when more repeats are available). On one subset, we select the best model for each task and the best fixed model across all tasks. On the other, we measure routing gain as the difference in their success rates. We reverse the subsets and average the two gain estimates.
+This measures finite-data routing performance on known tasks, rather than true oracle gain or generalization to unseen tasks. We weight tasks equally and report grouped bootstrap intervals. For unseen-task evaluation, routing policies and static baselines are frozen before test scoring.
+5 Apparent specialization
+5.1 The routing mirage
+The routing mirage is apparent opportunity created by measurement noise: even identical models can appear complementary. The empirical task oracle has value
+(9)
+For two identical models with pass probability
+(10)
+At 6A). More tasks improve precision but do not eliminate per-task maximization bias.
+With many models, the Gaussian extreme-value approximation grows as A.1 gives the exact expression and its finite-task correction.
+5.2 Specialization energy
+An exactly noise-correctable screening statistic, specialization energy, is the squared gap,
+(11)
+Correcting the mean gap likewise gives between-task gap variance (Appendix A.2). Energy measures gap magnitude, not complementarity; pair it with dominance and held-out gain. A negative estimate is possible and reflects sampling uncertainty, not negative true energy.
+No universal noise-floor subtraction exists. Utility maxima have the same bias; for stochastic costs, use episode utility variance or disjoint scoring.
+5.3 Screening apparent specialization
+We test whether specialization energy separates genuine differences from sampling noise using both identical-model controls and distinct models (Figure 7).
+Identical models (A). Virtual copies of DeepSeek exhibit up to 5.6 pp of artificial gain on Terminal-Bench and 5.7 pp on SuperGPQA. Their uncorrected energy is positive, but Equation (11) removes it exactly on average across partitions, as predicted. Individual estimates remain noisy.
+Distinct models (B). For GPT and DeepSeek, noise correction brings the initial energy closer to the fresh estimate on both benchmarks, although estimation uncertainty remains. Separately, initially measured success gaps of at least 50 pp shrink by 30–48% on fresh attempts.
+Is there a routing opportunity? Energy measures differences, not complementarity. Fresh GPT–DeepSeek dominance is 1.00 on SWE-bench and 0.11 on Terminal-Bench. When model choices are scored on independent attempts (Figure 8), gains range from 0.9 to 5.3 pp, but no reported interval lies strictly above zero at displayed precision. Unequal repetition counts can affect selection; Appendix A.3 details the uncertainty estimates. Energy, dominance and independent scoring thus distinguish genuine differences, complementary strengths and usable routing value.
+6 Identifiable specialization
+Notation for identification and allocation
+Probability of identifying the true winner
+Gap relative to its estimation noise
+Variance of an episode outcome
+Number of correctly identified unique winners
+Combined evaluation budget for task
+Standard normal cumulative distribution
+6.1 How expensive is it to know?
+Establishing that specialization exists does not tell us where it occurs. Even when a task is perfectly recognizable, identifying its winner from finite outcomes can be expensive: the identifiability barrier. Let
+(12)
+The task identifiability score B.1.
+The same absolute advantage can be much easier to identify near a probability boundary, where outcome variance is smaller (Figure 9).
+For equal repeats
+(13)
+Halving a small gap approximately quadruples the repeat requirement at comparable variance. For
+For a fixed, independent evaluation design, let B.1), with
+(14)
+6.2 Identifying winners versus improving routing
+Near ties require many evaluations, but at equal task frequency they also cost little when we choose incorrectly. Rather than count wrong choices, we can measure their expected loss in success rate on fresh episodes:
+(15)
+Each task contributes its frequency B.1). Because high-gap decisions matter more, routing can recover most of the available gain even when many winners remain uncertain (Figure 10).
+The same distinction appears in repeated GPT–DeepSeek evaluations on 32 coding tasks (Figure 11). From one to seven selection attempts per model, Terminal-Bench gain rises from 4.3 to 8.5 pp, while SWE-bench stays at 0.3–0.8 pp (panel A).
+On the 25 tasks with initially equal success rates, disagreement remains frequent (53% to 31%), yet model choice has almost no measured benefit. On the other seven tasks, disagreement falls from 27% to 2% and the chosen model’s fresh advantage rises from 25 to 48 pp. Initially equal observed rates need not mean equal true probabilities. Further evaluation is valuable on a few tasks; Section 6.4 tests adaptive discovery.
+6.3 When more models make routing worse
+Selection noise can also make larger model pools less reliable.
+Opportunity versus dilution.
+Let
+(16)
+For two models, 6. 4 eliminates the 30 pp gain. A dominated model cannot increase either optimum.
+Mean pairwise energy measures gap strength across the pool:
+(17)
+Estimate it using Equation 11. Adding a model dilutes this average if its mean squared gap to the existing models is below the previous mean; otherwise it can increase it.
+Finite-data selection.
+Consider two equally frequent tasks: A succeeds with probabilities
+(a) Theoretical example — fixed evaluations per model
+A + B
+A + B + C
+Number of models
+2
+3
+Evaluations per model and task
+1
+1
+True oracle success
+80%
+80%
+Best static success
+50%
+50%
+Available routing gain
+30 pp
+30 pp
+Independently scored router success
+68.0%
+61.6%
+Available gain recovered
+60.0%
+38.7%
+(b) SuperGPQA — fixed total evaluation budget
+Model pool
+Evaluations/model
+Success
+Gain over Opus
+Opus
+4
+80.4%
+—
+Opus + GPT
+2
+81.7%
++1.3 pp
+Opus + Kimi
+2
+81.8%
++1.4 pp
+Opus + DeepSeek
+2
+81.3%
++0.9 pp
+All four models
+1
+79.7%
+pp
+In Table 4(a), expected success falls even as total selection attempts rise from four to six: C sometimes passes when a stronger model fails, although an optimal rule could ignore it. Energy falls from B.2). In (b), adding models also reduces evaluation depth: the full pool (Opus, GPT, Kimi, DeepSeek) trails each listed pair and static Opus. These descriptive results do not establish significant or universal degradation. Under fixed per-model budgets the best observed pair also matches or beats the full pool on the 89 SWE-bench, 47 Terminal-Bench and 80 SuperGPQA development tasks, but retrospective selection favors the best pair (companion data).
+6.4 Optimal evaluation allocation
+If routing mistakes have unequal consequences, why give every task the same budget? We can allocate evaluations both between models within a task and across tasks.
+6.4.1 Optimal model allocation within a task
+For a fixed combined task budget B.3):
+(18)
+For example, a model with 50% success receives about five times the episodes of one with 99% success. This minimizes variance under a shared budget and positive variances, not arbitrary discrete decision loss; strict per-model caps require joint allocation.
+6.4.2 Optimal task allocation across the evaluation
+For this allocation subproblem only, assume balanced repeats within each task,
+(19)
+Spend the next episode pair where its expected marginal reduction in regret is largest. For a practical adaptive algorithm, use a posterior over unknown rates and select the task–model observation with greatest expected reduction in posterior opportunity loss per cost. Greedy acquisition is a baseline, not a globally optimal finite-horizon policy (Appendix B.4).
+When the probabilities are known, exact integer allocation (Appendix B.3) recovers more gain than uniform sampling at limited budgets, as the four-task example demonstrates (Figure 12A). A practical evaluator must instead discover those differences from observations, so we compare adaptive and uniform allocations at matched budgets.
+On coding tasks (Figure 12B), the advantage of adaptive allocation is much smaller. At 128 attempts (two per model and task on average), uniform gains 3.66 pp, regret-aware sampling 3.77 pp and the privileged reference 4.71 pp. The largest adaptive improvement is 0.4 pp, within replay variability (standard deviations around 1.1 pp). All curves meet when selection observations are exhausted. Identifying where to evaluate is itself difficult.
+6.5 Identifying economic specialization
+Whereas the preceding sections estimate quality-routing gains, we now ask how much inference cost can be saved at a given quality. The linear utility formulation of Section 3.4 provides a way to explore the quality–cost frontier. The utility gap 3.4) subtracts the weighted cost difference from the quality gap. Known costs change the numerator in Equation 12 to
+(20)
+For independent models, variance-minimizing allocation uses the standard deviation of episode utility (Section 6.4). Cost can make decisions easier or harder to identify. The relevant baseline is the best fixed model for each penalty: a static mixture cannot exceed its linear utility, though matched-cost mixtures provide a quality–cost reference.
+Quality–cost frontiers. We compare all four fixed models, their randomized mixtures and task-specific policies across the full development sets. We use the original ten utility penalties, selecting on one half of the breadth (or SuperGPQA) attempts and scoring on the other, then reversing and averaging. Quality and cost are task-weighted; zero-penalty ties favor cheaper models. Convex combinations of the scored policies give exploratory frontiers (Figure 13); reported costs are relative to the highest-quality fixed model within each benchmark.
+On SWE-bench, DeepSeek already approaches Opus quality (92.1% vs. 93.3%); routing closes that gap at a small cost premium over DeepSeek. On Terminal-Bench, GPT dominates every other static model, leaving much smaller estimated savings. SuperGPQA shows a larger quality–cost separation. Table 5 compares the objectives at the best-quality static reference.
+Cost saving at
+Quality gain at
+Benchmark
+Reference
+Quality
+matched quality
+matched budget (pp)
+SWE-bench
+Opus
+93.3%
+82.4% [81.3, 84.8]
+0.0 [, 3.4]
+Terminal-Bench
+GPT
+88.3%
+12.0% [, 22.2]
+1.8 [, 4.4]
+SuperGPQA
+Opus
+80.4%
+77.6% [70.1, 83.7]
+1.7 [, 5.1]
+At the matched-quality points, the quality differences have intervals of B.5 details the estimation procedure. The uncertainty and retrospective choice of operating points preclude claims of confirmed fixed-quality savings or transfer to new tasks.
+7 Learnable specialization
+Notation for observable context and pooling
+Latent task and its index
+Observed context and its realization
+Selected model and its realized index
+Binary pass/fail outcome and its realization
+Context distribution given task
+Conditional pass probability for model
+Assigned cluster and its index
+Probability of assigning task  to cluster
+Cluster traffic frequency
+Conditional mean performance gap
+7.1 Knowing is not learning
+We model production as a population of
+Let
+(21)
+This leaves the router with partial feedback: it can log the outcome of its chosen model, but not the counterfactual outcomes (Figure 14).
+Even an optimal context-based router may fall short of the task oracle. Let
+(22)
+(23)
+For two models, let C.1):
+(24)
+This loss is zero if the context identifies the winner, even if it does not identify the exact task. It is large when indistinguishable contexts favor opposite models. For a context policy,
+(25)
+More observations can reduce learning error (including representation, estimation and optimization error), but cannot recover information absent from the input. This is the observability barrier. Without structural assumptions, repeated evaluations of known tasks do not guarantee generalization to new tasks. The same decomposition applies to expected utility for economic routing, under the analogous reward-invariance assumption.
+How much of the original routing opportunity is visible to the router? Let observable routing opportunity ratio is
+(26)
+A representation behavioral representation is to expose differences in model performance, not merely semantic similarity or task difficulty.
+A behavioral representation can make opposing specialists easier to separate (Figure 15A–B). In the controlled Gaussian simulation (Figure 15C), at signal correlation
+7.2 Do learned routers generalize?
+Our benchmarks test generalization to held-out task identities, not merely to fresh attempts on known tasks. They do not separately test recognition of new context variations of recurring tasks. We compare four text-based routers: logistic winner classification, Beta-posterior soft labels, per-model ridge outcome regression and regret-weighted classification. All use TF–IDF of pre-routing information: issue descriptions and difficulty, terminal metadata (not full instructions), or SuperGPQA questions and options.
+We tune regularization by leave-one-group-out cross-validation within training, excluding selectively repeated coding tasks. No router beats the training-selected static model on validation. We refit on train and validation, freeze the routers and static choice, and score once on unseen groups. Aggregate model solve counts were visible before freezing, reportedly unused in tuning or selection; Appendix C.2 documents the verification limits. As a privileged reference, same-task selection chooses a model using separate attempts on the test task itself; it is neither deployable nor an oracle bound. The resulting gains are compared in Table 6.
+SWE-bench
+Terminal-Bench
+SuperGPQA
+Test tasks / groups
+25 / 3
+13 / 4
+20 / 10
+Static model
+Opus
+GPT
+Opus
+Static success (%)
+88.0
+66.7
+78.3
+Success gain over static selection (pp)
+Same-task selection
+Winner classifier
+0.0
+0.0
+0.0
+Soft labels
+0.0
+Outcome regression
+0.0
+0.0
+Regret-weighted classifier
+0.0
+0.0
+Same-task selection produces positive gain estimates on all three benchmarks, but their reported 95% group intervals are wide (
+These results suggest that a positive same-task estimate is insufficient evidence of transferable routing value. They do not identify the observable ceiling from Section 7.1: limited data, a weak representation or missing context may all explain the failure. The few independent test groups and restricted terminal task text are particularly important limitations. Secondary, selectively repeated tasks are reported in the supplementary results; including them does not change the pooled coding conclusion.
+Economic routing. The frozen outcome-regression router never beats the development-selected static model on primary test groups at any tested penalty. The same-task results in Section 6.5 do not establish cost savings at fixed quality on unseen tasks. Neither objective demonstrates successful transfer in this setup.
+7.3 Learning at production scale: the pooling dilemma
+The held-out results motivate asking how recurring production requests could supply enough data to learn a router. Under the latent-task model of Section 7.1, individual tasks may occur rarely, and their varying contexts may obscure their identities. Even if every task eventually recurs, collecting enough outcomes for each model and task can be expensive. Pooling means sharing observations across latent tasks, through groups or a shared predictive model. Hard clustering assigns each incoming context to a group and uses one model per group. Ideally, variations of the same task map to the same group, and different tasks with the same preferred model share observations. Overlapping context distributions may instead mix tasks that favor opposite models (Figure 16).
+Let
+(27)
+Let
+(28)
+The same oracle identity as in Equation (24) yields this expression (Appendix C.1). A cluster need not reproduce task identity to be useful; it needs to preserve decision-relevant gaps (Figure 17). If all nonzero gaps within a cluster have the same sign, no quality-routing opportunity is lost. Two ideal groups (A wins, B wins) suffice for two models under a fixed objective; exact ties may join either or form a third group. For
+Finer groups can preserve gap magnitudes and support varying cost objectives but leave fewer observations per group. Partial pooling and outcome regression need not impose a common winner. Choose a grouping of
+The cost of imperfect recognition. An assignment error here means placing a request in a group favoring the opposite model, not failing to recover its exact task identity. Consider equally frequent symmetric specialists with absolute gap
+(29)
+Even infinite data cannot recover more than attenuated ceiling, the budget multiplier is
+(30)
+At 10% assignment error, the ceiling falls to 80% and the multiplier is 1.56; at 20%, they are 60% and 2.78. Recognition errors both destroy opportunity and make the remaining signal harder to estimate.
+From evaluation budgets to production traffic. Suppose we target a fraction original task-oracle gain, rather than of the reduced cluster ceiling. Inverting Equation (29) for
+(31)
+The required traffic diverges as C.3). Expected exploration counts do not guarantee coverage.
+Perfect grouping reduces required traffic tenfold in the planning example in Table 7, but even a 5% cross-specialist error nearly doubles the perfect-cluster requirement. At 10% error the target reaches the ceiling.
+Grouping / recognition error
+Production requests
+Ceiling
+500 task IDs
+821,000
+100%
+50 perfect clusters
+82,000
+100%
+50 clusters, 5% cross-specialist error
+157,000
+90%
+50 clusters, 8% cross-specialist error
+278,000
+84%
+50 clusters, 10% cross-specialist error
+No finite budget (model)
+80%
+At fixed variance and recovery target, traffic scales linearly with group count and inversely with the squared true gap (Figure 18); halving the gap quadruples traffic. Two equally frequent, perfectly recognized groups would need roughly 3,300 requests at a 10 pp gap if their winners still need to be learned.
+The group count is illustrative, not optimal. These estimates assume a fixed recurring task population, stationary gaps and an existing grouping rule with the stated error rate. They quantify traffic to learn model preferences within groups, not traffic to discover a suitable representation or handle novel tasks. They do not establish that hard clustering outperforms shared prediction. Our coding experiments do not test recognition errors or optimal grouping. The calculation in Appendix C.3 reproduces the traffic estimates in Table 7.
+8 Conclusion: When is routing worth learning?
+Not all apparent specialization is genuine. Not all genuine specialization is identifiable within a feasible evaluation budget. And not all identifiable specialization can be learned from the available context.
+On SWE-bench and Terminal-Bench, noise-corrected specialization measures indicate that much of the apparent specialization is attributable to evaluation noise. Independent evaluations support this finding: much of the apparent routing gain disappears when model choices are scored on fresh attempts. Together, these results suggest that naive estimates substantially overstate the routing opportunity recoverable from limited evaluations.
+The objective of evaluation allocation is to minimize routing regret, not to identify every task winner. Near ties are expensive to resolve but inexpensive to get wrong, while larger differences matter more but are often easier to identify. A regret-based allocation strategy therefore directs each additional evaluation toward the task and model for which it is expected to reduce future routing regret the most. In our benchmark experiments, adaptive allocation yields only modest improvements over uniform sampling, illustrating the difficulty of estimating where additional evaluations are most valuable.
+For the separate objective of reducing inference cost while maintaining quality, retrospective estimates at the best fixed model’s observed success rate suggest savings of 82.4% on SWE-bench, 12.0% on Terminal-Bench and 77.6% on SuperGPQA. These estimates highlight the importance of competitive static alternatives, although uncertainty remains about whether quality is maintained and savings transfer to unseen tasks.
+Discovering specialization does not guarantee that it can be learned. None of the four text-based routers improves on static selection across 58 held-out tasks, and learned economic routing faces the same difficulty.
+Learning in production can require substantial amounts of data. In our analytical planning example with 500 recurring tasks, a ten-percentage-point model gap and 10% exploration, recovering 80% of the original routing gain requires approximately 821,000 requests. Pooling tasks into 50 perfectly recognized groups reduces this requirement to 82,000, but a 5% cross-specialist assignment error raises it to 157,000. The quality of the task representation thus affects both how much routing gain can be recovered and how much data is needed to recover it.
+These findings motivate the decision framework in Figure 19: establish whether specialization is genuine and valuable, whether consequential differences can be identified, and whether they can be recognized from the available context.
+Limitations. Our small, partially saturated benchmarks restrict both quality headroom and training diversity. Related tasks may further reduce effective diversity; we do not explicitly model cross-task dependence. We cannot determine whether unsuccessful generalization reflects insufficient training data, missing context or inadequate representations. The production estimates assume stationary model preferences and an existing grouping rule; the data required to learn such a representation remain unknown.
+Outlook. Routing from request context alone is akin to asking a software developer to estimate the difficulty of a change without inspecting the codebase. Much of the attainable routing gain may therefore lie in efficiently acquiring and aggregating task context rather than in developing more sophisticated routing algorithms. Quantifying the routing lift from richer task context, while accounting for its acquisition cost, is a natural next step.
+Appendix A Apparent specialization
+Derivations and uncertainty estimates for Section 5.
+A.1 Derivation of apparent routing gain
+We derive the approximation in Equation (10) and the exact curves in Figure 6A. Assume
+Dividing by
+which is Equation (10). The exact sum gives 8.81 pp at
+Estimated rather than true static reference. With
+A.2 Derivation of noise-corrected specialization energy
+Equation (11) estimates
+Because 11).
+Between-task gap variance. The true weighted variance is
+Both corrections require fixed evaluation counts; adaptive stopping need not preserve unbiasedness. Energy measures magnitude, not complementarity or oracle gain.
+A.3 Estimation of empirical uncertainty
+For Section 5.3 and Figure 8, resample groups (repositories, terminal categories or disciplines) with replacement, preserving paired task comparisons and weighting tasks equally. Percentile intervals use 500 draws; sensitivity runs use 1,000 draws across five seeds (endpoints vary by up to 1.3 pp). This preserves within-group dependence; cross-group dependence is not modeled, and few groups can make intervals unreliable.
+Appendix B Identifiable specialization
+This appendix derives the identification probabilities, regret and allocation rules in Section 6, then documents the estimation of its quality–cost frontiers.
+B.1 Winner identification and expected routing regret
+We derive Equations (12)–(15) and the exact identification curves in Figure 9. Suppress the task index and assume
+For equal repeats
+Exchange labels when B is better. With one attempt per model this becomes
+Normal approximation and repeat requirements. Independence gives the gap variance 12). For equal repeats,
+recovering Equation (13).
+Counting winners versus minimizing regret. For tasks with unique winners, let 14)); adaptive sampling can induce covariances. On a fresh attempt, choosing the wrong model loses 7) therefore gives
+which is Equation (15). The exact expected recovery plotted in Figure 10 is
+B.2 Counterexample: adding models can reduce routing performance
+We reproduce Table 4(a). On either task, one model has probability 0.8, the other models 0.2. With two models, one selection attempt per model gives
+With three models, condition on the strong model’s selection outcome. If it passes, it is chosen with probability 1,
+Fresh success is
+B.3 Optimal evaluation allocation
+We derive Equations (18) and (19) and the exact known-parameter allocation in Figure 12A. These solve two different problems: allocating a task’s budget between models and allocating the overall budget across tasks.
+Within-task allocation. For positive variances, minimize
+This is Equation (18); discrete counts, minimum counts and per-model caps require a constrained design.
+Across-task allocation. Impose balanced repeats 15)) gives the objective in Equation (19), where
+with
+Exact integer allocation. Let B.1 (zero loss for true ties). If
+Backtracking the maximizing
+B.4 Bayesian adaptive evaluation
+Section 6.4 describes a practical alternative when the probabilities are unknown. With independent
+Given observations
+For a candidate evaluation of model
+Compute the expectation using the predictive pass and fail probabilities and the corresponding updated posteriors. Select the largest feasible
+B.5 Estimation of quality–cost frontiers
+The following procedure constructs Figure 13 and Table 5 (Section 6.5).
+1. Cohorts and policy selection. Use the full development cohorts (89 SWE-bench, 47 Terminal-Bench and 80 SuperGPQA tasks), excluding extra coding repeats. Use the original penalty grid
+2. Independent scoring. Score choices on the disjoint half, reverse and average using the two coding breadth attempts or odd/even SuperGPQA attempts. Weight tasks equally; score fixed policies on the same outcomes. Let
+3. Frontiers and operating points. The static frontier includes the four fixed models; the routing frontier adds the ten independently scored routing policies. Take nondominated convex-hull boundaries: random mixtures of policies have quality
+Normalize costs to
+4. Uncertainty. Resample paired groups 20,000 times. Reaggregate paired task-level costs and outcomes, recompute relative savings and quality differences, and take the 2.5th and 97.5th percentiles. Fix policy identities, reference and mixture weights; do not reoptimize the frontier or match. These are pointwise, not selection-adjusted intervals; matching need not persist in resamples. Few groups can make intervals anti-conservative, and observed matching does not establish noninferiority.
+Appendix C Learnable specialization
+This appendix derives the limits imposed by available context and the traffic requirements for learning under imperfect recognition in Section 7. It also documents the unseen-task evaluation protocol.
+C.1 Derivation of observable routing opportunity and clustering regret
+We derive the ambiguity loss in Equation (24), the observable opportunity ratio in Equation (26) and the clustering regret in Equation (28). Under the latent-task model of Section 7.1, define the common mean
+Subtracting the context oracle from the task oracle cancels the common mean and yields Equation (24):
+The inequality follows from conditional Jensen:
+For 26):
+If only the assigned cluster 7.3. Hence 28):
+For a cluster assignment based only on
+C.2 Unseen-task evaluation protocol
+This note supports Section 7.2 and Table 6. The test report discloses that aggregate per-model solve counts were printed before the routing policies and static baselines were frozen, reportedly without influencing selection or tuning. Artifact hashes verify the frozen artifacts, not the information used to select them. The ancillary package provides selected development outcomes, test summaries and reconstructed checks; original campaign and follow-up scripts and episode-level test outcomes were unavailable.
+C.3 Derivation of production traffic requirements
+We derive Equations (29)–(31), which underpin Table 7 and Figure 18. Assume two equally frequent specialist types, signed gaps
+1. Attenuation and maximum recoverable gain. With
+2. Identify the better model within a group. With 12) therefore gives
+which is Equation (29).
+3. Repeats at a fixed fraction of the reduced ceiling. Holding 30)), at constant variance.
+4. Repeats at a fixed fraction of the original gain. Instead, for target
+The target is unreachable with finite repeats at or above
+5. Translate repeats into traffic. With uniform two-model exploration on a fraction 31). For unequal group frequencies use
+Worked example (Table 7). For 500 task IDs, perfect recognition gives
+With 50 perfect clusters the same
+Partial feedback and ongoing exploration. Production logs context 7 and Figure 18 instead target the exploitation policy.
+AI assistance. ChatGPT assisted with mathematical exploration, manuscript drafting, numerical analysis code and figure generation.
+References
+[1]
+C. E. Jimenez et al. SWE-bench: Can Language Models Resolve Real-World GitHub Issues? ICLR, 2024. Proceedings.
+[2]
+M. A. Merrill et al. Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in Command Line Interfaces. ICLR, 2026. arXiv:2601.11868.
+[3]
+M-A-P Team et al. SuperGPQA: Scaling LLM Evaluation across 285 Graduate Disciplines. NeurIPS, Datasets and Benchmarks Track, 2025. arXiv:2502.14739.
+[4]
+Q. J. Hu et al. RouterBench: A Benchmark for Multi-LLM Routing System. arXiv preprint, 2024. arXiv:2403.12031.
+[5]
+I. Ong et al. RouteLLM: Learning to Route LLMs from Preference Data. ICLR, 2025. arXiv:2406.18665v4.
+[6]
+H. Li et al. LLMRouterBench: A Massive Benchmark and Unified Framework for LLM Routing. Findings of ACL, pp. 37733–37754, 2026. arXiv:2601.07206.
+[7]
+S. Wang, J. White, S. Allahyar, D. Atreja, U. Zaratiana, and K. Zhang. Dynamic LLM Routers are Often Misguided. arXiv preprint, 2026. arXiv:2610.02762v1.
+[8]
+T.-R. Chen. What Does a Routing Oracle Measure Under Stochastic Decoding? Coupling, Scorer Choice, and Single-Commit Ceilings. arXiv preprint, 2026. arXiv:2607.03436v3.
+[9]
+I. F. Shihab, A. S.-A. M. M.-I. Al Ahsan, and M. N. Swaqeeb. Opportunity Is Not Realizability: Selection-Valid Diagnostics for Multi-LLM Routing. arXiv preprint, 2026. arXiv:2608.08265.
+[10]
+Y. Lu, D. Kjorvezir, A. Gjorgjevikj, C. Doerr, and T. Eftimov. Routeability Before Routing: Routeability Audit Protocol (RAP) and RouteabilityBench for Audited LLM Model Selection. arXiv preprint, 2026. arXiv:2611.34825v1.
+[11]
+B. Fowler et al. The Capability Frontier: Benchmarks Miss 82% of Model Performance. arXiv preprint, 2026. arXiv:2606.26836v1.
+[12]
+V. Gabillon, M. Ghavamzadeh, A. Lazaric, and S. Bubeck. Multi-Bandit Best Arm Identification. NeurIPS, vol. 24, 2011. Proceedings.
+[13]
+S. Bubeck, T. Wang, and N. Viswanathan. Multiple Identifications in Multi-Armed Bandits. ICML, PMLR 28(1), pp. 258–265, 2013. Proceedings.
+[14]
+J. Neyman. On the Two Different Aspects of the Representative Method: The Method of Stratified Sampling and the Method of Purposive Selection. Journal of the Royal Statistical Society, 97(4), pp. 558–606, 1934. DOI: 10.1111/j.2397-2335.1934.tb04184.x.
+[15]
+S. Chen, W. Jiang, B. Lin, J. T. Kwok, and Y. Zhang. RouterDC: Query-Based Router by Dual Contrastive Learning for Assembling Large Language Models. NeurIPS, 2024. arXiv:2409.19886.
+[16]
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran. EmbedLLM: Learning Compact Representations of Large Language Models. ICLR, 2025. arXiv:2410.02223.
+[17]
+W. Wei et al. Learning to Route LLMs from Bandit Feedback: One Policy, Many Trade-offs. arXiv preprint, 2025. arXiv:2510.07429.
+[18]
+S. Athey and S. Wager. Policy Learning with Observational Data. Econometrica, 89(1), pp. 133–161, 2021. DOI: 10.3982/ECTA15732.
+[19]
+C. Gentile, S. Li, and G. Zappella. Online Clustering of Bandits. ICML, PMLR 32(2), pp. 757–765, 2014. Proceedings.
+[20]
+OpenRouter. LLM Rankings: Top Models by Task (Implementation). Live rankings, accessed December 2026. Website.

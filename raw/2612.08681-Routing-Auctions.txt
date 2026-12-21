@@ -1,0 +1,524 @@
+Specialists Hold, Generalists Discount: Asymmetric Equilibrium in LLM Routing Auctions
+Xinyu Hou
+Affiliation: University of Science and Technology of China
+Affiliation: Hefei, Anhui
+Email: houxinyu123@mail.ustc.edu.cn
+Yang Lu
+Affiliation: University of Houston
+Affiliation: Houston, TX 77204
+Email: ylu17@central.uh.edu
+Rabimba Karanjai
+Affiliation: PayPal AI, PayPal
+Affiliation: San Jose, CA 95112
+Email: rabimba@gmail.com
+Pei-Chi Pan
+Affiliation: University of Houston
+Affiliation: Houston, TX 77204
+Email: ppan@cougarnet.uh.edu
+Sen Lin
+Affiliation: University of Houston
+Affiliation: Houston, TX 77204
+Email: slin50@Central.UH.EDU
+Lei Xu
+Affiliation: Kent State University
+Affiliation: Kent, OH 44242
+Email: lxu12@kent.edu
+Weidong Shi
+Affiliation: University of Houston
+Affiliation: Houston, TX 77204
+Email: wshi3@uh.edu
+Abstract
+Routing systems for large language models match queries to suppliers on cost–quality grounds, usually taking supplier prices as given. We study the complementary supply-side pricing problem as a sealed-bid first-price reverse auction over collaboration modes. We establish mixed-strategy Bayesian Nash equilibrium (BNE) existence for the finite game and a conditional monotone pure-strategy existence result for continuous games with aggregate own-price monotonicity and continuous payoff aggregates. Cache-based solvers separate routing estimation from equilibrium computation. Experiments use calibrated profiles of nine open-weight LLMs spanning 3B–32B parameters and three task categories. In the tested markets, task leaders tend to retain high own-task bids while weaker substitutes discount; a dominant generalist can weaken this differentiation. Direct audits show that the learned routing caches are not uniformly monotone. We therefore compute mixed profiles by fictitious play and certify them by exhaustive finite-grid unilateral-deviation residuals, rather than invoking the conditional pure-strategy theorem; iterated best response cycles on the audited learned games and serves only as a diagnostic. Analytical-router and finer-grid controls preserve the qualitative price ordering, while cycle periods and supports change. We report monetary consumer surplus, supplier profits, and total welfare separately from the customer’s price-weighted utility. The findings characterize the tested routing markets, not a universal pricing law.
+1 Introduction
+LLMs in production face a substantial price spread: 3–4× across providers serving the same open-weight model and roughly 100× across model classes (as of April 2026; see Appendix  E.11 for source data). Routing systems (MasRouter (Yue et al., 2025), RouteLLM (Ong et al., 2024), FrugalGPT (Chen et al., 2023a), and others) exploit this widespread by matching queries to suppliers on cost-quality grounds. Almost all prior routing work optimizes from the demand side: given a population of suppliers with fixed prices, how should the router choose? The dual question: given a routing mechanism, how should LLM suppliers price into it? has received almost no formal treatment, and supplier incentives feeding into it will shape the eventual welfare properties of the routing infrastructure being built now.
+We model supplier-side pricing as a sealed-bid first-price reverse auction (SBFP-RA) layered over a fixed cost–quality routing policy. A selected collaboration mode may use one supplier or several suppliers in different roles. The solver is cache-compatible: learned, analytical, or cascade-based routing rules can supply their own allocation tables. This computational interface does not imply that all routers satisfy the hypotheses of our existence results or induce the same equilibrium. Sealed bids represent simultaneous private offers; first-price payment means that each active supplier receives its own quoted payment. The platform implements the customer’s routing policy rather than choosing an additional strategic objective.
+Our contributions can be summarized as follows.
+(1) We formulate the supply-side pricing game induced by query-dependent cost–quality routing over heterogeneous LLM suppliers.
+(2) We establish finite-game mixed BNE existence and conditional continuous-game monotone pure BNE existence. We separate cache construction from equilibrium computation, compute candidate mixed profiles by fictitious play, and certify them by exhaustive unilateral-deviation checks.
+(3) We evaluate calibrated markets using nine open-weight LLMs. Task-dependent price ordering survives analytical-router and finer-grid controls in the tested cohorts, although pure versus mixed behavior, supports, and cycle periods depend on the routing rule and grid.
+(4) We report welfare in common monetary units, separating consumer surplus and supplier profits from price-weighted customer utility. Reserve factors and alternative tie-breaking are candidate design interventions; their effects require separate evaluation. The code for this work is publicly available.11
+1
+https://github.com/paypal/research/NeurIPS%202026/Specialists-Hold-Generalists-Discount
+2 Related work
+LLM routing: the demand side. Recent work trains query-to-supplier routers under cost-quality tradeoffs. MasRouter (Yue et al., 2025) learns a cascaded controller over collaboration modes, roles, and suppliers; RouteLLM (Ong et al., 2024) trains routers on human preference data to direct
+queries to the cheapest supplier whose quality is acceptable; FrugalGPT (Chen et al., 2023a) cascades suppliers from cheapest to most expensive; HybridLLM (Ding et al., 2024) and AutoMix (Aggarwal et al., 2024) route on predicted query difficulty and self-verification, respectively. All take supplier prices as exogenous. Guo et al. (2025) studies single-leader Stackelberg pricing; we study the multi-supplier simultaneous reverse auction.
+Auction theory. Classical first-price auctions and procurement provide the starting point (Krishna, 2010; McAfee and McMillan, 1987; Milgrom and Weber, 1982; Che, 1993; Asker and Cantillon, 2008). Asymmetric competition has well-established antecedents (Maskin and Riley, 2000; Cantillon, 2008). We use the single-crossing framework of Athey (2001) under explicit continuity conditions; general discontinuous-game results (Reny, 1999) require additional hypotheses and are not invoked automatically for deterministic routing. Unlike homogeneous-product Bertrand competition, query-dependent capability and collaboration modes allow suppliers to be substitutes on some tasks and complements on others. Unlike Stackelberg pricing, the suppliers here move simultaneously with private costs. The contribution is this calibrated demand structure and its supply-side implications, rather than a new general auction existence theorem. Where the computed equilibria are mixed, quoted prices are dispersed, as in classical models of sales and price dispersion (Varian, 1980); here the dispersion arises from a quality-sensitive allocator rather than from consumer search.
+Vertical product differentiation. The asymmetric pattern we find — specialists holding flat markups while generalists compete on price — has a natural reading in the industrial-organization literature on vertical product differentiation (Hotelling, 1929; Salop, 1979; Tirole, 1988; Shaked and Sutton, 1983; Mussa and Rosen, 1978).
+The routing-auction setting can thus be read as a particular instantiation of a general phenomenon, with our contribution being the calibration to actual LLM capabilities and the resulting implications for market design.
+LLMs as economic agents. A separate line of research studies LLMs as strategic actors in auctions or pricing games (Chen et al., 2023b; Shah et al., 2025; Fish et al., 2024). We ask a different question: they study what LLMs do; we study what LLM markets do. Our bidders are not prompted language models but supplier organizations setting price functions; the LLM is the priced commodity, not the strategic actor.
+Research questions.
+We organize the paper around three questions. (RQ1) Does supplier-side pricing under a fixed cost-quality optimizing router admit a Bayesian Nash equilibrium, and what does the equilibrium look like? (RQ2) On real LLM cohorts, when does the predicted asymmetric pattern actually arise, and when does it degenerate? (RQ3) How does customer price-sensitivity shape the pattern? Specifically, does intensifying price competition strengthen or weaken specialist rents? Theory (§4) answers RQ1; calibrated empirics on three trios (§6.2) answer RQ2; the 6.3) answers RQ3.
+3 Model formulation
+Multi-agent system design space.
+We formalize the design space of a multi-agent system (MAS) by the finite set of collaboration modes Solo, sequential composition in Chain, or parallel aggregation in Ensemble; role-level specifics within a mode are abstracted as in Yue et al. (2025).
+Bayesian game with three parties.
+Application-level examples of role-specialized LLM collaboration include
+UniTranslator for code translation
+(Karanjai et al., 2025a) and HPCAgentTester for HPC unit-test
+generation (Karanjai et al., 2025b). These motivate the
+collaboration abstraction; we do not model their full adaptive workflows. We model the pricing interaction as a Bayesian game with per-type discount vector base fee in mode
+(1)
+where
+Timing and information.
+Stage (i): each provider before observing the query; the customer acts after observing both bids and the query.
+Customer utility and routing policy.
+For a mode
+(2)
+and an ideal optimal policy satisfies
+The cache interface accommodates different fixed routing policies. The continuous-game pure-strategy result additionally requires aggregate own-price monotonicity and payoff continuity, stated in Section 4. Neither property follows solely from training a policy to optimize Equation (2). Learned finite games are assessed directly using their cached payoffs.
+Provider utility and equilibrium.
+Provider
+(3)
+where
+4 Theoretical results
+This section separates three statements. The finite Bayesian game always admits a mixed BNE. Continuous-game existence requires additional continuity assumptions. Aggregate own-price monotonicity then yields increasing differences and, under those additional conditions, a monotone pure BNE. These statements do not guarantee convergence of iterated best response or prove the empirical specialist–generalist ordering.
+(Existence of mixed-strategy BNE).
+We begin with the discrete formulation, in which both the type space and action space are finite grids; this is the formulation solved numerically in Section 5.
+Theorem 1 (Existence in the Discretized Game).
+Consider the discretized game
+Theorem 1 concerns the finite game, not convergence of a particular solver. For continuous actions we state explicit sufficient conditions for existence; the mixed result is given in Appendix A.3. The pure result below adds aggregate allocation monotonicity.
+(Type decomposition and existence of monotone pure-strategy BNE).
+We first make the following assumptions:
+Assumption 1 (Regularity).
+(C1) The type space
+Assumption 2 (Aggregate Own-Price Monotonicity).
+For each supplier
+(4)
+Holding every other bid component fixed,
+Assumption 2 concerns aggregate expected tokens, not each individual mode probability. The mode-wise condition is stronger: it implies aggregate monotonicity because token quantities are non-negative. The converse need not hold, since traffic can move between modes involving the same supplier. For positive public token prices, exact maximization of the stated linear-payment objective implies aggregate token monotonicity, but not mode-wise monotonicity (Remark 1 in Appendix A.4). Approximate learned optimization does not guarantee the aggregate condition. The learned caches do not satisfy the aggregate condition at every grid comparison: expected billable tokens increase after an own-price increase in 5; Appendix G), and Theorem 2 is not used for them.
+A defining feature of our model is that a provider’s utility decomposes additively across query types, which allows us to apply one-dimensional results from Athey (2001) to the multi-dimensional game.
+Lemma 1 (Additive Separability).
+Provider
+(5)
+where
+Theorem 2 (Conditional Monotone Pure-Strategy BNE).
+Under Assumptions 1 and 2, suppose additionally that, for every
+are jointly continuous in the type-
+Additive separability reduces the game to scalar-action Bayesian subgames. Within each subgame, aggregate own-price monotonicity implies increasing differences between a supplier’s bid and private cost type. Together with payoff continuity and the remaining standing assumptions, this allows us to apply the existence result of Athey (2001), yielding a monotone pure-strategy equilibrium for each query type. These per-type equilibria can then be combined into an equilibrium of the original game; see Appendix A.6. Deterministic mode switches can violate continuity, and finite-grid audits do not establish continuous-domain hypotheses. Theorem 2 is not used as a certificate for the learned profiles.
+(Economic implications).
+We distinguish cost monotonicity, which follows under the theorem’s conditions, from cross-task pricing comparisons, which require additional payoff ordering.
+Corollary 1 (Effective Price Monotonicity).
+In the equilibrium of Theorem 2, the per-token quote
+Corollary 1 recovers the familiar conditional prediction that higher private costs support weakly higher quotes. It does not state that all learned-grid profiles satisfy the theorem’s assumptions.
+Corollary 2 (Conditional Cross-Task Pricing).
+Fix a supplier, a cost, and opponents’ strategies. Let
+This sufficient condition formalizes one way cross-task bid ordering can arise. Capability advantage or lower demand sensitivity alone does not establish the required payoff ordering. The specialist–generalist pattern in Section 6 is an observation in the tested markets, not an unconditional consequence of the existence theorem.
+5 Computational method
+Training is confined to constructing a fixed routing cache on finite cost and bid grids; two solvers then operate on the cached game by arithmetic. Iterated best response (IBR) is used as a diagnostic, whereas fictitious play (FP) produces the reported mixed profiles, each certified by exhaustive enumeration of unilateral grid deviations. Theorem 1 guarantees that an exact mixed BNE of each finite game exists; the certificate bounds every supplier–cost type’s gain from a unilateral grid deviation from the reported profile.
+(Discretization).
+We discretize the cost interval
+(Customer policy cache).
+The most expensive primitive is the customer’s optimal routing policy 2), a cascade-based selection rule, or an analytical decision rule, can be queried at the discrete grid points and stored. We adopt this approach: rather than recomputing B describes the specific instantiation used in our experiments). The separation property in Section 3 implies 2 and proof in Appendix B). With two providers and three types
+(Iterated best response as a diagnostic).
+IBR (Algorithm 1 in Appendix B) carries out one round per provider, enumerates candidate
+(Fictitious play: reported profiles).
+FP (Brown, 1951) treats each supplier–cost pair as an agent. In each round, each agent in turn best-responds to the rivals’ current empirical mixtures, taking expectations over rivals’ costs and over their past best responses; its reported strategy is the empirical frequency of its own past best responses (Algorithm 2 in Appendix B). The "Mix" profiles in Table 1 are these FP outputs. FP converges for special classes such as two-player zero-sum games (Robinson, 1951) but can cycle in general (Shapley, 1964). We therefore use FP only to find a candidate and rely on the certificate below, never on FP convergence.
+(Certification).
+For a cost-conditional mixed profile G.2). We report 1, the maximization splits into
+Given a cache, initialization, update schedule, and tie-breaking rule, the IBR computation is deterministic. This is cache compatibility, not invariance to the router: changing the routing rule changes the induced game. The analytical control preserves qualitative comparative-advantage pricing, but its pure fixed points differ from the learned games’ cycles (Appendix B.6).
+6 Empirical findings
+We now study numerical pricing behavior in synthetic and calibrated finite games. The continuous pure-existence theorem is conditional and is not an empirical certificate. We present the strategy figures as descriptive snapshots of the IBR dynamics and distinguish them from audited mixed profiles reporting their provenance. The main qualitative question is which suppliers retain high task-specific bids, not whether every solver trace converges to a pure equilibrium.
+6.1 Synthetic warmup: the asymmetric pattern in its simplest form
+The synthetic two-provider example uses one discount factor per supplier, C). Figure 1 illustrates the resulting pricing pattern: A holds at the upper bound, while B bids 1. This descriptive example is separate from the calibrated audits and does not verify the hypotheses of the continuous theorem; cost ordering on the calibrated caches is tested directly in Appendix G.
+6.2 Calibrated three-trio result
+Calibration setup.
+The results above establish the asymmetric pattern under stylized capability profiles. We now ask whether it survives the move from stylized to measured.
+We calibrate nine open-weight models spanning five families and 3B–32B parameters using GSM8K, MATH, HumanEval, MBPP, and MMLU, grouped into Math, Code, and Knowledge. Parameters include base accuracy, difficulty decay, chain boost, and public-price-based token costs (Appendix E; Table 4 lists which models enter which cohort). StarCoder2-7B and Mistral-Small-24B-Instruct exhibit anomalous calibration outcomes, and Gemma-2-9B scores zero on HumanEval in every bin. Three benchmark/difficulty cells (MBPP-easy, MBPP-hard, MATH-medium) read zero for every model; the two that enter the abilities (MBPP-easy, MATH-medium) enter as zeros, uniformly across models. The headline T1–T3 cohorts contain none of the three anomalous models; raw calibration entries are retained for transparency, not used to establish their intrinsic capabilities.
+Three trios and headline result.
+We study T1 (Qwen-Math-7B, Qwen-Coder-7B, Llama-3.1-8B), T2 (Qwen-Math-7B, Qwen-Coder-7B, Qwen-32B), and T3 (Qwen-3B, Llama-3.1-8B, Qwen-32B), at 2 illustrate leaders retaining high own-task bids and weaker suppliers discounting. Under IBR, the learned T1–T3 games exhibit cycles with periods 1 reports mixed profiles computed by FP on the same cached payoff tables and certified by deviation enumeration (Section 5). The IBR snapshots are therefore interpreted as descriptive solver diagnostics rather than certified equilibrium profiles.
+Cohort contrast in the IBR snapshots.
+The T2 snapshot has 39 of 45 displayed bid cells at
+Cycling and numerical equilibrium quality.
+IBR cycling is a solver diagnostic and does not by itself characterize the market’s equilibrium structure: it occurs in T1–T3 as well as in the follow-up cohorts T5–T8 (Appendix F). Averaging over a cycle produces a candidate distribution, not a proof of equilibrium. Evaluated by deviation enumeration, the T5–T8 cycle averages have residuals
+6.3 Counterintuitive sensitivity to customer price-sensitivity
+The T1 3) shows weaker task differentiation as the customer places more weight on price, approaching uniform upper-bound bids in the displayed high-3). We interpret the plots as consistent with threshold-driven allocation and do not infer a general “margin loss scales with
+Synthesis. Synthetic examples illustrate heterogeneous bid incentives. Calibrated audits add finite-grid deviation residuals, absolute welfare accounting, and controls for routing rules, grid resolution, and cache seeds. They support task-dependent comparative-advantage pricing in the tested markets, while revealing router-dependent equilibrium structure and non-uniform learned-cache monotonicity.
+6.4 Robustness
+We report two complementary robustness analyses: synthetic parameter sweeps and calibrated controls. The synthetic sweeps vary the bid grid, cost prior, query mix, and
+(6)
+where 4 describes these synthetic runs (Appendix D). In the calibrated control, on the seven-point grid G reports the analytical and seed controls.
+7 Welfare and practical implications
+We evaluate the allocations induced by the pricing profiles and compare their monetary welfare with a planner benchmark. Price-weighted customer utility and monetary surplus answer different questions and must not be combined without accounting for their units.
+Customer utility weights payment by
+(7)
+(8)
+(9)
+Here
+Welfare results and implications.
+The certified FP profiles increase monetary consumer surplus relative to no discount by approximately 11). For T3, the certified FP profile changes
+8 Conclusion and limitations
+We study supply-side pricing induced by heterogeneous LLM routing, with cache-compatible solvers and fictitious-play profiles certified by direct finite-grid deviation audits. The theoretical guarantees distinguish unconditional finite-game mixed existence from conditional continuous-game existence. The tested controls support qualitative comparative-advantage pricing, not universal router invariance, exact mixed BNE from cycling, or a continuous-grid limit. Limitations include one-shot independent private costs, nine calibrated models, three broad task categories, anomalous calibration and grading outcomes, and finite bid and cost grids, with the five-point cost grid held fixed. Latency, capacity constraints, repeated pricing, platform incentives, larger supplier sets, richer task distributions, and evaluated mechanism interventions remain open. Absolute monetary welfare and price-weighted customer utility must be interpreted separately.
+Acknowledgments and Disclosure of Funding
+Funding. Funding in direct support of this work: the North Atlantic Treaty Organisation under SPS G7200.
+Competing interests. The authors declare no competing interests.
+References
+Yue et al. [2025]
+Yanwei Yue, Guibin Zhang, Boyang Liu, Guancheng Wan, Kun Wang, Dawei Cheng, and Yiyan Qi.
+Masrouter: Learning to route llms for multi-agent systems.
+In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers), pages 15549–15572, 2025.
+Ong et al. [2024]
+Isaac Ong, Amjad Almahairi, Vincent Wu, Wei-Lin Chiang, Tianhao Wu, Joseph E. Gonzalez, M. Waleed Kadous, and Ion Stoica.
+RouteLLM: Learning to route LLMs with preference data.
+arXiv preprint arXiv:2406.18665, 2024.
+URL https://arxiv.org/abs/2406.18665.
+Chen et al. [2023a]
+Lingjiao Chen, Matei Zaharia, and James Zou.
+FrugalGPT: How to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176, 2023a.
+URL https://arxiv.org/abs/2305.05176.
+Ding et al. [2024]
+Dujian Ding, Ankur Mallick, Chi Wang, Robert Sim, Subhabrata Mukherjee, Victor Ruhle, Laks V. S. Lakshmanan, and Ahmed Hassan Awadallah.
+Hybrid LLM: Cost-efficient and quality-aware query routing.
+arXiv preprint arXiv:2404.14618, 2024.
+URL https://arxiv.org/abs/2404.14618.
+Aggarwal et al. [2024]
+Pranjal Aggarwal, Aman Madaan, Ankit Anand, Srividya Pranavi Potharaju, Swaroop Mishra, Pei Zhou, Aditya Gupta, Dheeraj Rajagopal, Karthik Kappaganthu, Yiming Yang, et al.
+AutoMix: Automatically mixing language models.
+arXiv preprint arXiv:2310.12963, 2024.
+URL https://arxiv.org/abs/2310.12963.
+Guo et al. [2025]
+Zhendong Guo, Wenchao Bai, and Jiahui Jin.
+Pricing online LLM services with data-calibrated stackelberg routing game.
+arXiv preprint arXiv:2511.09062, 2025.
+URL https://arxiv.org/abs/2511.09062.
+Krishna [2010]
+Vijay Krishna.
+Auction Theory.
+Academic Press, 2nd edition, 2010.
+McAfee and McMillan [1987]
+R. Preston McAfee and John McMillan.
+Auctions and bidding.
+Journal of Economic Literature, 25(2):699–738, 1987.
+Milgrom and Weber [1982]
+Paul R. Milgrom and Robert J. Weber.
+A theory of auctions and competitive bidding.
+Econometrica, 50(5):1089–1122, 1982.
+Che [1993]
+Yeon-Koo Che.
+Design competition through multidimensional auctions.
+The RAND Journal of Economics, 24(4):668–680, 1993.
+Asker and Cantillon [2008]
+John Asker and Estelle Cantillon.
+Properties of scoring auctions.
+The RAND Journal of Economics, 39(1):69–85, 2008.
+Maskin and Riley [2000]
+Eric Maskin and John Riley.
+Asymmetric auctions.
+The Review of Economic Studies, 67(3):413–438, 2000.
+URL https://ideas.repec.org/a/oup/restud/v67y2000i3p413-438.html.
+Cantillon [2008]
+Estelle Cantillon.
+The effect of bidders’ asymmetries on expected revenue in auctions.
+Games and Economic Behavior, 62(1):1–25, January 2008.
+URL https://ideas.repec.org/a/eee/gamebe/v62y2008i1p1-25.html.
+Athey [2001]
+Susan Athey.
+Single crossing properties and the existence of pure strategy equilibria in games of incomplete information.
+Econometrica, 69(4):861–889, 2001.
+Reny [1999]
+Philip J. Reny.
+On the existence of pure and mixed strategy Nash equilibria in discontinuous games.
+Econometrica, 67(5):1029–1056, 1999.
+Varian [1980]
+Hal R. Varian.
+A model of sales.
+American Economic Review, 70(4):651–659, 1980.
+Hotelling [1929]
+Harold Hotelling.
+Stability in competition.
+The Economic Journal, 39(153):41–57, 1929.
+doi: 10.2307/2224214.
+Salop [1979]
+Steven C. Salop.
+Monopolistic competition with outside goods.
+The Bell Journal of Economics, 10(1):141–156, 1979.
+doi: 10.2307/3003323.
+Tirole [1988]
+Jean Tirole.
+The Theory of Industrial Organization.
+MIT Press, Cambridge, MA, 1988.
+ISBN 978-0-262-20071-4.
+Shaked and Sutton [1983]
+Avner Shaked and John Sutton.
+Natural oligopolies.
+Econometrica, 51(5):1469–1484, 1983.
+Mussa and Rosen [1978]
+Michael Mussa and Sherwin Rosen.
+Monopoly and product quality.
+Journal of Economic Theory, 18(2):301–317, 1978.
+Chen et al. [2023b]
+Jiangjie Chen, Siyu Yuan, Rong Ye, Bodhisattwa Prasad Majumder, and Kyle Richardson.
+Put your money where your mouth is: Evaluating strategic planning and execution of llm agents in an auction arena, 2023b.
+URL https://arxiv.org/abs/2310.05746.
+Shah et al. [2025]
+Anand V. Shah, Kehang Zhu, Yanchen Jiang, Jeffrey George Wang, Arif Kerem Dayi, John Joseph Horton, and David C. Parkes.
+Learning from synthetic labs: Language models as auction participants, 2025.
+URL https://arxiv.org/abs/2507.09083.
+Fish et al. [2024]
+Sara Fish, Yannai A. Gonczarowski, and Ran I. Shorrer.
+Algorithmic collusion by large language models, 2024.
+URL https://arxiv.org/abs/2404.00806.
+Karanjai et al. [2025a]
+Rabimba Karanjai, Sam Blackshear, Lei Xu, and Weidong Shi.
+Collaboration is all you need: Llm assisted safe code translation.
+In Proceedings of the 33rd ACM International Conference on the Foundations of Software Engineering, pages 671–675, 2025a.
+Karanjai et al. [2025b]
+Rabimba Karanjai, Lei Xu, and Weidong Shi.
+Hpcagenttester: A multi-agent llm approach for enhanced hpc unit test generation.
+In 2025 2nd IEEE/ACM International Conference on AI-powered Software (AIware), pages 213–222. IEEE, 2025b.
+Brown [1951]
+George W. Brown.
+Iterative solution of games by fictitious play.
+In Tjalling C. Koopmans, editor, Activity Analysis of Production and Allocation, pages 374–376. John Wiley & Sons, New York, 1951.
+Robinson [1951]
+Julia Robinson.
+An iterative method of solving a game.
+Annals of Mathematics, 54(2):296–301, 1951.
+doi: 10.2307/1969530.
+Shapley [1964]
+Lloyd S. Shapley.
+Some topics in two-person games.
+In Melvin Dresher, Lloyd S. Shapley, and Albert W. Tucker, editors, Advances in Game Theory, number 52 in Annals of Mathematics Studies, pages 1–28. Princeton University Press, Princeton, NJ, 1964.
+Harsanyi [1967–1968]
+John C. Harsanyi.
+Games with incomplete information played by ‘Bayesian’ players, I–III.
+Management Science, 14:159–182, 320–334, 486–502, 1967–1968.
+Nash [1950]
+John Nash.
+Equilibrium points in
+Proceedings of the National Academy of Sciences, 36(1):48–49, 1950.
+Milgrom and Weber [1985]
+Paul R. Milgrom and Robert J. Weber.
+Distributional strategies for games with incomplete information.
+Mathematics of Operations Research, 10(4):619–632, 1985.
+Qwen Team [2024]
+Qwen Team.
+Qwen2.5 technical report.
+arXiv preprint arXiv:2412.15115, 2024.
+URL https://arxiv.org/abs/2412.15115.
+Llama Team, AI @ Meta [2024]
+Llama Team, AI @ Meta.
+The Llama 3 herd of models.
+arXiv preprint arXiv:2407.21783, 2024.
+URL https://arxiv.org/abs/2407.21783.
+Gemma Team [2024]
+Gemma Team.
+Gemma 2: Improving open language models at a practical size.
+arXiv preprint arXiv:2408.00118, 2024.
+URL https://arxiv.org/abs/2408.00118.
+Mistral AI Team [2024]
+Mistral AI Team.
+Mistral Small: Affordable, efficient, and high-performing.
+https://mistral.ai/news/mistral-small-3/, 2024.
+Model card and release announcement.
+Lozhkov et al. [2024]
+Anton Lozhkov, Raymond Li, Loubna Ben Allal, Federico Cassano, Joel Lamy-Poirier, Nouamane Tazi, Ao Tang, Dmytro Pykhtar, Jiawei Liu, Yuxiang Wei, et al.
+StarCoder 2 and The Stack v2: The next generation.
+arXiv preprint arXiv:2402.19173, 2024.
+URL https://arxiv.org/abs/2402.19173.
+Cobbe et al. [2021]
+Karl Cobbe, Vineet Kosaraju, Mohammad Bavarian, Mark Chen, Heewoo Jun, Lukasz Kaiser, Matthias Plappert, Jerry Tworek, Jacob Hilton, Reiichiro Nakano, Christopher Hesse, and John Schulman.
+Training verifiers to solve math word problems.
+arXiv preprint arXiv:2110.14168, 2021.
+URL https://arxiv.org/abs/2110.14168.
+Hendrycks et al. [2021a]
+Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul Arora, Steven Basart, Eric Tang, Dawn Song, and Jacob Steinhardt.
+Measuring mathematical problem solving with the MATH dataset.
+In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks, 2021a.
+URL https://arxiv.org/abs/2103.03874.
+Chen et al. [2021]
+Mark Chen, Jerry Tworek, Heewoo Jun, Qiming Yuan, Henrique Ponde de Oliveira Pinto, Jared Kaplan, Harrison Edwards, Yuri Burda, Nicholas Joseph, Greg Brockman, et al.
+Evaluating large language models trained on code.
+arXiv preprint arXiv:2107.03374, 2021.
+URL https://arxiv.org/abs/2107.03374.
+Austin et al. [2021]
+Jacob Austin, Augustus Odena, Maxwell Nye, Maarten Bosma, Henryk Michalewski, David Dohan, Ellen Jiang, Carrie Cai, Michael Terry, Quoc Le, and Charles Sutton.
+Program synthesis with large language models.
+arXiv preprint arXiv:2108.07732, 2021.
+URL https://arxiv.org/abs/2108.07732.
+Hendrycks et al. [2021b]
+Dan Hendrycks, Collin Burns, Steven Basart, Andy Zou, Mantas Mazeika, Dawn Song, and Jacob Steinhardt.
+Measuring massive multitask language understanding.
+In International Conference on Learning Representations, 2021b.
+URL https://arxiv.org/abs/2009.03300.
+Kwon et al. [2023]
+Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica.
+Efficient memory management for large language model serving with PagedAttention.
+In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP), 2023.
+URL https://arxiv.org/abs/2309.06180.
+Appendix A Theoretical proofs and additional theory
+This appendix collects the proofs deferred from Section 4, the continuous-game existence result, the formal single-crossing development, and several supporting remarks.
+A.1 Restatement of regularity assumption
+For convenience we restate the regularity assumption used throughout:
+Assumption 1 (Regularity). The type space
+These regularity conditions describe the continuous model. The numerical experiments replace continuous costs by finite probability distributions; a finite-grid audit is not a verification of all continuous-model hypotheses.
+A.2 Proof of Theorem 1 (mixed-strategy BNE in the discretized game)
+By the Harsanyi transformation [Harsanyi, 1967–1968], the Bayesian game [Nash, 1950], [Harsanyi, 1967–1968] then yields the result.
+A.3 Existence in the continuous game
+The finite-game theorem requires no routing continuity. A sufficient condition for continuous-game mixed existence is stated separately below.
+Theorem 3 (Conditional Existence in the Continuous Game).
+Under Assumption 1 and the independent private-cost model, suppose the expected revenue and token allocation aggregates 2 are jointly continuous in actions for every supplier and query type. Then the continuous game admits a BNE in distributional strategies.
+Proof.
+For realized cost Milgrom and Weber [1985]. That result supplies a BNE in distributional strategies.
+∎
+The added continuity is substantive. A deterministic utility-maximizing mode selector can jump at ties; continuity of the customer’s optimal value or continuity away from bid-space tie surfaces does not establish continuity of supplier payoffs. Atomless costs do not prevent bid strategies from pooling on a switching surface. We do not apply this result to a discontinuous routing rule without a separate existence argument.
+A.4 Single-crossing condition (full development)
+Remark 1 (Aggregate versus mode-wise monotonicity).
+The weighted sum 2), write the objective with other bids fixed as
+Thus G concern only tested comparisons.
+Definition 1 (Single-Crossing Condition, Athey, 2001).
+Fix a player
+(10)
+satisfies the single-crossing condition (SCC) in  if for every
+(11)
+A sufficient condition for the implication above is increasing differences: for every
+Proposition 1 (Single-Crossing Holds).
+Under Assumptions 1 and 2, the per-type interim payoff
+Proof.
+Fix
+(12)
+Let
+by aggregate own-price monotonicity, pointwise in
+Thus the payoff has increasing differences in 11). Strictly positive increments also remain positive, so the strong single-crossing requirement used in the monotone-existence argument is met.
+∎
+Remark 2 (Economic Interpretation).
+The economic content of Proposition 1 is the classical volume-versus-margin trade-off. A low-cost provider (2.
+A.5 Proof of Lemma 1 (Additive separability)
+The implemented type-3) yields Equation (5).
+A.6 Full proof of Theorem 2 (monotone pure-strategy BNE)
+The proof proceeds in three steps.
+Step 1 (Decomposition into type-
+By Lemma 1, the maximization in
+(13)
+Hence
+Step 2 (Conditional subgame existence).
+Each query-type subgame has compact interval type and action spaces and independent atomless cost densities. Its ex post payoff is 2. Proposition 1 gives increasing differences against every fixed opponent strategy profile, in particular against non-decreasing strategies. The continuous-payoff monotone pure-equilibrium existence result of Athey [2001] therefore applies, yielding a monotone pure BNE in each subgame, with best-response conditions for almost every cost. This uses joint payoff continuity, not continuity merely away from switching boundaries. It does not invoke the specialized discontinuous-auction Theorem 6 without checking its additional assumptions.
+Step 3 (Reassembly).
+Define the composite strategy
+(14)
+By Step 1,
+Remark 3 (Scope of continuous-game existence).
+Both continuous-game existence results impose explicit continuity conditions. The pure result also imposes aggregate monotonicity. Neither result certifies the learned finite-game profiles or guarantees convergence of IBR. Deterministic analytical routing requires a separate argument at switching boundaries if continuous-game existence is claimed.
+A.7 Proof of Corollary 1
+Both
+A.8 Proof of Corollary 2
+Proof.
+Let
+The sum of the two non-negative optimality differences is therefore at most zero. Both must be zero, so
+A.9 Reduction to classical FPSBA
+Remark 4 (Classical procurement comparison).
+For symmetric risk-neutral procurement bidders with independent uniform costs on [Krishna, 2010]. This provides an economic comparison when quality is identical and allocation goes to the lowest quote. It is not a direct corollary of our continuous-payoff theorem: winner-take-all routing is discontinuous at ties, and the bounded multiplier action set need not contain all textbook bids.
+A.10 Non-uniqueness and equilibrium selection
+Remark 5 (Equilibrium selection).
+The existence results do not assert uniqueness. If a query-type subgame has several equilibria, separability allows different combinations across types. Symmetric capabilities alone do not establish any particular asymmetric pair as an equilibrium. Likewise, different IBR cycles or snapshot welfare values do not prove multiplicity; each candidate must be evaluated by its own deviation gains.
+A.11 Iterated best-response equilibrium selection
+Remark 6 (Iterated best-response selection).
+IBR is initialized at 5, Appendix B.3); IBR serves as a diagnostic.
+Appendix B Computational method, algorithm, and implementation
+This appendix collects the details deferred from Section 5: the cache-decomposition proposition and its proof, the IBR pseudocode (Algorithm 1), the fictitious-play pseudocode (Algorithm 2), a remark on IBR cycles, implementation notes, and the analytical-router control.
+B.1 Cache decomposition: formal statement and proof
+We formalize the cache pre-computation summarized in Section 5.
+Proposition 2 (Cache Decomposition).
+For each query type
+(15)
+denote the customer’s optimal mode distribution under any discount profile
+Proof.
+By the separation property in Section 3, the customer’s optimization for type 3 reduces provider
+Each evaluation is therefore 1.
+∎
+B.2 Algorithm 1: iterated best response over cached customer policies
+B.3 Algorithm 2: fictitious play and certification
+Fictitious play [Brown, 1951] is run on the same cached finite game as IBR. Each supplier–cost pair G.2. FP is a search procedure: it converges in special classes [Robinson, 1951] but can cycle in general [Shapley, 1964], so no claim rests on its convergence.
+For the reported FP profiles, we use
+B.4 Convergence and cycles
+Remark 7 (Termination and cycles).
+After each full sweep, unchanged strategies trigger a fixed-point check against all grid deviations. If an orbit repeats, we record its period and cost-conditional action frequencies as a candidate mixed profile. Neither the last iterate nor a synchronized cycle-phase average is treated as a mixed BNE without an independent evaluation of unilateral deviations. In the learned T1–T3 games, IBR produces cycles; the reported mixed profiles are therefore obtained using Algorithm 2. IBR cycle averages are retained only as solver diagnostics, with their deviation residuals reported in Appendix G.
+B.5 Implementation and reproducibility
+Our implementation is approximately 800 lines of Python. The customer policy is trained with PyTorch using the Adam optimizer, learning rate
+B.6 Rational-baseline check
+The analytical control selects a utility-maximizing mode for each query type and bid profile, breaking ties lexicographically, and supplies its own cache to the same IBR interface. The audit finds zero aggregate participation/token monotonicity violations in 3,024 four-point comparisons and 7,938 finer-grid comparisons. Only 30 of 18,144 active mode cells increase on the four-point grid, all due to within-supplier mode reallocation. Task leaders retain high own-task bids and weaker suppliers discount, but analytical IBR reaches pure fixed points while the learned T1–T3 games cycle. The control supports qualitative pricing, not uniform mode-wise monotonicity or router-independent equilibrium structure. Grid checks do not establish continuous-action continuity.
+Appendix C Synthetic profiles and the two-provider illustration
+This appendix gives the synthetic profiles behind Section 6.1, the full figure for the two-provider illustration (Figure 1), and the two-provider per-type game used as the baseline of the robustness sweeps (Section 6.4).
+C.1 Synthetic capability profiles
+All synthetic experiments use
+C.2 2-LLM uniform-discount headline (full 3-panel figure)
+We start with the simplest setting: two providers and a single discount factor per provider (no per-type differentiation). Both providers have similar overall capabilities (
+Figure 5(a) shows the synthetic strategy profiles: A holds at 1. This finite-grid example illustrates the resulting strategy pattern rather than verifying the hypotheses of Theorem 2; cost ordering on the calibrated caches is tested directly in Appendix G.
+An informal reading: A is selected on Math queries, its strong type, for a wide range of 5(b)–(c) is consistent with this reading: under the computed discounts, the customer routes more queries to B-favoring modes, while A retains a higher per-query margin.
+The flat-then-shade pattern observed here motivates two natural questions: Appendix C.3 lets providers price-discriminate across query types; that per-type game is the baseline of the robustness sweeps in Appendix D.
+C.3 2-LLM per-type-discount extension
+We now allow each provider to set a separate discount factor for each of the three query types: Math, Code, and Knowledge. The strategy space per cost realization expands from 1, the BNE decomposes into three independent per-type subgames.
+Figure 6(a) displays the equilibrium discount factor uniformly across all costs on its strong type, with A on Math and B on Code and Knowledge, and shades only on its weak type. In other words, the asymmetric pattern from Appendix C.2 now manifests per type: each provider behaves as a “specialist” on its fortress queries and as a “competitor” on the others.
+Two consequences follow. First, market share concentrates by type, as shown in Figure 6(b): Math queries route predominantly through A-favoring modes, while Code and Knowledge queries route through B-favoring modes. Second, the per-type structure does not weaken provider rent extraction; if anything, the cleaner type separation amplifies it relative to a uniform-discount BNE, as shown in Figure 6(c).
+Appendix D Synthetic robustness sweeps
+The four synthetic sweeps behind Figure 4 vary one parameter at a time around the two-provider per-type game of Appendix C.3 (profiles in Table 2; 2) is comparable to a 25–35% accuracy reduction at typical fees). Table 3 lists the settings and the reported asymmetry scores (Equation (6)) of the computed IBR profiles. The scores are computed from the finite-grid profiles displayed in the corresponding sweep figures. These are descriptive synthetic results, separate from the calibrated audits.
+The score is positive in most tested configurations and nonnegative in 13 of 16 configurations. It is unchanged across the tested cost priors and query mixtures, but varies with the bid grid and
+Appendix E Calibration details
+This appendix reports the complete output of the calibration pipeline used to construct the calibrated profiles in Section 6.2. We calibrated nine open-weight models drawn from five families and a 3B–32B parameter range, each evaluated on five benchmarks (Gsm8k, Math, HumanEval, Mbpp, Mmlu) at three difficulty bins (easy / medium / hard), with three item-sampling seeds per cell. The accuracy and summary-ability tables report three-seed means, while per-seed values are retained in the calibration file. The BNE solver reads the accuracy field of the aggregated calibration file, which is inherited from seed 3; the three-seed means are stored separately in accuracy_by_bench. The reported calibrated-game results therefore use the seed-3 accuracy profile.
+The calibration pipeline produced four artifacts that the BNE solver consumes: per-task base abilities (Table 5), measured chain-boost values (Table 6), blended per-token costs (the cost column in Table 5), and the underlying per-(model, benchmark, difficulty) accuracies (Table 7). We report all four for transparency.
+E.1 Cohort and roles
+The cohort spans five families: Qwen2.5 [Qwen Team, 2024], Llama-3.x [Llama Team, AI @ Meta, 2024], Gemma-2 [Gemma Team, 2024], Mistral Small [Mistral AI Team, 2024], and StarCoder2 [Lozhkov et al., 2024]. All are used at released weights. The relevant Mistral release announcement is Mistral Small 3, dated January 30, 2025, at https://mistral.ai/news/mistral-small-3/.
+E.2 Benchmark suite
+We evaluate each model on five widely-used benchmarks chosen to cover the three task categories used in our theoretical model: mathematical reasoning, code synthesis, and broad knowledge. Each benchmark provides ground-truth answers and a deterministic grader.
+•
+GSM8K [Cobbe et al., 2021]: 7,473 grade-school math word problems with numerical answers. Grading via exact-match on the extracted final number.
+•
+MATH [Hendrycks et al., 2021a]: algebra, counting_and_probability, geometry, intermediate_algebra, number_theory, prealgebra, precalculus). Grading via symbolic equivalence on the boxed final answer. Difficulty levels 1--5 are reported in the dataset; 22
+2
+We use the EleutherAI/hendrycks_math mirror, as the original hendrycks/competition_math repository was removed from HuggingFace by DMCA takedown in early 2025. The mirror is bit-identical, MIT-licensed, and parquet-formatted.
+•
+HumanEval [Chen et al., 2021]: 164 hand-written Python programming problems with function signatures and test suites. Grading via test-suite execution (pass@1).
+•
+MBPP [Austin et al., 2021]: 974 mostly basic Python programming problems with hidden test cases. Grading via test-suite execution.
+•
+MMLU [Hendrycks et al., 2021b]: 14,042 multiple-choice questions across 57 subjects covering STEM, humanities, social sciences, and other fields. Grading via exact-match on the chosen answer letter (A–D).
+We map benchmarks to the theoretical task categories as follows: GSM8K and MATH constitute the math category; HumanEval and MBPP constitute the code category; MMLU constitutes the knowledge category.
+E.3 Inference settings
+All models are served via vLLM [Kwon et al., 2023] at their released BF16 precision; no quantization, distillation, or fine-tuning is applied. StarCoder2-7B is the only base model in the cohort and is served with a minimal pass-through chat template (concatenation of message content without role markers); all other models use their published chat templates.
+E.4 Decoupled grading
+For each (model, problem) pair we extract a candidate answer from the model’s response and compare against ground truth. Extraction patterns are benchmark-specific (boxed answer for MATH, the number after “####” (else the last number) for GSM8K, code block for HumanEval/MBPP, single letter for MMLU); the full grading code is released alongside the paper. Calibration and grading are decoupled: model responses are persisted before grading so that grader changes do not require re-inference.
+E.5 Difficulty stratification
+Each benchmark is stratified using an item-level difficulty proxy. MATH uses the dataset-provided level, with levels
+E.6 Two notes on data quality before reading the tables
+First, certain model–benchmark pairs produce anomalous accuracy patterns. StarCoder2-7B is a base code model without instruction-tuning; its measured HumanEval accuracy is Gsm8k and Math scores are treated as anomalous calibration outcomes rather than direct evidence of intrinsic mathematical incapability. Mistral-Small-24B returns zero on both HumanEval and Mbpp and Mmlu; it appears only in T4, which is used as a descriptive substitution-sensitivity trace. Gemma-2-9B-IT returns zero on HumanEval in all three bins, so its Code ability is based on Mbpp alone; these entries are likewise treated as anomalous calibration outcomes. Gemma-2-9B enters T5–T7 and T9, but not the headline T1–T3 cohorts.
+Second, three cells are zero for every model: Mbpp-easy and Mbpp-hard contain no items, while Math-medium is treated as an anomalous calibration outcome. The two zero-valued cells that enter the base abilities (Mbpp-easy and Math-medium) are retained as Math-medium entry and would be
+E.7 Per-task base abilities (BNE-solver input)
+E.8 Chain-boost values (BNE-solver input)
+E.9 Full per-(model, benchmark, difficulty) accuracy
+E.10 Implementation notes (calibration pipeline)
+The calibration pipeline runs each (model, benchmark) combination at n_per_difficulty=50 samples (typical) on a single A100 GPU via vLLM as the inference backend. Total compute for the 9-model calibration was approximately 35 GPU-hours summed over three seeds; per-model time ranged from
+E.11 Cost data provenance
+The price spread cited in Section 1 is based on representative public provider quotes accessed on April 30, 2026. For Llama-3.3-70B, the listed input-token prices are $0.23 per million tokens at DeepInfra, $0.88 at Together AI, and $0.90 at Fireworks, corresponding to a https://www.aipricing.guru/meta-pricing/). Thus, the https://platform.openai.com/docs/pricing and https://www.anthropic.com/pricing).
+The per-token cost parameters reported in Table 5 are based on public pricing tables from three commercial inference providers—Together AI, DeepInfra, and Fireworks—accessed in late April 2026. When multiple provider listings were available for a model, we used the median quoted rate; when an exact listing was unavailable, we used a same-family model of comparable size as a pricing proxy. The resulting input- and output-token rates used in the experiments are recorded explicitly for every model in the released calibration file. We combine these rates using the input/output token mix observed during calibration:
+where 5
+Appendix F Follow-up calibrated cohorts (T4–T9)
+This appendix defines the follow-up cohorts whose IBR residuals are reported in Section 6.2 and Appendix G. Under IBR they produce solver traces only: a cycle is not a certificate of a mixed BNE, of the absence of a pure BNE, or of equilibrium multiplicity. No welfare claim in the paper rests on these cohorts.
+F.1 Calibrated trios used in this appendix
+The follow-up runs use trios constructed from the same nine open-weight LLMs as the main calibration. Table 8 summarizes all calibrated trios. The five trios beyond T1, T2, T3 introduced in this appendix are:
+•
+T5 (specialist + Gemma robustness): Qwen-Math-7B, Qwen-Coder-7B, Gemma-2-9B at
+•
+T6 (capability-symmetric small generalists): Llama-3.2-3B, Qwen-3B, and Gemma-2-9B at
+•
+T7 (Knowledge tie probe): Qwen-Math-7B, Gemma-2-9B, and Llama-3.1-8B at
+•
+T8 (Code tie probe): Qwen-Math-7B, Qwen-3B, and Qwen-32B at
+•
+T9 (Math-and-Knowledge double-tie probe): Gemma-2-9B, Qwen-Coder-7B, Llama-3.1-8B at
+Each recorded trace runs IBR for 30 rounds on the four-point grid
+Appendix G Additional finite-game audits
+This appendix reports finite-game audits for the learned routing caches. We distinguish descriptive IBR traces, cycle-average diagnostics, and FP-certified profiles. All deviation residuals are computed relative to the specified finite payoff tables and therefore bound neither discretization error nor routing-estimation error. The audited IBR calculations use sequential supplier–cost updates.
+G.1 Own-price allocation monotonicity
+Each adjacent-price comparison fixes all other bids and increases one supplier’s bid by one grid step. At the mode-cell level, 8,569 of 18,144 learned-cache cells increase (
+The analytical control has 30 increasing mode cells out of 18,144 (2; the analytical grid tests support that condition only on tested comparisons.
+G.2 Mixed-profile deviation checks
+For a cost-conditional mixed strategy profile 3) evaluated by summing over opponent costs and independently drawn opponent actions. A conditional finite-grid deviation gain is
+The interim criterion is
+A cycle supplies a marginal action distribution for each supplier conditional on its cost. Independent mixed play uses the product of supplier distributions, not a shared random cycle phase; the latter can preserve cross-supplier correlation and requires a different equilibrium concept. Within-supplier task components can be represented by their marginals when computing the additive payoff, since no term couples different query types. Cycle detection and time averaging alone are not equilibrium tests.
+Across six independently estimated caches for T1 and T7 (one cache for each cohort at seeds 7, 11, and 42) IBR cycle-average deviation gains range from
+G.3 Grid, seed, and private-cost checks
+The seven-point set is
+Private-cost monotonicity is a separate test. Across these six caches, adjacent cost-type comparisons pass all 216 of 216 mean-bid tests and all 216 first-order stochastic-dominance tests. Four changes of the most frequent action occur only at modal ties. This supports cost-policy ordering on the tested grid, not own-price allocation monotonicity or an unrestricted continuous-cost theorem.
+G.4 Absolute welfare and profile comparison
+For T3, the FP-certified profile has
+The symmetric-capability experiment is a separate two-supplier counterfactual, not the main three-supplier calibration: the symmetric BNE gives both suppliers the mean capability profile, and the planner chooses a mode maximizing 7. Its reported common-unit accounting is
