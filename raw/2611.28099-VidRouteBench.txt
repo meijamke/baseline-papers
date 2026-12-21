@@ -1,0 +1,516 @@
+VidRouteBench: A Benchmark for Budgeted Video-Generation Routing
+Dayu Wang
+Affiliation: Nanyang Technological University, Singapore
+Affiliation: Baidu Inc., Beijing, China
+Correspondence to: dayu001@e.ntu.edu.sg
+Abstract
+Text-to-video generators differ by two orders of magnitude in price, and a cheap configuration of a strong model is
+often good enough for a given prompt. Routing prompts across such arms (model
+A benchmark. VidRouteBench provides 16 arms from 7 open families spanning 121prompt-agnostic mixture. We also find that generating every prompt with the same seed
+index, as is common, lets a router learn seed-specific artefacts: under independent per-prompt seeds the routing gain is
+0.155 instead of 0.224, and we release that protocol.
+An algorithm. OPMU (one probe, many utilities) labels a new arm on
+A finding: sample before you upgrade. Seed-to-seed variation of one (prompt, arm) pair (and the number of samples, trained on best-of-https://github.com/dayuwang401/VidRouteBench.
+Keywords: video generation, model routing, cold start, multi-objective optimization
+1 Introduction
+A production video service does not call one generator. Prices per five-second clip in our own measurements span
+121(Hu et al., 2024; Ong et al., 2025),
+including its multi-objective reading (Fernandez et al., 2026).
+Two problems block deployment. First, cold start: a new generator arrives with no labels, and labelling it
+densely is exactly the cost routing was supposed to avoid. Adaptive-testing ideas from LLM routing
+(Polo et al., 2024; Song et al., 2025; Fernandez et al., 2026) suggest probing a small, well-chosen set of prompts.
+Second, one utility is not enough: an advertisement wants sharpness, a teaching clip wants text alignment, a
+motion-heavy shot wants temporal quality. A single frozen scalar quality collapses these into one number and can route
+every scenario to the same arm.
+We study both on self-generated data, because public video-preference sets contain only closed models at one
+configuration each. Our setup (Figure 1) treats an arm as a model plus its sampling configuration,
+which is what creates cheap-but-sometimes-sufficient options; this choice turns out to be the reason specialisation
+appears at all.
+Contributions.
+1.
+VidRouteBench, a benchmark for video-generation routing. 16 arms over 7 open families with
+configuration arms (same model, fewer steps or lower resolution), measured cost spanning 121Section 4), provide the first baseline suite (Sections 5 and 6), and show that a
+fixed seed index shared across prompts inflates routing gains by about 45%, which motivates the independent-seed
+protocol we release (Section 8).
+2.
+OPMU, a probe algorithm that serves many utilities at once. Rather than fitting one router per
+scenario, OPMU predicts the 9 quality dimensions of a new arm from a single probe set and scalarises at
+serving time, so a new scenario costs nothing. It Pareto-dominates the prompt-agnostic baseline on 79% of
+215 utility directions, on par with per-scenario routers (78%) that must be retrained for every scenario
+(Section 7); the probe mean is harmful, per-dimension profiling overfits the dev split, and Chebyshev
+scalarisation buys nothing on a convex front.
+3.
+Weak models sampled several times can beat strong models sampled once. Because seed-to-seed variation
+(Section 8).
+2 Related Work
+Benchmarks for routing.
+On the language side, RouterBench (Hu et al., 2024) supplies a
+model(Ong et al., 2025) releases preference data for the two-model case, derived from Chatbot Arena votes
+(Chiang et al., 2024); both fix one configuration per model and measure cost in API tokens. Video generation has
+benchmarks for quality but not for routing: VBench (Huang et al., 2024) and VBench-2.0
+(Zheng et al., 2025) score models on per-dimension suites, EvalCrafter (Liu et al., 2024) aggregates
+reference-based and reference-free metrics, VideoGen-RewardBench (Liu et al., 2025) collects human pairwise
+preferences over closed models, and VideoScore (He et al., 2024) and VideoScore2 (He et al., 2025)
+train judges to imitate them. None of these varies the sampling configuration of a model, which is where most of the
+price range lives, and none reports per-clip compute cost; corpus-level metrics such as FVD
+(Unterthiner et al., 2019) give no per-prompt signal at all. VidRouteBench is built to fill exactly that gap, and we keep
+RewardBench as a human-labelled control.
+Routing algorithms.
+Query-level routing has been formulated as classification against a strong model
+(Ong et al., 2025; Ding et al., 2024), as matrix factorisation of a model(Zhuang et al., 2024), as reward-guided expert selection (Lu et al., 2023), as cluster-level transfer to
+unseen models (Jitkrittum et al., 2025), and as item-response theory with latent ability and difficulty
+(Lord, 1980; Song et al., 2025; Fernandez et al., 2026). A parallel line answers the same cost question
+sequentially: cascades call a cheap model first and escalate when confidence is low
+(Chen et al., 2023; Madaan et al., 2023). Cascading needs a cheap per-sample verifier, which this domain lacks —
+judging a clip costs a reward-model pass over its frames, and the clip has already been paid for — so we decide
+once, before generation. We port the three recipes that need no extra supervision (probe mean, per-arm profiling,
+probe-only regression) and find that their ranking inverts on VidRouteBench.
+Cold start and probe selection.
+tinyBenchmarks (Polo et al., 2024) shows that a few anchor
+items estimate a model’s ability, and RADAR (Fernandez et al., 2026) adds adaptive testing so a new reasoning model
+joins the router after a short test. These methods estimate a scalar ability; OPMU estimates a
+vector of quality dimensions from the same probe budget, which is what makes one probe set reusable across
+scenarios.
+Multi-objective and preference-conditioned decisions.
+RADAR (Fernandez et al., 2026) states routing as
+multi-objective optimisation over (quality, cost) and advocates Chebyshev scalarisation, which reaches concave parts
+of a front that linear scalarisation misses (Miettinen, 1998; Zhang and Golovin, 2020). On the alignment side,
+directional preference alignment (Wang et al., 2024), multi-objective DPO (Zhou et al., 2024) and rewarded soups
+(Ramé et al., 2023) condition or interpolate one model along a direction in reward space, which costs a
+training run or a weight interpolation per direction. We keep the models fixed and move the trade-off into the routing
+decision, so a new direction costs one dot product; we sweep directions over several quality dimensions across arms,
+measure hypervolume (Zitzler and Thiele, 1999), and report that Chebyshev’s advantage does not materialise when
+the front is convex.
+Prompt representations and arms.
+Our arms come from 7 open families: CogVideoX
+(Yang et al., 2025), Wan (Wan et al., 2025), LTX-Video (HaCohen et al., 2024), Kandinsky 5
+(Arkhipkin et al., 2025) and, held out, HunyuanVideo 1.5 (Tencent Hunyuan Foundation Model Team, 2025), all latent video diffusion
+models in the lineage of Blattmann et al. (2023) and all run through one diffusers pipeline
+(von Platen et al., 2022); the held-out family’s predecessor (Kong et al., 2025) is not in the pool. On the prompt side, TF-IDF bag-of-words (Spärck Jones, 1972) is the
+standard cheap baseline, and our comparison against a sentence embedding (Zhang et al., 2025) in
+Section 5 quantifies what semantic representation buys here, which is substantial exactly when labels are
+scarce.
+3 VidRouteBench
+Problem setup.
+Let
+(1)
+with
+Arms.
+An arm is a model with a fixed sampling configuration (Table 1). Configurations of the same
+model matter: halving steps or lowering resolution moves an arm by
+Prompts.
+2,029 prompts from VBench (Huang et al., 2024), VBench-2.0 (Zheng et al., 2025) and
+TA-Hard, de-duplicated and grouped by cosine similarity above
+Frozen quality target.
+Every clip is scored by VideoReward (Liu et al., 2025) (VQ/MQ/TA) and by
+SigLIP2-based (Tschannen et al., 2025) alignment, temporal and low-level statistics. On 1,705 RewardBench
+clips with 3,060 non-tied human comparisons we fit (Bradley and Terry, 1952), grouped 5-fold CV: 68.7Appendix B lists the fitted weights.
+Evaluator.
+For predicted quality
+4 Does per-prompt specialisation exist?
+Our prior from LLM-style arms was negative, so we gate the whole study on this question
+(Table 2). The oracle gap is 0.642 in target units. Selecting the best arm on one seed and scoring on
+another retains 0.199 of the 0.426 same-seed gap, so 47% of the gap is reproducible rather than
+seed noise, which is large here (seed s.d. 0.429). A two-way analysis with seed replication gives interaction
+The same pipeline on RewardBench’s twelve closed models finds almost no predictable specialisation. We attribute the
+difference to configuration arms: the question "which prompts tolerate the cheap setting" is itself a strong
+prompt-level signal, and it does not exist in a pool of one-configuration closed models.
+5 Baselines: what the prompt representation buys
+Before any cold start, we fix the router that predicts quality for arms that do have labels, since every
+cold-start number is measured against it. Table 3 compares a bag-of-words representation (TF-IDF over
+1–2 grams, computed from the prompt text inside the method so that no shared feature file is touched) against
+Qwen3-Embedding-0.6B, both with ridge regression.
+With the full 5-fold pool the two are closer than expected: bag-of-words reaches 0.175 against 0.210 for the
+embedding, a 17% relative loss. In the low-data regime that matters for a new deployment (train
+6 Cold start: which classical recipes transfer
+We now hold the router of Section 5 fixed (embedding ridge) and vary only what the probe budget buys
+(Table 4). mean credits the new arm with its probe average, ridgeK fits
+promptprofile regresses the new arm’s probe quality on the
+known arms’ quality at the same prompts and transfers that map.
+Only profile is positive under 5-fold CV (mean is strongly negative
+(sometimes good gets selected
+everywhere once it is credited with a flat average, so the router is worse off than if the arm were unavailable. This
+is the exact opposite of RewardBench-style arms, where mean is the strong baseline (ridgeK is also negative (
+A variant we reject.
+Since the dimensions carry different information, we tried dim-profile,
+which profiles each of the 9 dimensions separately against the known arms and recombines them with a map fitted
+on the probes. It is the best method on the dev split (profile) and
+worse under 5-fold CV (
+What the numbers cannot yet support.
+Only five arms clear the profile dim-profile ridgeK mean) is stable across splits; the
+magnitudes are not. Generation of more arms and seeds is ongoing.
+7 OPMU: one probe set, many utilities
+Why a scalar target is not enough.
+A frozen scalar quality collapses sharpness, motion quality and text
+alignment into one number, and on VidRouteBench the per-dimension winners differ: of 12 raw dimensions, nine
+distinct arms are best on at least one. An advertisement, a teaching clip and a motion-heavy shot are different
+scenarios, and routing them with one scalar sends them to the same arm.
+Identifiable dimensions.
+Three of the 12 raw dimensions are redundant by construction:
+dynamic degree is Section 6.
+The algorithm.
+OPMU takes the probe set of Section 6 and (i) predicts all 9 dimensions of
+the new arm with one multi-output ridge, (ii) stores that prediction, and (iii) at serving time scalarises
+Evaluation.
+We evaluate 215 directions: six named scenarios, 9 single-dimension corners and
+200 Dirichlet(
+Table 5 gives the result. Under oracle utilities the routed frontier dominates for all 215
+directions (
+Chebyshev does not help here.
+RADAR (Fernandez et al., 2026) reports that Chebyshev scalarisation beats
+linear scalarisation because it reaches concave parts of the Pareto front. On VidRouteBench it is worse
+(
+8 Routing over samples: a weak model sampled
+Evaluation protocol.
+diffusers pipelines seeded with a fixed index start every prompt from the same
+initial latent, so “seed 0 of arm
+Variation within an arm rivals variation across arms.
+On 333 panel prompts with four aligned seeds,
+the standard deviation of the frozen target across seeds of one (prompt, arm) pair is 0.42, the spread of arm
+means is 0.64, and choosing the best arm for every prompt with hindsight gains 0.38 over the best
+single arm. Generating Figure 2b). The judge is not the target, so this is not the target selecting itself; with the target as its
+own selector the gains are larger still.
+Matched cost.
+Four samples of Wan2.1-1.3B at 50 steps cost $0.296 and reach Figure 2a), and reaching a
+given quality costs 23.8% less on average and 31.2% less at the quality of the best single arm.
+Routing over (arm,
+We let the router pick an arm and a number of samples per prompt,
+Table 6 reports 87
+panel dev prompts whose four evaluation seeds all differ from the training seed. Resampling without reading the prompt
+gains
+Group size.
+When the budget must hold within groups of 5, 10, 20 or 40 prompts, the mean gain of M2 stays
+between
+What does not work: drafting.
+An appealing variant drafts several low-step samples, keeps the seed the
+judge prefers and re-renders that seed at full steps. Low- and high-step samples of the same seed are correlated, but
+after removing the prompt mean the seed effect correlates only 0.09–0.19 at 5–8 steps (0.3–0.5 at half the steps),
+and the drafted seed is the full-step winner 28–36% of the time against 25% by chance. Every draft-then-refine policy
+lies 0.03–0.38 below the plain best-of-
+9 Limitations
+The target is an automatic score calibrated to human preferences, not human judgement; its pairwise accuracy is
+68.7%, so conclusions are reported with the RewardBench human-label check beside them. Seed noise is large
+(s.d. 0.429), and only a subset of arms currently has three seeds. Recovery denominators are small, as discussed
+in Section 6. VideoScore2 and VBench scorers are not yet deployed, so the dimension set is narrower than
+intended. The newest family and the encrypted test split are deliberately untouched, so no held-out number is reported
+here. Finally, all costs are our own GPU-seconds, not vendor prices. The best-of-
+10 Conclusion
+VidRouteBench makes budgeted video-generation routing measurable: configuration arms create a 121
+OPMU turns the probe budget into a vector rather than a scalar: predict the identifiable quality dimensions once,
+scalarise at serving time, and a new scenario is free. It Pareto-dominates the prompt-agnostic baseline on
+79% of 215 utility directions, on par with per-scenario routers while training once. Two negative results
+delimit the design space — bag-of-words prompt features collapse in the low-data regime, and Chebyshev scalarisation
+buys nothing on a convex front — and both follow from properties of this domain rather than from implementation.
+The largest lever, however, is not which model to call but how many times to call it. Seed-to-seed variation is as
+large as the gap between models, so four samples of a small model, filtered by a 2B judge, beat one sample of the
+largest model at the same price. A router whose actions are (arm, number of samples) and whose targets are best-of-
+Reproducibility
+The benchmark, the frozen target and its hash, the evaluator, all method files and the scripts that generate every
+number and figure are released with the paper. Running order and raw logs are in the repository.
+Version note. This version adds Section 8, the independent-seed protocol, and the full
+1,625-prompt multi-utility numbers (Table 5; the earlier 899-prompt snapshot reported 94% versus
+90%). The gate, router and cold-start tables (Tables 2, 3 and 4) are unchanged and use the fixed-seed
+protocol, so their routing gains should be read as upper bounds; Section 8 gives independent-seed numbers.
+The repository’s examples/ folder reproduces Table 6 and the matched-cost comparison on CPU.
+References
+Arkhipkin et al. (2025)
+V. Arkhipkin, V. Korviakov, N. Gerasimenko, D. Parkhomenko, V. Vasilev, A. Letunovskiy, N. Vaulin, M. Kovaleva, I. Kirillov, L. Novitskiy, D. Koposov, N. Kiselev, A. Varlamov, D. Mikhailov, V. Polovnikov, A. Shutkin, J. Agafonova, I. Vasiliev, and D. Dmitrov
+Kandinsky 5.0: a family of foundation models for image and video generation.
+arXiv preprint arXiv:2511.14993.
+Cited by: §2.
+Blattmann et al. (2023)
+A. Blattmann, R. Rombach, H. Ling, T. Dockhorn, S. W. Kim, S. Fidler, and K. Kreis
+Align your latents: high-resolution video synthesis with latent diffusion models.
+In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+Cited by: §2.
+Bradley and Terry (1952)
+R. A. Bradley and M. E. Terry
+Rank analysis of incomplete block designs: i. the method of paired comparisons.
+Biometrika 39 (3/4), pp. 324–345.
+Cited by: §3.
+Chen et al. (2023)
+L. Chen, M. Zaharia, and J. Zou
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+arXiv preprint arXiv:2305.05176.
+Cited by: §2.
+Chiang et al. (2024)
+W. Chiang, L. Zheng, Y. Sheng, A. N. Angelopoulos, T. Li, D. Li, B. Zhu, H. Zhang, M. I. Jordan, J. E. Gonzalez, and I. Stoica
+Chatbot arena: an open platform for evaluating llms by human preference.
+In International Conference on Machine Learning (ICML),
+Cited by: §2.
+Ding et al. (2024)
+D. Ding, A. Mallick, C. Wang, R. Sinha, M. Khandelwal, V. Ruhle, L. V. S. Lakshmanan, and A. H. Awadallah
+Hybrid llm: cost-efficient and quality-aware query routing.
+In International Conference on Learning Representations (ICLR),
+Cited by: §2.
+Fernandez et al. (2026)
+N. Fernandez, B. Kveton, R. A. Rossi, A. S. Lan, and Z. Wang
+RADAR: reasoning-ability and difficulty-aware routing for reasoning llms.
+In International Conference on Learning Representations (ICLR),
+Cited by: §1,
+§1,
+§2,
+§2,
+§2,
+§7.
+HaCohen et al. (2024)
+Y. HaCohen, N. Chiprut, B. Brazowski, D. Shalem, D. Moshe, E. Richardson, E. Levin, G. Shiran, N. Zabari, O. Gordon, P. Panet, S. Weissbuch, V. Kulikov, Y. Bitterman, Z. Melumian, and O. Bibi
+LTX-video: realtime video latent diffusion.
+arXiv preprint arXiv:2501.00103.
+Cited by: §2.
+He et al. (2024)
+X. He, D. Jiang, G. Zhang, M. Ku, A. Soni, S. Siu, H. Chen, A. Chandra, Z. Jiang, A. Arulraj, K. Wang, Q. D. Do, Y. Ni, B. Lyu, Y. Narsipur, R. Fan, Z. Lyu, Y. Lin, and W. Chen
+VideoScore: building automatic metrics to simulate fine-grained human feedback for video generation.
+In Conference on Empirical Methods in Natural Language Processing (EMNLP),
+Cited by: §2.
+He et al. (2025)
+X. He, D. Jiang, P. Zhang, M. Ku, A. Soni, S. Siu, H. Chen, A. Zhuang, F. Yuan, C. Wang, and W. Chen
+VideoScore2: think before you score in generative video evaluation.
+arXiv preprint arXiv:2509.22799.
+Cited by: §2.
+Hoerl and Kennard (1970)
+A. E. Hoerl and R. W. Kennard
+Ridge regression: biased estimation for nonorthogonal problems.
+Technometrics 12 (1), pp. 55–67.
+Cited by: Appendix D.
+Hu et al. (2024)
+Q. J. Hu, J. Bieker, X. Li, N. Jiang, B. Keigwin, G. Ranganath, K. Keutzer, and S. K. Upadhyay
+RouterBench: a benchmark for multi-llm routing system.
+arXiv preprint arXiv:2403.12031.
+Cited by: §1,
+§2.
+Huang et al. (2024)
+Z. Huang, Y. He, J. Yu, F. Zhang, C. Si, Y. Jiang, Y. Zhang, T. Wu, Q. Jin, N. Chanpaisit, Y. Wang, X. Chen, L. Wang, D. Lin, Y. Qiao, and Z. Liu
+VBench: comprehensive benchmark suite for video generative models.
+In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+Cited by: Appendix A,
+§2,
+§3.
+Jitkrittum et al. (2025)
+W. Jitkrittum, H. Narasimhan, A. S. Rawat, J. Juneja, C. Wang, Z. Wang, A. Go, C. Lee, P. Shenoy, R. Panigrahy, A. K. Menon, and S. Kumar
+Universal model routing for efficient llm inference.
+arXiv preprint arXiv:2502.08773.
+Cited by: §2.
+Kong et al. (2025)
+W. Kong, Q. Tian, Z. Zhang, R. Min, Z. Dai, J. Zhou, J. Xiong, X. Li, B. Wu, J. Zhang, K. Wu, Q. Lin, J. Yuan, Y. Long, A. Wang, A. Wang, C. Li, D. Huang, F. Yang, and H. Tan
+HunyuanVideo: a systematic framework for large video generative models.
+arXiv preprint arXiv:2412.03603.
+Cited by: §2.
+Liu et al. (2025)
+J. Liu, G. Liu, J. Liang, Z. Yuan, X. Liu, M. Zheng, X. Wu, Q. Wang, W. Qin, M. Xia, X. Wang, X. Liu, F. Yang, P. Wan, D. Zhang, K. Gai, Y. Shan, and W. Ouyang
+Improving video generation with human feedback.
+arXiv preprint arXiv:2501.13918.
+Cited by: Appendix B,
+§2,
+§3.
+Liu et al. (2024)
+Y. Liu, X. Cun, X. Liu, X. Wang, Y. Zhang, H. Chen, Y. Liu, T. Zeng, R. Chan, and Y. Shan
+EvalCrafter: benchmarking and evaluating large video generation models.
+In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+Cited by: §2.
+Lord (1980)
+F. M. Lord
+Applications of item response theory to practical testing problems.
+Routledge.
+Cited by: §2.
+Lu et al. (2023)
+K. Lu, H. Yuan, R. Lin, J. Lin, Z. Tan, C. Zhou, and J. Zhou
+Routing to the expert: efficient reward-guided ensemble of large language models.
+arXiv preprint arXiv:2311.08692.
+Cited by: §2.
+Madaan et al. (2023)
+A. Madaan, P. Aggarwal, A. Anand, S. P. Potharaju, S. Mishra, P. Zhou, A. Gupta, D. Rajagopal, K. Kappaganthu, Y. Yang, S. Upadhyay, M. Faruqui, and Mausam
+AutoMix: automatically mixing language models.
+arXiv preprint arXiv:2310.12963.
+Cited by: §2.
+Miettinen (1998)
+K. Miettinen
+Nonlinear multiobjective optimization.
+Springer.
+Cited by: §2.
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+RouteLLM: learning to route llms with preference data.
+In International Conference on Learning Representations (ICLR),
+Cited by: §1,
+§2,
+§2.
+Polo et al. (2024)
+F. M. Polo, L. Weber, L. Choshen, Y. Sun, G. Xu, and M. Yurochkin
+TinyBenchmarks: evaluating llms with fewer examples.
+In International Conference on Machine Learning (ICML),
+Cited by: §1,
+§2.
+Ramé et al. (2023)
+A. Ramé, G. Couairon, C. Dancette, J. Gaya, M. Shukor, L. Soulier, and M. Cord
+Rewarded soups: towards pareto-optimal alignment by interpolating weights fine-tuned on diverse rewards.
+In Advances in Neural Information Processing Systems (NeurIPS),
+Cited by: §2.
+Song et al. (2025)
+W. Song, Z. Huang, C. Cheng, W. Gao, B. Xu, G. Zhao, F. Wang, and R. Wu
+IRT-router: effective and interpretable multi-llm routing via item response theory.
+In Annual Meeting of the Association for Computational Linguistics (ACL),
+Cited by: §1,
+§2.
+Spärck Jones (1972)
+K. Spärck Jones
+A statistical interpretation of term specificity and its application in retrieval.
+Journal of Documentation 28 (1), pp. 11–21.
+Cited by: 1st item,
+§2.
+Tencent Hunyuan Foundation Model Team (2025)
+Tencent Hunyuan Foundation Model Team
+HunyuanVideo 1.5 technical report.
+arXiv preprint arXiv:2511.18870.
+Cited by: §2.
+Tschannen et al. (2025)
+M. Tschannen, A. Gritsenko, X. Wang, M. F. Naeem, I. Alabdulmohsin, N. Parthasarathy, T. Evans, L. Beyer, Y. Xia, B. Mustafa, O. Hénaff, J. Harmsen, A. Steiner, and X. Zhai
+SigLIP 2: multilingual vision-language encoders with improved semantic understanding, localization, and dense features.
+arXiv preprint arXiv:2502.14786.
+Cited by: Appendix B,
+§3.
+Unterthiner et al. (2019)
+T. Unterthiner, S. van Steenkiste, K. Kurach, R. Marinier, M. Michalski, and S. Gelly
+FVD: a new metric for video generation.
+In ICLR Workshop on Deep Generative Models for Highly Structured Data,
+Cited by: §2.
+von Platen et al. (2022)
+P. von Platen, S. Patil, A. Lozhkov, P. Cuenca, N. Lambert, K. Rasul, M. Davaadorj, D. Nair, S. Paul, W. Berman, Y. Xu, S. Liu, and T. Wolf
+Diffusers: state-of-the-art diffusion models.
+Note: https://github.com/huggingface/diffusers
+Cited by: Appendix A,
+§2.
+Wan et al. (2025)
+T. Wan, A. Wang, B. Ai, B. Wen, C. Mao, C. Xie, D. Chen, F. Yu, H. Zhao, J. Yang, J. Zeng, J. Wang, J. Zhang, J. Zhou, J. Wang, J. Chen, K. Zhu, K. Zhao, K. Yan, L. Huang, and M. Feng
+Wan: open and advanced large-scale video generative models.
+arXiv preprint arXiv:2503.20314.
+Cited by: §2.
+Wang et al. (2024)
+H. Wang, Y. Lin, W. Xiong, R. Yang, S. Diao, S. Qiu, H. Zhao, and T. Zhang
+Arithmetic control of llms for diverse user preferences: directional preference alignment with multi-objective rewards.
+In Annual Meeting of the Association for Computational Linguistics (ACL),
+Cited by: §2.
+Yang et al. (2025)
+Z. Yang, J. Teng, W. Zheng, M. Ding, S. Huang, J. Xu, Y. Yang, W. Hong, X. Zhang, G. Feng, D. Yin, X. Gu, Y. Zhang, W. Wang, Y. Cheng, T. Liu, B. Xu, Y. Dong, and J. Tang
+CogVideoX: text-to-video diffusion models with an expert transformer.
+In International Conference on Learning Representations (ICLR),
+Cited by: §2.
+Zhang and Golovin (2020)
+R. Zhang and D. Golovin
+Random hypervolume scalarizations for provable multi-objective black box optimization.
+In International Conference on Machine Learning (ICML),
+Cited by: §2.
+Zhang et al. (2025)
+Y. Zhang, M. Li, D. Long, X. Zhang, H. Lin, B. Yang, P. Xie, A. Yang, D. Liu, J. Lin, F. Huang, and J. Zhou
+Qwen3 embedding: advancing text embedding and reranking through foundation models.
+arXiv preprint arXiv:2506.05176.
+Cited by: 2nd item,
+§2.
+Zheng et al. (2025)
+D. Zheng, Z. Huang, H. Liu, K. Zou, Y. He, F. Zhang, Y. Zhang, J. He, W. Zheng, Y. Qiao, and Z. Liu
+VBench-2.0: advancing video generation benchmark suite for intrinsic faithfulness.
+arXiv preprint arXiv:2503.21755.
+Cited by: Appendix A,
+§2,
+§3.
+Zhou et al. (2024)
+Z. Zhou, J. Liu, J. Shao, X. Yue, C. Yang, W. Ouyang, and Y. Qiao
+Beyond one-preference-fits-all alignment: multi-objective direct preference optimization.
+In Findings of the Association for Computational Linguistics,
+Cited by: §2.
+Zhuang et al. (2024)
+R. Zhuang, T. Wu, Z. Wen, A. Li, J. Jiao, and K. Ramchandran
+EmbedLLM: learning compact representations of large language models.
+arXiv preprint arXiv:2410.02223.
+Cited by: §2.
+Zitzler and Thiele (1999)
+E. Zitzler and L. Thiele
+Multiobjective evolutionary algorithms: a comparative case study and the strength pareto approach.
+IEEE Transactions on Evolutionary Computation 3 (4), pp. 257–271.
+Cited by: §2.
+Appendix A Benchmark construction details
+Generation.
+All clips are produced with one diffusers (von Platen et al., 2022) driver on
+8bfloat16, no CPU offload unless the arm does not fit (the
+14B mixture-of-experts arm runs alone on a GPU). Each worker claims prompts from a file-backed queue and appends a
+completion record, so a crashed run resumes without regenerating. Negative prompts, guidance scales and schedulers are
+the defaults shipped with each checkpoint; the only quantities we vary inside a family are the step count and the
+output resolution, which is what defines a configuration arm. Clip length is the family default (49–121 frames,
+5 seconds nominal).
+Cost measurement.
+Cost is wall-clock GPU-seconds for one clip, excluding model load, times $1.5 per
+GPU-hour. We take the minimum over all clips of an arm rather than the median: with up to two generation
+processes per GPU, concurrency inflates wall time by up to wan21_13b_s25 measures
+92 s alone and 187 s under sharing), and the minimum is the only concurrency-free estimate available offline.
+Prompt pool and splits.
+2,029 prompts are pooled from VBench (Huang et al., 2024), VBench-2.0
+(Zheng et al., 2025) and the hard text-alignment subset we call TA-Hard, lower-cased, de-duplicated exactly, then
+embedded and single-link grouped at cosine similarity
+Appendix B Scoring and the frozen target
+Scorers.
+VideoReward (Liu et al., 2025) (KwaiVGI/VideoReward, Qwen2-VL-2B backbone,
+checkpoint-11352) gives VQ, MQ, TA and Overall; it runs with sdpa attention and batch size 1 because
+FlashAttention-2 is unavailable on this driver, and that setting is recorded in the frozen config. SigLIP2
+(Tschannen et al., 2025) (google/siglip2-so400m-patch16-384, 16 sampled frames) gives
+prompt–frame alignment (mean, min, std over frames) plus reference-free statistics: inter-frame motion, temporal
+consistency, Laplacian sharpness, RMS contrast and colourfulness. Twelve raw dimensions in total.
+Calibration.
+Each dimension is oriented (so larger is better), standardised with train-split
+differences with vr_ta 0.600,
+vr_overall 0.461, contrast 0.201, vr_mq 0.194, consistency 0.174,
+motion 0.174, vr_vq 0.130, sharp 0.103, colorfulness 0.095,
+align_mean 0.071, and align_min and align_std. The whole config (weights,
+configs/target.json, version
+target-v1-20261111, SHA-256 97f7c311…3da, and the evaluator refuses to run if the hash changes.
+Appendix C Evaluator
+For a quality matrix Equation 1 at eight budgets evenly spaced strictly inside the attainable cost range. The prompt-agnostic
+reference
+For cold start each non-held-out arm
+where
+Appendix D Methods and hyper-parameters
+All routers are ridge regressions (Hoerl and Kennard, 1970) with the penalty chosen by generalised cross-validation over
+•
+bow: TF-IDF (Spärck Jones, 1972) over 1–2 grams of the raw prompt, sublinear term frequency,
+min_df=3, at most 4096 features, English stop-words. The vectoriser is fitted inside the method on the
+training prompts only, so no shared feature file is involved.
+•
+emb: Qwen3-Embedding-0.6B (Zhang et al., 2025) sentence embeddings (1024-d), L2-normalised.
+•
+mean: the new arm is credited with the mean of its
+•
+ridgeK: a ridge router fitted on the
+•
+profile: regress the new arm’s probe quality on the known arms’ quality at the same prompts
+(least squares with intercept,
+•
+dim-profile (rejected): the same construction per quality dimension, recombined by a second least
+squares fitted on the probes.
+•
+OPMU: one multi-output ridge predicts all 9 dimensions of the new arm; serving scalarises
+Reported recovery numbers are 5-fold cross-validated over prompt groups; the dev column of Table 4 is a
+single split and is shown only to document how far a single split can mislead (dim-profile).
+Appendix E Utility basis and scenarios
+The 12 raw dimensions contain exact redundancies: motion consistency (correlation
+vr_overall vr_vq, and
+align_min correlates align_mean. Dropping the three leaves the basis
+{vr_vq, vr_mq, vr_ta, align_mean, align_std, consistency,
+sharp, contrast, colorfulness}, with correlation-matrix condition number 6.5
+(from 282) and eigenvalues from
+The 215 evaluated directions are: six named scenarios (the frozen target re-expressed in this basis, plus
+ad_film, teaching_demo, dynamic_shot, static_stable,
+thumbnail_cheap), 9 single-dimension corners, and 200 draws from Dirichlet(
+Appendix F Compute, software and licences
+Everything runs on one node with 8diffusers and
+transformers in two separate virtual environments because VideoReward pins an older
+transformers. Generation and scoring together consumed 2,580 A800-hours; all routing, cold-start and
+multi-utility experiments are CPU-bound and take minutes. Model weights are used under their published licences
+(Apache-2.0 for CogVideoX and Wan, the LTX-Video and Kandinsky licences, and the Tencent Hunyuan community licence for
+the held-out family); prompts come from VBench and VBench-2.0 under their respective research licences, and the human
+preference labels from VideoGen-RewardBench.
+Appendix G Reproduction
+The release contains the frozen target and its hash, the evaluator, every method file, the arm registry with exact
+checkpoint revisions, per-clip scores and the scripts that emit every number and figure in this paper. The order is:
+dl_arms.py (weights) gen.py (clips) score_arm.py and
+score_feats.py (scores) calib_target.py (target, once) build_labels.py (label matrix) gate_check.py (Section 4) harness/run.py (routing and cold start) pareto_basis.py and
+pareto_eval.py (Section 7). Raw clips total 16 GB and are not released; the per-clip score tables
+are enough to reproduce every table here.
