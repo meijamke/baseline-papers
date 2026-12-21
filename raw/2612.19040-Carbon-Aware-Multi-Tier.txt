@@ -1,0 +1,974 @@
+Skip to main content
+
+Report GitHub Issue
+
+×
+
+Title:
+
+Content selection saved. Describe the issue below:
+
+Description:
+
+Submit without GitHub
+Submit in GitHub
+
+Why HTML?
+
+Report Issue
+
+Back to Abstract
+
+Download PDF
+
+Contents
+
+Reading mode
+
+Colour theme
+
+Abstract
+
+1 Introduction
+
+2 Related Work
+
+3 Methodology
+
+3.1 Quality of Responses (QoR)
+
+3.2 Carbon Emission Model
+
+3.3 Optimization Problem
+
+3.4 Experimental Setup
+
+3.4.1 System Setting
+
+3.4.2 Workload and Carbon Intensity Traces
+
+3.5 MILP Solution Approach
+
+4 Results
+
+4.1 Impact of Infrastructure Heterogeneity on Carbon Savings
+
+4.2 Temporal Emission Profiles Across Regions
+
+4.3 Regional Variations in the Emissions-QoR Trade-off
+
+4.4 Sensitivity Analysis of Resource Utilization
+
+5 Discussion
+
+5.1 Regional Elasticity of Quality
+
+5.2 Hardware Specialization via Multi-Tier Routing
+
+5.3 Hardware Crossover Thresholds
+
+6 Threats to Validity
+
+7 Conclusions
+
+References
+
+License: CC BY 4.0
+
+arXiv:2612.19040v1 [cs.NI] 23 Jul 2026
+
+Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres
+
+Kouider Chadli
+
+Lero – The Research Ireland Centre for Software
+
+University of Galway
+
+k.chadli1@universityofgalway.ie, takfarinas.saber@universityofgalway.ie
+
+Goetz Botterweck
+
+Lero – The Research Ireland Centre for Software
+
+Trinity College Dublin
+
+goetz.botterweck@tcd.ie
+
+Takfarinas Saber
+
+Lero – The Research Ireland Centre for Software
+
+University of Galway
+
+k.chadli1@universityofgalway.ie, takfarinas.saber@universityofgalway.ie
+
+Abstract
+
+The energy demand of modern cloud services, particularly those involving generative AI, continues to escalate rapidly, contributing significantly to the carbon footprint of computing infrastructure. Strategies for carbon-aware computing must address services constrained to specific locations due to latency, privacy, or hardware limitations, where traditional batch scheduling or geographical load balancing are infeasible. We propose incorporating multiple service quality tiers and heterogeneous hardware configurations to minimize emissions while meeting quality of responses (QoR) constraints. We formalize the optimization problem as a mixed-integer linear program (MILP) that determines optimal resource provisioning and request allocation across tiers and instance types, explicitly accounting for temporal variations in grid carbon intensity. The MILP reduces emissions by exploiting temporal fluctuations in grid carbon intensity and hardware heterogeneity across instance types. Through simulations of a large-scale LLM inference service using diverse request traces and carbon intensity data from multiple regions, we demonstrate that this framework yields up to 25% additional emissions savings than an equivalent deployment restricted to homogeneous hardware.
+
+Keywords: Sustainable computing, LLM inference, carbon emissions, multi-tier services, quality adaptation
+
+1 Introduction
+
+Modern cloud platforms are a growing source of emissions in the computing sector [30]. While traditional workloads remain significant, generative AI is now a primary driver of data center expansion [5, 40]. Large language models (LLMs) are increasingly deployed across domains such as e-commerce, finance, and healthcare, with services like ChatGPT reaching around 200 million monthly users [31, 17]. This demand is reflected in rapidly rising energy consumption, growing at 25–33% annually [20], alongside increasing emissions reported by major cloud providers [10, 23, 25]. Global data center energy use is projected to reach 945 TWh by 2030, with AI contributing \sim 35–50% [16, 19].
+
+Two factors intensify this challenge. First, inference dominates operational impact, requiring up to 25 \times more compute annually than training and, in some cases, producing up to 1,400 \times higher emissions [6, 7]. Second, LLM workloads significantly increase resource demand, with cloud operations already contributing about 0.6% of global \text{CO}_{2} emissions [6]. These trends highlight the need to consider not only how much computation is performed, but also when and where it runs. Carbon-aware computing exploits temporal and geographical variations in grid carbon intensity to reduce emissions [37, 13], with prior work showing benefits from aligning workloads with low-intensity periods [38, 15].
+
+We study how temporal variations in carbon intensity can guide LLM inference decisions, adapting service performance to reduce energy use and emissions. We model this via quality of responses (QoR), capturing how requests are distributed across performance tiers. The cost of LLM inference depends on model selection [21], compression [9, 14], and output length [18, 42]. Accordingly, we address:
+
+•
+
+RQ1: How can LLM routing be modeled to minimize carbon emissions across multiple quality tiers and heterogeneous infrastructure?
+
+•
+
+RQ2: How can routing strategies leverage hardware heterogeneity while adapting to temporal carbon variations and QoR constraints?
+
+Our contributions are as follows:
+
+1.
+
+We propose the first Mixed-Integer Linear Programming (MILP) formulation for the LLM routing problem that minimizes carbon emissions subject to QoR constraints across multiple service tiers and heterogeneous hardware.
+
+2.
+
+We develop optimization strategies that efficiently balance workloads across service tiers and hardware types.
+
+The remainder of this paper is organized as follows: Section 2 reviews related work, Section 3 presents the methodology, Section 4 analyzes results and 7 conclude the paper.
+
+2 Related Work
+
+Service differentiation is widely used in distributed systems for resource arbitration and overload mitigation [28, 24], and has recently been extended to support carbon reduction [35]. Carbon-aware systems typically rely on Average Carbon Intensity due to its availability [29, 12], although Marginal Carbon Intensity provides finer granularity when accessible [32, 11]; our approach is agnostic to the signal used.
+
+Existing orchestration techniques, including spatio-temporal scheduling [4] and DRL-based methods such as CARBON-DQN [1], optimize where and when workloads run. In contrast, we focus on what is computed through fidelity adaptation, enabling emission reductions when migration is limited. Prior frameworks often assume binary service models [39] or homogeneous hardware [34], which do not capture the complexity of LLM inference. We address this gap with multi-tier differentiation over heterogeneous hardware.
+
+3 Methodology
+
+We study a multi-tier carbon-aware quality adaptation framework in which services are delivered at K\geq 2 distinct quality levels Q=\{q_{1},q_{2},\ldots,q_{K}\} , each representing a trade-off between service quality, computational cost, and carbon footprint (e.g., for LLM inference, q_{1} may be a lightweight distilled model and q_{K} the largest, most resource-intensive one). Figure 1 provides a schematic overview of how grid carbon intensity, user demand, and infrastructure profiles inform the optimization engine’s deployment and routing decisions.
+
+The optimization horizon [0,T] is discretized into I=T/\Delta equal intervals ( T{=}1  year, \Delta{=}1  h by default). In each interval i , heterogeneous user groups \mathcal{U} (e.g., premium vs. standard) generate service requests that can be provisioned on instance types \mathcal{M} , which differ in processing capacity and energy efficiency. A request from group u at interval i may be assigned to machine m\!\in\!\mathcal{M} and executed at quality level q\!\in\!Q .
+
+Each interval i is characterized by a carbon intensity C^{i} and a demand profile R^{i} across user groups; machine throughput and power draw P^{i} depend on the quality level q . The operator’s deployment decision x^{i} specifies the number of active machines per tier, while the allocation decision y^{i} assigns requests to tiers. The objective is to find \{X^{i},Y^{i}\}_{i=1}^{I} that jointly minimize carbon footprint and energy cost subject to service-level requirements. A summary of all parameters and decision variables is given in Table 1.
+
+Table 1: Description of Symbols
+
+Sym.
+
+Description
+
+Sets
+
+\mathcal{U}
+
+User groups u
+
+\mathcal{M}
+
+Instance types m
+
+Q
+
+Service-quality tiers q
+
+Parameters
+
+R^{i}
+
+Requests R_{u} for user group u during interval i
+
+C^{i}
+
+Carbon intensity during interval i
+
+P^{i}
+
+Power p^{i}_{m,q} of machine m serving quality q during i
+
+\Theta
+
+Requests per interval \theta_{m,q} that machine m can serve at quality q
+
+C^{\mathrm{emb}}_{m}
+
+Embodied emissions attributed to running machine m for duration \Delta
+
+Decision variables
+
+X^{i}
+
+Number of machines m running quality q during i ( x^{i}_{m,q}\in\mathbb{N} )
+
+Y^{i}
+
+Requests y^{i}_{u,q} served at quality q for user group u during i
+
+3.1 Quality of Responses (QoR)
+
+QoR is a normalized metric quantifying the alignment between service level indicators (SLIs) and objectives (SLOs) for request allocations across user groups and tiers [39]. For each user group u\in\mathcal{U} and tier q\in\mathcal{Q} , an SLO range [l_{u,q},h_{u,q}] specifies the acceptable request proportion allocated to tier  q , with width D_{u,q}=h_{u,q}-l_{u,q} . Given a_{u,q,i} requests from group  u allocated to tier  q in interval  i and total requests R_{i}^{u} , the deviation bounds are:
+
+\bigl\lvert\,a_{u,q,i}-h_{u,q}\,R_{i}^{u}\bigr\rvert\;\leq\;(1-\text{QoR})\,D_{u,q}\,R_{i}^{u},\quad\forall\,u,q,i
+
+(1)
+
+These ranges can be customized per user group and tier for differentiated service agreements (e.g., mandating 40\% Tier 3 usage for premium SLAs vs. relaxed constraints for best-effort traffic).
+
+3.2 Carbon Emission Model
+
+We model energy consumption per interval i using a linear function of load.
+For machine type m running service tier q , let
+p^{\text{idle}}_{m,q} , p^{\text{peak}}_{m,q} (kW) denote the idle and peak
+power, \theta_{m,q} the capacity, and
+\beta_{m,q}=(p^{\text{peak}}_{m,q}-p^{\text{idle}}_{m,q})/\theta_{m,q}
+the marginal power per unit load (kW/req) [41].
+Including \bar{C}_{m}^{\text{emb}} , the amortized embodied emissions per active
+machine per interval (gCO2) [27, 8],
+the total carbon emissions E^{i} during interval i are:
+
+\begin{split}E^{i}&=\sum_{m\in\mathcal{M}}\sum_{q\in Q}\Bigg[\Delta t^{i}\,C^{i}\Big(p^{\text{idle}}_{m,q}\,x_{m,q}^{i}\\
+&\quad+\beta_{m,q}\sum_{u\in\mathcal{U}}y_{u,m,q}^{i}\Big)+\bar{C}_{m}^{\text{emb}}\,x_{m,q}^{i}\Bigg]\end{split}
+
+(2)
+
+3.3 Optimization Problem
+
+We minimize carbon emissions subject to demand satisfaction,
+capacity, and quality-of-result (QoR) constraints:
+
+\displaystyle\min\quad E
+
+(3)
+
+s.t.
+\displaystyle\textstyle\sum_{m\in\mathcal{M}}\sum_{q\in Q}y_{u,m,q}=R_{u},
+\displaystyle\forall\,u
+
+(4)
+
+\displaystyle\textstyle\sum_{u\in\mathcal{U}}y_{u,m,q}\leq\theta_{m,q}\,x_{m,q},
+\displaystyle\forall\,m,\,q
+
+(5)
+
+\displaystyle\left\lvert\tfrac{a_{u,q}}{R_{u}}-h_{u,q}\right\rvert\leq(1-\mathit{QoR}_{\text{target}})\,D_{u,q},
+\displaystyle\forall\,u,\,q
+
+(6)
+
+\displaystyle x_{m,q}\in\mathbb{N},\;\;y_{u,m,q}\geq 0,
+\displaystyle\forall\,u,\,m,\,q
+
+(7)
+
+Constraint (4) ensures full allocation of each user
+group’s requests. Constraint (5) enforces capacity
+limits on activated machines. Constraint (6) requires the
+request-weighted average quality to meet the target  \mathit{QoR}_{\text{target}} .
+
+Figure 1: Framework for Carbon-Aware multi-tier LLM routing over a heterogeneous Infrastructure.
+
+3.4 Experimental Setup
+
+3.4.1 System Setting
+
+We consider a multi-tenant LLM inference setting served via vLLM, using representative open-source models (e.g., LLaMA, GPT-OSS). Service quality is tiered: requests may be routed to smaller models, larger models, or proportionally across several, with QoR parameterized in 0\leq\text{QoR}\leq 1 .
+
+As public performance data is unavailable for some instance types considered, we estimate their parameters from baseline measurements and vendor-reported GPU power envelopes, including published specifications for NVIDIA H100 [26] and Blackwell B200 GPUs [33], and AWS hardware configurations for p5/p6 instances [2, 3].
+
+For each m\in\mathcal{M} , we denote the attributable power draw as p_{m}^{\text{attr}} and embodied carbon cost as C_{m}^{\text{emb}} . Throughput \Theta is derived from recent vLLM benchmarks [36], reflecting vLLM’s continuous batching that dynamically optimizes batch sizes to maximize GPU utilization under memory constraints. Table 2 reports average power and carbon emissions per instance.
+
+Table 2: Power usage and emissions per instance-hour.
+
+Instance
+Idle
+Power
+Emissions
+
+(W)
+(W)
+(gCO2e/h)
+
+p4d.24xlarge
+744.8
+3,781.8
+135.3
+
+p5.48xlarge†
+
+1150
+6,260
+273
+
+p6-b200.48xlarge†
+
+1475
+8,800
+508
+
+†Estimated values.
+
+Table 3 summarizes the throughput of several open-source foundation and reasoning models across quality tiers, evaluated on various GPU devices and AWS instance types. Each tier lists the model, approximate throughput in requests per second (reqs/sec) for different device and instance combinations, based on public vLLM benchmark data [36]. Throughput values are indicative and may vary depending on workload characteristics and optimization settings.
+
+Table 3: Throughput of representative open-source foundation and reasoning models across devices and hypothetical cloud instances.
+
+Tier
+Model
+A100
+H100
+B200
+
+( q )
+
+(40GB)
+(80GB)
+
+q_{1}
+LLaMA-3-8B
+10.22
+23.97
+
+35–45†
+
+q_{2}
+GPT-OSS-20B
+
+13†
+
+26.47
+44.66
+
+q_{3}
+LLaMA-2-70B
+7.58
+10.71
+
+25–30†
+
+q_{4}
+Mixtral-8x7B
+
+5†
+
+9.62
+
+20–25†
+
+q_{5}
+GPT-OSS-120B
+
+3†
+
+14.53
+
+32†
+
+Throughput in req/s. Instance types: A100=p4d.24xlarge, H100=p5.48xlarge, B200=p6-b200.48xlarge. †Estimated values.
+
+3.4.2 Workload and Carbon Intensity Traces
+
+We use a synthetic Random workload trace, where hourly requests are sampled from a normal distribution, to provide a generalized demand profile independent of application-specific traffic patterns. Carbon intensity traces are obtained from ElectricityMaps [22] for six regions: California (CISO), Germany (DE), Netherlands (NL), Tokyo (JP-TK), Ontario (CA-ON), and Queensland (AU-QLD).
+
+3.5 MILP Solution Approach
+
+The problem is formulated as a MILP with integer variables x^{i}_{m,q} (provisioning) and continuous variables y^{i}_{u,m,q} (allocation), based on Eqs. (3)–(6). It is implemented in Python using PuLP and solved on an Intel i7-1370P processor.
+
+Given the small decision space ( |\mathcal{U}|=2 , |\mathcal{M}|=3 , |\mathcal{Q}|=5 ), the solver achieves fast convergence (under 0.5 s per step), enabling fine-grained temporal operation. An online iterative approach is adopted, where the MILP is solved independently at each time step i using current demand R^{i}_{u} and carbon intensity C^{i} , and the resulting decisions are applied sequentially.
+
+4 Results
+
+We evaluate each configuration in terms of total carbon emissions (gCO {}_{\textbf{2}} e) from Eq. (2) and Quality of Responses per Eq. (6).
+
+4.1 Impact of Infrastructure Heterogeneity on Carbon Savings
+
+To quantify the benefits of hardware diversification, we compare the proposed heterogeneous framework against a homogeneous baseline constrained to p4d.24xlarge (A100) instances. The heterogeneous framework dynamically provisions p4d, p5.48xlarge (H100), and p6-b200.48xlarge (B200) instances via the MILP solution. Figure 2 shows the percentage carbon savings across QoR targets and regions.
+
+Figure 2: Relative carbon savings of the heterogeneous approach across QoRtarget levels and geographic regions.
+
+A strong positive correlation exists between stricter QoR targets and carbon savings: from 15.5%–20.6% at \text{QoR}_{\text{target}}=0.1 to 19.2%–25.3% at \text{QoR}_{\text{target}}=1.0 . This reflects the efficiency gap between legacy and modern hardware: stringent throughput requirements force the homogeneous baseline to scale horizontally, incurring idle power and embodied carbon penalties. In contrast, the heterogeneous optimizer routes high-density requests to p6-b200 instances with superior throughput-per-watt (Table 3), reducing node count for strict SLOs. The peak 25.3% reduction demonstrates that heterogeneity is a critical sustainability enabler: the MILP framework assigns legacy hardware to latency-tolerant requests while reserving modern accelerators for high-tier tasks.
+
+4.2 Temporal Emission Profiles Across Regions
+
+We analyze cumulative carbon emissions from the simulated LLM inference service over 2024 across six regions under a normally distributed workload with QoR target of 0.5. Figure 3 presents the cumulative CO2 trajectories.
+
+Results show nearly six-fold variation in annual emissions. Ontario (CA-ON) achieved the lowest at 213.7 tCO2 due to its hydro/nuclear mix (avg. 25 gCO2/kWh), while Queensland (AU-QLD) reached 1,249.2 tCO2 from heavy coal reliance (avg. 780 gCO2/kWh). Tokyo (JP-TK: 1,139.2), Germany (DE: 714.1), Netherlands (NL: 592.9), and California (US-CAL-CISO: 501.2 tCO2) were intermediate. Regions with stable low-carbon supplies (CA-ON, US-CAL-CISO) show near-linear accumulation, while fossil-dependent regions (AU-QLD, JP-TK) exhibit steeper gradients; Germany shows moderate seasonal fluctuation from variable renewables. Region selection alone can cause annual emission variations exceeding 1,000 tCO2—equivalent to \approx 217 gasoline vehicles annually—under identical workloads.
+
+Figure 3: Cumulative CO2 emissions over the year across regions, under a normally distributed workload and QoR target of 0.5.
+
+4.3 Regional Variations in the Emissions-QoR Trade-off
+
+Figure 4 shows cumulative annual CO2 emissions as a function of QoR target (0.10–1.0) across six regions.
+
+Figure 4: Cumulative CO2 emissions vs. QoR target across regions.
+
+Table 4: Regional emissions across QoR levels and marginal carbon cost of quality improvement.
+
+Region
+QoR=0.10
+QoR=0.90
+Abs. \Delta
+Rel. \Delta
+Slope
+
+(tCO2)
+(tCO2)
+(tCO2)
+(%)
+(tCO2/QoR)
+
+CA-ON
+77.81
+101.63
+23.82
+30.61
+29.78
+
+US-CAL
+163.25
+214.78
+51.53
+31.57
+64.41
+
+NL
+190.26
+250.63
+60.37
+31.73
+75.46
+
+DE
+226.24
+298.41
+72.17
+31.90
+90.21
+
+JP-TK
+352.80
+466.62
+113.82
+32.26
+142.28
+
+AU-QLD
+385.40
+510.00
+124.60
+32.33
+155.75
+
+All regions exhibit monotonically increasing emissions with QoR, but marginal carbon cost varies substantially (Table 4). Low-carbon grids (CA-ON) show the smallest growth (23.82 tCO2), while fossil-dependent grids (AU-QLD, JP-TK) show much larger growth (124.60 and 113.82 tCO2). Notably, relative emission increases are consistent across regions (30.6%–32.3%), indicating QoR scaling imposes proportionally similar computational overhead, but the environmental penalty scales linearly with grid carbon intensity. The marginal cost in CA-ON (29.78 tCO2/QoR) versus AU-QLD (155.75 tCO2/QoR)—a fivefold difference—mirrors the baseline emissions gap (77.81 vs. 385.40 tCO2 at QoR \,=\, 0.10).
+
+4.4 Sensitivity Analysis of Resource Utilization
+
+Figure 6 shows Active Machines and Overall Utilization across three instance generations (solid lines: aggregated mean across regions; shaded areas: 95% confidence interval). As QoR increases from 0.1 to 1.0 , a structural shift in resource consumption emerges:
+
+•
+
+Workload Migration (p5 \to p6): A strong inverse correlation exists between p5 and p6 usage. At low QoR ( 0.1 – 0.6 ), the system favors p5.48xlarge for lower embodied emissions and idle power, reaching \approx 80\% utilization. At QoR \approx 0.75 , throughput limits necessitate migration to p6-b200, which reaches \approx 55\% utilization at high QoR ( 0.9 – 1.0 ).
+
+•
+
+Baseline Inelasticity (p4d): The p4d.24xlarge instances maintain flat provisioning with moderate utilization ( \approx 20\% ) regardless of QoR, serving as a stable capacity sink for best-effort traffic.
+
+Figure 5: Impact of QoR on the average count of Active Machines.
+
+Figure 6: System utilization (%) by QoR, aggregated across regions; shaded areas denote 95% confidence intervals.
+
+5 Discussion
+
+Our evaluation reveals that reducing carbon emissions in large-scale LLM inference requires balancing QoR, hardware heterogeneity, and grid carbon intensity—not hardware efficiency alone.
+
+5.1 Regional Elasticity of Quality
+
+The marginal carbon cost of increasing QoR varies fivefold between low-carbon grids (CA-ON: 29.78 tCO2/QoR) and fossil-dependent grids (AU-QLD: 155.75 tCO2/QoR), rendering static global QoR targets environmentally inefficient. Our framework treats QoR as a dynamic resource—spent aggressively in low-intensity regions and conserved in high-intensity ones.
+
+5.2 Hardware Specialization via Multi-Tier Routing
+
+Carbon savings stem not only from temporal shifting but from dynamic hardware specialization. The MILP solver stratifies infrastructure: newest-generation hardware handles high-tier requests via superior FLOPS-per-watt, while legacy hardware absorbs lower-tier traffic. This shows sustainable computing need not retire older hardware—assigning latency-tolerant tiers to instances with amortized embodied carbon mitigates manufacturing demand. The 25.3% emission reduction (Figure 2) is largely attributable to this decoupling of service tiers from uniform hardware assumptions.
+
+5.3 Hardware Crossover Thresholds
+
+We observe a critical efficiency crossover at QoR\approx 0.75 (Figure 6). Below this threshold, the system favors p5 to minimize idle power and embodied penalties; above it, throughput constraints force a shift to p6 despite its higher footprint. Green routing is thus non-monotonic: beyond a specific quality threshold, savings from lower-tier models are eclipsed by throughput demands, triggering a step-function increase in resource provisioning.
+
+6 Threats to Validity
+
+Our findings may be affected by several factors. Synthetic traces based on normal distributions may not capture real-world burstiness or diurnal traffic patterns, potentially missing extreme cases. Hardware performance parameters are extrapolated from vendor data and prior generations, which may not reflect production conditions such as multi-tenancy or thermal effects. Additionally, the limited set of regions and model configurations may restrict generalizability. Future work will address these limitations using real-world traces, broader geographic coverage, and more detailed hardware characterization.
+
+7 Conclusions
+
+This work presents a framework for reducing the carbon footprint of LLM inference by combining multi-tier quality adaptation with heterogeneous infrastructure routing, formulated as a MILP model. By aligning QoR with real-time grid carbon intensity and leveraging hardware efficiency trade-offs, the approach enables intelligent computation rather than simple load shedding. Simulations across six regions show up to 25.3% carbon reduction compared to homogeneous deployments. Results highlight dynamic hardware specialization, where legacy accelerators handle lower-quality, latency-tolerant tasks while modern hardware serves high-fidelity requests, extending hardware lifespan and reducing embodied emissions. Additionally, significant regional variation in marginal carbon cost (30–155 tCO2/QoR) emphasizes the need for location-aware QoR policies.
+Future work will incorporate real-world production traces, extend the framework to multi-region spatial shifting, and explore online reinforcement learning approaches for joint QoR and routing adaptation under uncertainty.
+
+Acknowledgment
+
+This publication has emanated from research conducted with the financial support of Taighde Éireann – Research Ireland under Grant number 13/RC/2094_2.
+
+References
+
+[1]
+M. Alex, S. O. Ojo, and F. M. Awuor (2025)
+
+Carbon-aware, energy-efficient, and sla-compliant virtual machine placement in cloud data centers using deep q-networks and agglomerative clustering.
+
+Computers 14 (7), pp. 280.
+
+Cited by: §2.
+
+[2]
+Amazon ec2 p5 instances powered by nvidia h100 tensor core gpus.
+
+Note: https://aws.amazon.com/ec2/instance-types/p5/Accessed: 2025-02-01
+
+Cited by: §3.4.1.
+
+[3]
+Amazon ec2 p6 instances powered by nvidia blackwell gpus.
+
+Note: https://aws.amazon.com/ec2/instance-types/p6/Accessed: 2025-02-01
+
+Cited by: §3.4.1.
+
+[4]
+N. Asadov, V. C. Coroamă, M. Franzil, S. Galantino, and M. Finkbeiner (2025)
+
+Carbon-aware spatio-temporal workload shifting in edge–cloud environments: a review and novel algorithm.
+
+Sustainability 17 (14), pp. 6433.
+
+Cited by: §2.
+
+[5]
+N. Bashir, P. Donti, J. Cuff, S. Sroka, M. Ilic, V. Sze, C. Delimitrou, and E. Olivetti (2024)
+
+The climate and sustainability implications of generative ai.
+
+An MIT Exploration of Generative AI.
+
+Cited by: §1.
+
+[6]
+Z. Cao, X. Zhou, H. Hu, Z. Wang, and Y. Wen (2022)
+
+Toward a systematic survey for carbon neutral data centers.
+
+IEEE Communications Surveys & Tutorials 24 (2), pp. 895–936.
+
+Cited by: §1.
+
+[7]
+A. A. Chien, L. Lin, H. Nguyen, V. Rao, T. Sharma, and R. Wijayawardana (2023)
+
+Reducing the carbon impact of generative ai inference (today and in 2035).
+
+In Proceedings of the 2nd workshop on sustainable computer systems,
+
+pp. 1–7.
+
+Cited by: §1.
+
+[8]
+A. d’ORGEVAL, E. ASSOUMOU, V. SESSA, I. COLAK, S. SHEEHAN, and Q. AVENAS (2024)
+
+Carbon footprint of ai data centers: a life cycle approach.
+
+In International Conference on Applied Energy,
+
+Cited by: §3.2.
+
+[9]
+E. Frantar, S. Ashkboos, T. Hoefler, and D. Alistarh (2023)
+
+GPTQ: accurate post-training quantization for generative pre-trained transformers.
+
+External Links: 2210.17323,
+Link
+
+Cited by: §1.
+
+[10]
+Google (2024)
+
+2024 environmental report.
+
+Note: Accessed: 2025-08-27
+
+Cited by: §1.
+
+[11]
+J. Gorka, N. Rhodes, and L. Roald (2025)
+
+Electricityemissions. jl: a framework for the comparison of carbon intensity signals.
+
+In Proceedings of the 16th ACM International Conference on Future and Sustainable Energy Systems,
+
+pp. 19–30.
+
+Cited by: §2.
+
+[12]
+V. U. Gsteiger, P. H. Long, Y. Sun, P. Javanrood, and M. Shahrad (2024)
+
+Caribou: fine-grained geospatial shifting of serverless applications for sustainability.
+
+In Proceedings of the ACM SIGOPS 30th Symposium on Operating Systems Principles,
+
+pp. 403–420.
+
+Cited by: §2.
+
+[13]
+S. Hall, F. Micheli, G. Belgioioso, A. Radovanović, and F. Dörfler (2024)
+
+Carbon-aware computing for data centers with probabilistic performance guarantees.
+
+External Links: 2410.21510,
+Link
+
+Cited by: §1.
+
+[14]
+S. Han, H. Mao, and W. J. Dally (2016)
+
+Deep compression: compressing deep neural networks with pruning, trained quantization and huffman coding.
+
+External Links: 1510.00149,
+Link
+
+Cited by: §1.
+
+[15]
+W. A. Hanafy, Q. Liang, N. Bashir, D. Irwin, and P. Shenoy (2023)
+
+Carbonscaler: leveraging cloud workload elasticity for optimizing carbon-efficiency.
+
+Proceedings of the ACM on Measurement and Analysis of Computing Systems 7 (3), pp. 1–28.
+
+Cited by: §1.
+
+[16]
+International Energy Agency (IEA) (2025)
+
+Energy and ai — energy demand from ai.
+
+Technical report
+
+International Energy Agency, Paris.
+
+Note: CC BY 4.0 licence
+
+External Links: Link
+
+Cited by: §1.
+
+[17]
+P. Jiang, C. Sonne, W. Li, F. You, and S. You (2024)
+
+Preventing the immense increase in the life-cycle energy and carbon footprints of llm-powered intelligent chatbots.
+
+Engineering 40, pp. 202–210.
+
+Cited by: §1.
+
+[18]
+Y. Jiang, F. Fu, X. Yao, G. He, X. Miao, A. Klimovic, B. Cui, B. Yuan, and E. Yoneki (2025)
+
+Demystifying cost-efficiency in llm serving over heterogeneous gpus.
+
+External Links: 2502.00722,
+Link
+
+Cited by: §1.
+
+[19]
+G. Kamiya and V. C. Coroamă (2025-03)
+
+Data centre energy use: critical review of models and results.
+
+Technical report
+
+EDNA – IEA 4E TCP.
+
+Note: Accessed 2025-12-01
+
+External Links: Link
+
+Cited by: §1.
+
+[20]
+Y. Li, M. Mughees, Y. Chen, and Y. R. Li (2024)
+
+The unseen ai disruptions for power grids: llm-induced transients.
+
+External Links: 2409.11416,
+Link
+
+Cited by: §1.
+
+[21]
+S. Luccioni, Y. Jernite, and E. Strubell (2024)
+
+Power hungry processing: watts driving the cost of ai deployment?.
+
+In Proceedings of the 2024 ACM conference on fairness, accountability, and transparency,
+
+pp. 85–99.
+
+Cited by: §1.
+
+[22]
+E. Maps (2025)
+
+Electricity Maps: Real-time and Historical Electricity Mix, CO2 Intensity, Prices & Cross-border Flows.
+
+Note: https://www.electricitymaps.com/Accessed: 2025-08-20
+
+Cited by: §3.4.2.
+
+[23]
+Meta Platforms Inc. (2023)
+
+2023 sustainability report.
+
+Note: Accessed: 2025-08-27
+
+Cited by: §1.
+
+[24]
+J. J. Meza, T. Gowda, A. Eid, T. Ijaware, D. Chernyshev, Y. Yu, M. N. Uddin, R. Das, C. Nachiappan, S. Tran, et al. (2023)
+
+Defcon: preventing overload with graceful feature degradation.
+
+In 17th USENIX Symposium on Operating Systems Design and Implementation (OSDI 23),
+
+pp. 607–622.
+
+Cited by: §2.
+
+[25]
+Microsoft (2024)
+
+2024 environmental sustainability report.
+
+Note: Accessed: 2025-08-27
+
+Cited by: §1.
+
+[26]
+NVIDIA h100 power consumption guide.
+
+Note: https://www.trgdatacenters.com/resource/nvidia-h100-power-consumption/Accessed: 2025-02-01
+
+Cited by: §3.4.1.
+
+[27]
+M. Özcan, P. Wiesner, P. Weiß, and O. Kao (2025)
+
+Quantifying the energy consumption and carbon emissions of llm inference via simulations.
+
+External Links: 2507.11417,
+Link
+
+Cited by: §3.2.
+
+[28]
+J. Park, J. Park, Y. Jung, H. Lim, H. Yeo, and D. Han (2024)
+
+TopFull: an adaptive top-down overload control for slo-oriented microservices.
+
+In Proceedings of the ACM SIGCOMM 2024 Conference,
+
+pp. 876–890.
+
+Cited by: §2.
+
+[29]
+A. Radovanović, R. Koningstein, I. Schneider, B. Chen, A. Duarte, B. Roy, D. Xiao, M. Haridasan, P. Hung, N. Care, et al. (2022)
+
+Carbon-aware computing for datacenters.
+
+IEEE Transactions on Power Systems 38 (2), pp. 1270–1280.
+
+Cited by: §2.
+
+[30]
+S&P Global Market Intelligence (2023)
+
+2024 trends in datacenter services & infrastructure.
+
+Note: 451 Research, 2024 Preview
+
+Cited by: §1.
+
+[31]
+A. Souza, S. Jasoria, B. Chakrabarty, A. Bridgwater, A. Lundberg, F. Skogh, A. Ali-Eldin, D. Irwin, and P. Shenoy (2023)
+
+CASPER: carbon-aware scheduling and provisioning for distributed web services.
+
+In Proceedings of the 14th International Green and Sustainable Computing Conference,
+
+IGSC ’23, pp. 67–73.
+
+External Links: Link,
+Document
+
+Cited by: §1.
+
+[32]
+T. Sukprasert, A. Souza, N. Bashir, D. Irwin, and P. Shenoy (2024)
+
+On the limitations of carbon-aware temporal and spatial workload shifting in the cloud.
+
+In Proceedings of the Nineteenth European Conference on Computer Systems,
+
+pp. 924–941.
+
+Cited by: §2.
+
+[33]
+TweakTown (2024)
+
+NVIDIA’s full-spec blackwell b200 ai gpu uses 1200w of power.
+
+Note: https://www.tweaktown.com/news/97059/nvidias-full-spec-blackwell-b200-ai-gpu-uses-1200w-of-power/index.htmlAccessed: 2025-02-01
+
+Cited by: §3.4.1.
+
+[34]
+M. Vitali, P. Schmiedmayer, and V. Bootz (2023)
+
+Enriching cloud-native applications with sustainability features.
+
+In 2023 IEEE International Conference on Cloud Engineering (IC2E),
+
+pp. 21–31.
+
+Cited by: §2.
+
+[35]
+M. Vitali (2022)
+
+Towards greener applications: enabling sustainable cloud native applications design.
+
+External Links: 2201.11631
+
+Cited by: §2.
+
+[36]
+vLLM Project (2025)
+
+VLLM benchmark leaderboard.
+
+Note: https://hud.pytorch.org/benchmark/llms?repoName=vllm-project/vllmAccessed: 2025-09-19
+
+Cited by: §3.4.1,
+§3.4.1.
+
+[37]
+K. West, F. Lehmann, V. Bountris, U. Leser, Y. Elkhatib, and L. Thamsen (2025)
+
+Exploring the potential of carbon-aware execution for scientific workflows.
+
+In 2025 IEEE 25th International Symposium on Cluster, Cloud and Internet Computing (CCGrid),
+
+pp. 325–328.
+
+Cited by: §1.
+
+[38]
+P. Wiesner, I. Behnke, D. Scheinert, K. Gontarska, and L. Thamsen (2021)
+
+Let’s wait awhile: how temporal workload shifting can reduce carbon emissions in the cloud.
+
+In Proceedings of the 22nd International Middleware Conference,
+
+Middleware ’21, pp. 260–272.
+
+External Links: Link,
+Document
+
+Cited by: §1.
+
+[39]
+P. Wiesner, D. Grinwald, P. Weiß, P. Wilhelm, R. Khalili, and O. Kao (2025)
+
+Carbon-aware quality adaptation for energy-intensive services.
+
+In Proceedings of the 16th ACM International Conference on Future and Sustainable Energy Systems,
+
+pp. 415–422.
+
+Cited by: §2,
+§3.1.
+
+[40]
+C. Wu, B. Acun, R. Raghavendra, and K. Hazelwood (2024)
+
+Beyond efficiency: scaling ai sustainably.
+
+IEEE Micro 44 (5), pp. 37–46.
+
+Cited by: §1.
+
+[41]
+Y. Zhang, Y. Song, and S. Sahoo (2025)
+
+Carbon and reliability-aware computing for heterogeneous data centers.
+
+External Links: 2504.00518,
+Link
+
+Cited by: §3.2.
+
+[42]
+R. Zhen, J. Li, Y. Ji, Z. Yang, T. Liu, Q. Xia, X. Duan, Z. Wang, B. Huai, and M. Zhang (2025)
+
+Taming the titans: a survey of efficient llm inference serving.
+
+External Links: 2504.19720,
+Link
+
+Cited by: §1.
+
+Experimental support, please
+view the build logs
+for errors. Generated by
+
+L
+A
+T
+E
+
+xml
+
+.
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+
+We gratefully acknowledge support from our major funders,
+member institutions, ,
+and all contributors.
+
+About ·
+Help ·
+Contact ·
+Subscribe ·
+Copyright ·
+Privacy ·
+Accessibility ·
+Operational Status (opens in new tab)

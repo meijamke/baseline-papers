@@ -1,0 +1,1057 @@
+Skip to main content
+
+Report GitHub Issue
+
+×
+
+Title:
+
+Content selection saved. Describe the issue below:
+
+Description:
+
+Submit without GitHub
+Submit in GitHub
+
+Why HTML?
+
+Report Issue
+
+Back to Abstract
+
+Download PDF
+
+Contents
+
+Reading mode
+
+Colour theme
+
+Abstract
+
+1 Introduction
+
+2 Application Context and Problem
+
+Why an LLM reranker.
+
+3 The CascadeRec System
+
+3.1 Formulation
+
+3.2 Tier-1: Lightweight Reranking
+
+3.3 Routing
+
+3.4 Tier-2: Expensive Inference
+
+3.5 Serving-Layer Robustness
+
+4 Deployment
+
+4.1 Architecture
+
+Request path.
+
+Observability.
+
+4.2 A/B Experiment
+
+4.3 Measurable Benefits
+
+Cost.
+
+Quality.
+
+Latency.
+
+Limits of the production evidence.
+
+5 Offline Evaluation on Public Data
+
+Setup.
+
+Uniform reranking hurts where evidence is thin.
+
+Escalation does not rescue sparse users, and can hurt.
+
+Retrieval quality sets the ceiling.
+
+Implications for LLM reranking.
+
+Scope of the offline results.
+
+6 Deployment Insights
+
+Load imbalance is a routing problem.
+
+Output compliance is a first-class, per-model failure mode.
+
+Determinism is an experimentation feature.
+
+Escalation direction depends on the domain: measure it, do not assume it.
+
+Segment-level evaluation should gate rollout.
+
+7 Related Work
+
+LLM-based recommendation.
+
+LLM cascades and routing.
+
+Cold-start.
+
+8 Conclusion
+
+References
+
+License: CC BY 4.0
+
+arXiv:2611.08566v1 [cs.IR] 05 Nov 2026
+
+CascadeRec: Deployed Adaptive LLM Compute Allocation for
+
+Multi-Tenant Content Recommendation
+
+Kai Zhao
+
+  
+Guilin Zhang\corresponding
+
+  
+Xiang Cheng
+
+  
+Xiquan Cui
+
+  
+Henry Heng
+
+  
+Xu Chu
+
+  
+Alet Blanken
+
+Abstract
+
+Large language models (LLMs) are attractive rerankers for recommendation. Running an expensive model on every request is costly, and for users with sparse interaction histories it often lowers quality. We present CascadeRec, a two-tier LLM reranking cascade deployed in production at a large financial planning and analysis (FP&A) SaaS provider. It serves content recommendations to enterprise tenants on AWS EKS and GKE. A lightweight Tier-1 model reranks every request. A router escalates only the requests where extra inference-time compute is likely to help, and sends them to a more expensive Tier-2 procedure (self-consistency sampling, multi-path reasoning, or a larger model). The system has run in a production A/B experiment for over a month. Compared with uniform use of the expensive tier, CascadeRec has reduced inference cost by about 10%, with minimal latency impact and no quality regression observed to date. Tenant data cannot be released, so we also evaluate the pipeline on public benchmarks (MovieLens-1M and Amazon-Electronics). Segment-level analysis with paired-bootstrap confidence intervals shows that uniform LLM reranking lowers NDCG@10 for sparse-history users by up to 30%, and its only statistically significant gain appears on the segment with the longest histories. Escalating cold users can make the loss larger instead of repairing it. Which segments benefit from escalation depends on the domain, and this motivates the segment-gated rollout we use in production. We describe the deployment architecture, the measured benefits, and lessons learned, including inter-tenant load imbalance as a driver for cascading and the handling of LLM output-parsing failures at the serving layer.
+
+Workday AI Research
+
+{kai.zhao, guilin.zhang, sean.cheng, xiquan.cui, henry.heng, xu.chu, alet.blanken}@workday.com
+
+Code — https://github.com/GuilinDev/llm-cascade-reranking
+
+1 Introduction
+
+Enterprise software now often includes LLM-powered recommendation. A typical task is to surface the right report, driver analysis, or planning artifact to an analyst at the right time. Our production setting is a multi-tenant financial planning and analysis (FP&A) SaaS platform. Each tenant (a customer organization) receives personalized content recommendations. Two operational facts shape the design. First, LLM inference is the largest marginal cost of the feature: reranking every request with a large model costs an order of magnitude more than with a small one. Second, tenants differ in history depth, request volume, and content complexity. A single reranker for everyone either overspends on easy requests or underserves hard ones.
+
+This paper describes CascadeRec, an adaptive compute-allocation system deployed in our production recommendation path. A lightweight Tier-1 LLM reranks every request. A router then decides, per request, whether to escalate to an expensive Tier-2 procedure (self-consistency sampling, diversified multi-path reasoning, or a larger model). The system has served live tenant traffic behind an A/B experiment for over a month on AWS EKS and GKE. Models are served through Amazon Bedrock and vLLM, and the system is moving to full rollout.
+
+The design also rests on an empirical observation: uniform LLM reranking does not help every user, and neither does escalation. We test this on public benchmarks with controlled history sparsity. Zero-shot LLM reranking lowers ranking quality for sparse-history users, by up to 30\% NDCG@10 at one observed interaction on Amazon-Electronics (significant under a paired bootstrap). Its only significant gain appears on the MovieLens segment with the longest histories ( +27\% ). On Amazon with Mistral, spending more inference-time compute on the harmed users (self-consistency or multi-path reasoning) makes the loss larger. When the prompt contains little preference evidence, extra reasoning has little to work with. The segments that benefit from escalation therefore depend on the domain, and they have to be measured. Production showed a tenant-level version of the same pattern. Escalation pays off for a minority of requests, and inter-tenant load imbalance makes uniform expensive reranking hard to operate. Selective allocation thus saves cost, and it also protects the users that expensive reranking would harm.
+
+We make four contributions, aligned with the IAAI criteria for deployed applications. First, we describe a deployed cascade architecture for LLM reranking in a multi-tenant SaaS product. It spans two cloud providers (EKS, GKE) and two serving stacks (Bedrock, vLLM), with routing in the request path and graceful fallback. Second, we report measured benefits from a month-long production A/B: about 10% lower inference cost to date, minimal latency impact, and no observed quality regression. Third, we provide a reproducible offline evaluation on public datasets, since tenant data cannot be released. It establishes the segment-level differences that motivate selective escalation. Fourth, we report lessons learned on inter-tenant load imbalance, LLM output-parsing failures and fallback design, deterministic caching of Tier-1 outputs, and the path from A/B to full rollout.
+
+2 Application Context and Problem
+
+Our platform serves enterprise FP&A teams. Tenants work with dashboards, reports, planning models, and analytical narratives. The recommendation surface proposes content items that match the analyst’s current intent and workspace state. Request traffic is modest in aggregate ( \approx 1,000 requests/day), but each request is high-value. A surfaced insight can influence a planning decision, so ranking quality matters more than raw QPS.
+
+Three properties set this setting apart from consumer-scale recommendation.
+(1) Tenant heterogeneity. Interaction histories per user range from a handful of events (new deployments, new analysts) to rich multi-quarter trails. Cold-start is the norm for a meaningful share of traffic, not an edge case.
+(2) Load imbalance. Request volume is highly skewed across tenants: a small fraction of tenants accounts for the majority of daily requests. With uniformly expensive reranking, a few heavy tenants dominate GPU spend. During their bursts, latency degrades for everyone else. This imbalance was a primary motivation for per-request compute allocation.
+(3) Cost structure. Tier-2 inference (a larger model or multi-sample reasoning) costs roughly 3–6 \times Tier-1 per request in tokens and latency. At enterprise SLAs, that spend is hard to justify on every request unless it helps on every request. As we show, it does not.
+
+Why an LLM reranker.
+
+Three features of this surface favor a language model over a ranker trained per tenant. First, the items are documents. Reports, narratives, and planning models carry titles, descriptions, and structure that an LLM can read directly, while a collaborative model sees only item IDs. Second, per-tenant interaction logs are small and catalogs grow as tenants add content. A supervised ranker per tenant would often lack training data and would need frequent retraining. Third, a zero-shot model can take new context as text without retraining. Our deployment serves zero-shot models only, for cost, governance, and model-management reasons (Section 7). The offline study in Section 5 shows the limits of this choice. When item text is short and history is thin, the LLM has less to work with than a collaborative-filtering (CF) retriever.
+
+The system-design question is therefore: for which requests is expensive LLM inference worth it, and how do we decide cheaply, per request, in the serving path?
+
+3 The CascadeRec System
+
+CascadeRec is a two-tier cascade with three components (Figure 1). A lightweight Tier-1 LLM reranker runs on every request. A router decides whether the Tier-1 result is enough. A Tier-2 reranker applies more expensive inference only to escalated requests.
+
+Figure 1: CascadeRec architecture. Tier-1 reranks every request and emits a confidence signal. The router accepts the Tier-1 ranking or escalates the request to Tier-2.
+
+3.1 Formulation
+
+Let u denote a user (within a tenant), H_{u} the interaction history, and C_{u} the candidate set from first-stage retrieval. A cascade policy \pi produces the final ranking \hat{R}_{u}=\pi(H_{u},C_{u}) and trades quality against inference cost:
+
+\max_{\pi}\sum_{u}\mathrm{NDCG@}k(\hat{R}_{u})-\lambda\cdot\mathrm{cost}(\hat{R}_{u}).
+
+(1)
+
+3.2 Tier-1: Lightweight Reranking
+
+Tier-1 receives the user’s m most recent interactions and the top- n retrieved candidates as text. It outputs a ranked list of candidate IDs and a coarse verbalized confidence (LOW/MEDIUM/HIGH). The prompt is simple on purpose: Tier-1 should be a robust, low-cost pass, and its output also serves as a routing signal. All prompts are in the released repository. Tier-1 outputs are cached per (user, model, seed). Every downstream consumer, including the A/B control arm, sees identical Tier-1 rankings. This cuts cost and makes offline and online comparisons exact.
+
+3.3 Routing
+
+We designed four router families with different cost and expressiveness. R0 is a zero-cost heuristic on history length ( |H_{u}|\leq\tau\Rightarrow escalate). R1 uses the verbalized self-confidence of Tier-1. R2 is a logistic classifier over cheap features. R3 is an LLM coordinator. This paper evaluates R0 only. The offline study runs R0 with \tau{=}5 to test the intuitive policy of sending sparse-history users to Tier-2.
+
+Production runs a zero-latency heuristic router, chosen for interpretability, zero added latency, and easy per-segment auditing. Its direction and threshold are configuration, not code. The offline results show that cold escalation can hurt (Section 5), so the offline \tau{=}5 setting was not copied into production. The production rule is set from per-segment deltas measured on tenant traffic, and it changes only after a segment clears the rollout gate in Section 6.
+
+3.4 Tier-2: Expensive Inference
+
+Escalated requests receive one of three procedures. T2-SC is self-consistency (Wang et al. 2023): the same prompt is sampled N{=}3 times and the rankings are Borda-aggregated. T2-MP is multi-path reasoning: three persona-diverse prompts, also Borda-aggregated. T2-Large uses a larger model. These match the three practical axes of inference-time scaling (Snell et al. 2024): sample more, reason more diversely, or use a stronger model.
+
+3.5 Serving-Layer Robustness
+
+LLM rerankers can fail in production in ways that offline studies rarely show. We parse ranked lists with a tolerant grammar. On parse failure, the request falls back to the first-stage retrieval order, so the user never sees an error. Failures are logged per model and per segment. Hard wall-clock timeouts with mid-stream stall detection bound tail latency, and timed-out requests also fall back. In our offline matrix, parse-failure rates range from 0.1% to 10% depending on model and catalog (Section 6). Production tracks the same compliance metric per tenant segment.
+
+4 Deployment
+
+4.1 Architecture
+
+CascadeRec runs on Kubernetes across AWS EKS and GKE. Model serving is split between self-hosted vLLM on GPU node pools and Amazon Bedrock managed endpoints, so each tier can be scaled and priced independently. Earlier enterprise deployments cover serverless GPU analytics (Zhang et al. 2025a) and predictive autoscaling of serverless workloads on Kubernetes (Zhang et al. 2025b). The router runs in the request path inside the recommendation service. Escalated requests go to the Tier-2 pool with a latency budget and fall back to the Tier-1 ranking on timeout.
+
+Figure 2: Production request path. The router escalates a minority of requests to the Tier-2 pool. Any LLM failure falls back to the best earlier ranking (dashed red). Orange boxes are LLM inference.
+
+Request path.
+
+Figure 2 shows the five stages of a request. (1) First-stage retrieval produces the candidate list for the user’s tenant context. (2) The Tier-1 reranker receives the text history and candidates. Its output is parsed under a hard wall-clock timeout with mid-stream stall detection. (3) The router inspects the request’s history length and the Tier-1 confidence signal, and either accepts the Tier-1 ranking or escalates. (4) Escalated requests fan out to the Tier-2 pool ( N{=}3 samples for self-consistency or multi-path) under a separate latency budget, and the sampled rankings are Borda-aggregated. (5) Any failure at an LLM stage (timeout, stall, or unparseable output) degrades the request to the best earlier ranking: Tier-1 if available, otherwise retrieval order. The user-facing path never surfaces an LLM error. LLM inference runs on vLLM node pools and Amazon Bedrock endpoints. Cached Tier-1 outputs stabilize A/B comparisons and absorb retry traffic.
+
+Observability.
+
+Each request logs, per tenant segment, the routing decision and its trigger, output compliance (parse success) per tier, token spend per tier, end-to-end and per-stage latency, and fallback events with their cause. Dashboards aggregate these logs into per-segment escalation rates, compliance rates, and cost curves. Quality deltas between arms are evaluated per history-length and tenant-size segment, not only in aggregate. The rollout gates in Section 6 consume this segment-level view.
+
+4.2 A/B Experiment
+
+The system has run in a production A/B for over a month. The control arm receives the uniform reranking policy that preceded the cascade. The treatment arm receives CascadeRec.
+
+4.3 Measurable Benefits
+
+Cost.
+
+CascadeRec has reduced inference cost by \approx 10% versus the control arm to date, measured by token-level accounting. This figure compares the two arms end to end. The treatment arm contains everything that shipped with the cascade, so the figure is the saving of the deployed system and not of the routing policy alone. The offline token accounting isolates routing: in the matched offline configuration, the cascade at 60% escalation spends 40–50% fewer Tier-2 tokens than escalating every request.
+
+Quality.
+
+Business-metric deltas between arms are still accumulating. No regression has been observed to date. We report parity and do not claim gains.
+
+Latency.
+
+Impact is minimal. Non-escalated requests are unaffected, and only the routed minority of traffic pays for Tier-2 inference.
+
+Limits of the production evidence.
+
+Three limits apply. Quality is reported as parity, without effect sizes or confidence intervals, because business metrics are still accruing. The cost figure covers the whole treatment arm, so it does not separate routing from the other changes that shipped with it. Latency impact is reported qualitatively, not as percentiles. The final A/B readout is needed to close these gaps.
+
+5 Offline Evaluation on Public Data
+
+Tenant data cannot be released, so we evaluate the design on public benchmarks with a reproducible pipeline. We release the code, prompts, candidate caches (including sampled user IDs), cached Tier-1 outputs, and every raw result file behind our tables (link below the abstract). All models are open-weight and served locally. The offline study asks the question that motivated the cascade: does uniform LLM reranking help all users?
+
+Setup.
+
+We evaluate on MovieLens-1M (Harper and Konstan 2015) and Amazon-Electronics (2023) (Hou et al. 2024). Following standard cold-start practice, we truncate each user’s history to k\in\{1,3,5,10,20\} items (200 users per bin, 1,000 users per dataset). First-stage retrieval is implicit ALS (Hu et al. 2008) with fold-in, so truncated users get fresh embeddings from exactly their k visible interactions. The retriever sees only the truncated history, but its latent space is trained on the full population. This makes it a deliberately strong baseline. Candidate protocols differ by catalog size. On MovieLens (3.9k items), the LLM reranks the head n{=}10 of the retrieved top-100. Items ranked 11–100 are outside the reranker’s reach, and retriever Recall@100 is the ceiling. On Amazon (104k items after 20-core filtering of 15M reviews), full-catalog retrieval ceilings are too low for reranking evaluation. We therefore use the standard sampled protocol for LLM ranking on large catalogs (Hou et al. 2023): the held-out target plus 19 sampled negatives, ordered by retriever score, with the LLM reranking all 20. Sampled metrics can disagree with exact metrics (Krichene and Rendle 2020), so we read Amazon results as comparisons under this fixed protocol. We use Mistral-Small-24B and Qwen3.5-27B via Ollama with fixed seeds, and each model runs both tiers. Tier-1 outputs are cached per (user, model, seed) and reused across all methods. Non-escalated cascade requests therefore match the uniform baseline exactly, and we verified bit-identical per-bin scores. We report NDCG@10 and token cost per user. For every delta versus B0, we report significance from a 10^{4} -resample paired bootstrap over users (starred cells: 95% CI excludes zero), plus Wilcoxon signed-rank tests.
+
+Table 1: NDCG@10 by cold-start bin (200 users per bin). ∗: the 95% paired-bootstrap CI of the delta vs. B0 excludes zero. CR uses \tau{=}5 , so bins with k\leq 5 are escalated.
+
+Model
+Method
+k{=}1
+k{=}3
+k{=}5
+k{=}10
+k{=}20
+
+MovieLens-1M
+
+–
+B0
+.059
+.076
+.074
+.071
+.038
+
+Mistral
+B1
+.053
+.070
+.066
+.070
+.048∗
+
+CR+SC
+.054
+.066
+.069
+.070
+.048∗
+
+CR+MP
+.053
+.074
+.071
+.070
+.048∗
+
+Qwen
+B1
+.061
+.070
+.073
+.069
+.041
+
+CR+SC
+.059
+.062∗
+.076
+.069
+.041
+
+CR+MP
+.056
+.063
+.077
+.069
+.041
+
+Amazon-Elec.
+
+–
+B0
+.507
+.534
+.542
+.562
+.545
+
+Mistral
+B1
+.356∗
+.471∗
+.479∗
+.495∗
+.513
+
+CR+SC
+.337∗
+.462∗
+.443∗
+.495∗
+.513
+
+CR+MP
+.340∗
+.448∗
+.450∗
+.495∗
+.513
+
+Qwen
+B1
+.410∗
+.511
+.525
+.504∗
+.551
+
+CR+SC
+.419∗
+.513
+.537
+.504∗
+.551
+
+CR+MP
+.408∗
+.520
+.532
+.504∗
+.551
+
+Table 2: Aggregate results (1,000 users per dataset). Bold: best NDCG@10 per dataset. Underline: best within each LLM group. Esc.: share of escalated users. Tok: average tokens per user.
+
+Model
+Method
+NDCG@10
+MRR
+Esc.
+Tok
+
+MovieLens-1M
+
+–
+B0 No-Rerank
+0.0636
+0.0447
+0%
+0
+
+Mistral
+B1 Uniform
+0.0612
+0.0414
+0%
+1335
+
+Mistral
+CR( \tau =5)+SC
+0.0614
+0.0415
+60%
+3313
+
+Mistral
+CR( \tau =5)+MP
+0.0633
+0.0440
+60%
+3376
+
+Qwen
+B1 Uniform
+0.0629
+0.0436
+0%
+668
+
+Qwen
+CR( \tau =5)+SC
+0.0615
+0.0420
+60%
+1693
+
+Qwen
+CR( \tau =5)+MP
+0.0613
+0.0416
+60%
+1734
+
+Amazon-Electronics
+
+–
+B0 No-Rerank
+0.5380
+0.4729
+0%
+0
+
+Mistral
+B1 Uniform
+0.4628
+0.3801
+0%
+2686
+
+Mistral
+CR( \tau =5)+SC
+0.4500
+0.3798
+60%
+6780
+
+Mistral
+CR( \tau =5)+MP
+0.4491
+0.3747
+60%
+6875
+
+Qwen
+B1 Uniform
+0.5004
+0.4214
+0%
+1890
+
+Qwen
+CR( \tau =5)+SC
+0.5049
+0.4272
+60%
+4998
+
+Qwen
+CR( \tau =5)+MP
+0.5033
+0.4236
+60%
+5037
+
+Figure 3: Cost and quality on MovieLens-1M: aggregate NDCG@10 against average tokens per user, with values from Table 2. The dashed line marks B0.
+
+Uniform reranking hurts where evidence is thin.
+
+Table 2 reports aggregate results. No LLM configuration beats the CF baseline (B0) in aggregate on either dataset. Figure 3 plots the MovieLens configurations by cost and quality. Every LLM point lies below the B0 line, so uniform reranking (B1) and the cascade (CR) spend tokens for at best parity.
+Table 1 breaks NDCG@10 down by cold-start bin. On Amazon, uniform reranking significantly degrades sparse bins on both models: by 29.8\% (Mistral) and 19.1\% (Qwen) relative at k{=}1 . Mistral is significantly worse on every bin up to k{=}10 (aggregate -14\% , Wilcoxon p<10^{-4} ). No Amazon bin improves significantly. On MovieLens the pattern is milder. Mistral degrades sparse bins by 8 – 11\% , which is directionally consistent but individually within noise. The only statistically significant gain anywhere appears in the bin with the longest histories ( k{=}20 : +27\% Mistral, +9.6\% Qwen). The harm shrinks monotonically as history grows. We attribute it to missing information. The LLM sees item titles and a short text history. The retriever encodes collaborative structure from the whole population, and the prompt does not contain that structure.
+
+Escalation does not rescue sparse users, and can hurt.
+
+Under \tau{=}5 routing, users with k\leq 5 receive 3\times compute through self-consistency or multi-path reasoning. On Amazon with Mistral, this lowers scores further below B1 (e.g., k{=}1 : .337 vs. .356 , both significantly below the .507 of B0). On Qwen the effect is roughly neutral. Neither Tier-2 form is better than the other. Our reading is that when the prompt lacks preference evidence, more samples or more diverse reasoning tend to reach the same wrong conclusion again. Inference-time scaling does not replace missing data. Also, the segment that gains from LLM reranking on MovieLens (long histories) is not the segment that cold escalation targets. Escalation direction must therefore be measured per segment and per domain. This is the rollout gate we use in production (Section 6).
+
+Table 3: First-stage retrieval quality on MovieLens-1M (iALS fold-in). R@10 bounds what head-10 reranking can change. R@100 bounds any reranker on this candidate set.
+
+k
+NDCG@10
+R@10
+R@20
+R@100
+
+1
+0.059
+0.115
+0.205
+0.400
+
+3
+0.076
+0.140
+0.200
+0.440
+
+5
+0.074
+0.140
+0.240
+0.480
+
+10
+0.071
+0.155
+0.265
+0.500
+
+20
+0.038
+0.085
+0.155
+0.440
+
+Retrieval quality sets the ceiling.
+
+Table 3 reports the first-stage ceiling on MovieLens. On Amazon, the sampled protocol fixes the ceiling at 100% by construction. Two observations help interpret the reranking results. First, the fold-in retriever is strong even at k{=}1 (NDCG@10 0.059 from a single observed interaction). Its user vector lives in a latent space trained on the full population, so it uses co-occurrence structure that the LLM prompt does not expose. Language-only reranking competes against information it cannot see. Second, the k{=}20 bin needs a cautious reading. It has the lowest CF score ( 0.038 ), yet it is the only bin where LLM reranking helps significantly. Users in this bin have long histories. Truncating to the 20 most recent items before the held-out interaction over-weights recent activity, which can differ from the final click and depress the CF baseline. We therefore read the gain in this bin conservatively. LLMs add value once the text history is rich enough to compete with collaborative signal. They do not rescue users with almost no evidence, and that is the population where cold escalation spends the most and returns the least.
+
+Implications for LLM reranking.
+
+Our production and offline evidence point to the same diagnosis: the binding constraint is missing preference evidence, not reasoning capacity. Three directions follow for practitioners. (1) Enrich the prompt, not the sampling. Preference summaries extracted from tenant context, or item text richer than titles, change what the model knows. Repeated sampling does not. (2) Move the LLM upstream. As a semantic candidate generator or a feature extractor for the retriever, the LLM adds signal instead of reordering a list it cannot evaluate well. (3) Fine-tune where governance allows. Rerankers that learn collaborative patterns during training may avoid the zero-shot degradation. The cost is training pipelines and per-domain model management, which many enterprise settings (including ours) cannot justify today. A small supervised reranker is the natural baseline for this direction, and we leave that comparison to future work.
+
+Scope of the offline results.
+
+On these public benchmarks, no cascade configuration exceeds the CF baseline in aggregate. The offline value of the cascade is to limit the harm of uniform reranking. On MovieLens its best configurations are statistically indistinguishable from B0 and keep the warm-segment gains, while spending 40 – 50\% fewer Tier-2 tokens than always escalating. On Amazon, all LLM configurations stay below B0. Production differs in two ways: business metrics are not NDCG, and item text is richer. There, the A/B shows the cost saving at quality parity. The offline protocol simulates history sparsity, not true inductive cold-start, because all users exist in the retriever’s training matrix. We scope our claims accordingly.
+
+6 Deployment Insights
+
+This section collects lessons from development, deployment, and the ongoing move from A/B to full rollout. We expect them to apply to any team that puts LLM inference into a ranking path.
+
+Load imbalance is a routing problem.
+
+Inter-tenant load imbalance was a decisive driver. A small number of tenants generate most requests, and uniform expensive reranking turns their bursts into fleet-wide latency and cost spikes. Per-request compute allocation therefore acts as a quality policy and as an implicit load-management mechanism. Escalation budgets can be tightened under pressure without touching the always-on Tier-1 path.
+
+Table 4: Output-compliance failure rates in the offline matrix: the share of requests whose LLM output had no parseable ranking. Such requests fall back silently.
+
+Dataset
+Model
+Tier-1 fail
+Tier-2 fail
+
+MovieLens
+Mistral
+0.8–6.5%
+2.0–3.7%
+
+MovieLens
+Qwen (freeform)
+96.9%
+–
+
+MovieLens
+Qwen (constrained)
+10.4%
+5.8–7.0%
+
+Amazon
+Mistral
+0.2%
+0.2–0.3%
+
+Amazon
+Qwen (constrained)
+0.1%
+0.0–0.2%
+
+Output compliance is a first-class, per-model failure mode.
+
+Table 4 quantifies this failure mode. Zero-shot rerankers sometimes emit unparseable output, and the rate varies by model and domain. In our offline runs, Mistral fails to produce a parseable list on 0.2 – 6.5\% of requests. Under the same prompt, Qwen3.5 initially failed on 97% of MovieLens requests. It used its whole token budget to write recommendation essays instead of the requested ID list, so nearly every result silently fell back to retrieval order. Aggregate quality metrics did not reveal this, because the scores simply matched the no-rerank baseline. Per-request parse-rate logging did. A model-specific list-only prompt constraint reduced the failure rate to 0.1 – 10\% . Two operational rules follow. (1) Log output-compliance rates per model and per segment as a deployment metric, next to quality. (2) Treat prompt templates as model-specific serving artifacts, not shared constants. The same trap applies to reasoning-mode APIs: Qwen’s thinking mode must be disabled explicitly, or the token budget goes into hidden reasoning. With logging, silent fallback to retrieval order turns this class of outage into a quality metric we can measure.
+
+Determinism is an experimentation feature.
+
+Caching Tier-1 outputs keyed by (user, model, seed) made A/B arms and offline replays exactly comparable. It also removed a class of spurious regressions caused by sampling noise, and it cut Tier-1 serving cost for repeated evaluations.
+
+Escalation direction depends on the domain: measure it, do not assume it.
+
+We started this project from the intuition that cold users need more compute. On one of our two offline domains, the opposite held. On Amazon, escalating sparse-history users made their loss larger, while the only users who gained from LLM reranking anywhere were in the longest-history MovieLens bin. Had we shipped the \tau{=}5 cold-escalation policy to a domain like Amazon, the cascade would have spent its extra compute on the users it was hurting. A router encodes a hypothesis about where extra inference helps. That hypothesis must be checked per segment and per domain, from measured deltas, before it controls production traffic. Routers should therefore be cheap to flip and cheap to disable, rather than fixed in the architecture.
+
+Segment-level evaluation should gate rollout.
+
+Aggregate metrics would have approved uniform reranking, and per-segment analysis reversed that decision. Our rollout gates now require per-segment (history-length and tenant-size) deltas, not just aggregates. Full rollout proceeds cohort by cohort as each tenant cohort clears its gate.
+
+7 Related Work
+
+LLM-based recommendation.
+
+LLMs have been used as zero-shot rankers (Hou et al. 2023; Zhuang et al. 2024; Sun et al. 2023), pairwise rankers (Qin et al. 2024), two-stage rerankers (Yue et al. 2023), instruction-tuned rerankers (Bao et al. 2023; Luo et al. 2024), and conversational agents (Gao et al. 2023). LLMs also orchestrate constraint-compliant multi-agent recommendation (Zhang et al. 2026b), and the robustness of LLM-generated recommendation explanations has been evaluated (Zhang et al. 2026c). Surveys cover the space (Lin et al. 2025; Wu et al. 2024). Evaluation is dominated by aggregate metrics. Recent work documents cold-start biases of LLM rerankers (André and others 2025; Lemdiasova and Zmanovskii 2026). It also shows that LLMs underperform matrix factorization when collaborative signal reaches the model only through the prompt (Pouryousef and Montazer 2026), which independently supports the cause we identify. Fine-tuned rerankers that learn collaborative patterns (Bao et al. 2023; Luo et al. 2024) may avoid the zero-shot degradation we observe. Our deployment is limited to zero-shot serving (no per-tenant fine-tuning, for cost, governance, and model-management reasons), which is a common enterprise constraint.
+
+LLM cascades and routing.
+
+FrugalGPT (Chen et al. 2023) introduced cascaded model selection. RouteLLM (Ong et al. 2025), BEST-Route (Ding et al. 2025), Route-to-Reason (Liu et al. 2025), and budget-aware cascades (Dekoninck et al. 2024; Zhang et al. 2024) extend it. These methods route on query difficulty. Our setting routes on user information sparsity and, operationally, on tenant load. Test-time scaling gains are known to concentrate in reasoning-heavy tasks (Balachandran et al. 2025; Zhao et al. 2025), and our results are an instance of that boundary in recommendation. Even in mathematical reasoning, measured gains depend on how the token budget is enforced and reported (Zhang et al. 2026a).
+
+Cold-start.
+
+Classical approaches use content features, meta-learning, or contrastive methods (Volkovs et al. 2017; Zhu et al. 2020; Wei et al. 2021; Zhang et al. 2025c). LLM personalization under limited context includes LaMP (Salemi et al. 2024) and multi-path personalized reasoning (Salemi et al. 2025).
+
+8 Conclusion
+
+CascadeRec shows that adaptive, per-request LLM compute allocation is deployable in an enterprise recommendation path and pays for itself. In production it gives about 10% lower inference cost at quality parity, with minimal latency impact and better behavior under tenant load imbalance. A reproducible offline finding motivated the design: uniform LLM reranking harms sparse-history users and helps mainly users with long histories. Production experience supports the operational corollary. Expensive inference should be spent where it helps, and the decision should be made cheaply, per request, in the serving path. We expect both the architecture and the segment-gated rollout method to transfer to other LLM-powered ranking surfaces.
+
+Ethical Statement
+
+Our findings have an equity implication for deployment teams. Sparse-history users are often new users: tenants that are onboarding onto the platform, or analysts who have just joined a team. Prior work shows that recommenders already serve inactive users worse than active ones, and frames this gap as a user-side fairness problem (Li et al. 2021). Uniform LLM reranking degrades exactly this population (up to 30\% NDCG@10 in our offline study), while established users are unharmed or better off. Deployed naively, it would widen the quality gap between newcomers and established users, and an aggregate metric can hide that gap when established users dominate traffic. Segment-gated evaluation is therefore a fairness safeguard as well as a soundness practice, and selective routing protects the users that expensive inference would harm. The compute saving of the cascade (40–50% fewer Tier-2 tokens than always escalating offline, \approx 10% of total inference cost in production) also reduces the energy footprint of LLM-based recommendation. The offline pipeline uses only public datasets with no personally identifiable information. Shared components in multi-tenant LLM systems can leak data across users (Mudgal et al. 2026). Production telemetry is aggregated per segment and never leaves the tenant boundary.
+
+References
+
+André et al. (2025)
+A. André et al.
+
+Revealing potential biases in LLM-based recommender systems in the cold start setting.
+
+In Proceedings of the RecSys 2025 Workshop on Evaluating and Applying Recommendation Systems with Large Language Models (EARL),
+
+Note: arXiv:2508.20401
+
+Cited by: §7.
+
+Balachandran et al. (2025)
+V. Balachandran, J. Chen, L. Chen, S. Garg, N. Joshi, Y. Lara, J. Langford, B. Nushi, V. Vineet, Y. Wu, and S. Yousefi
+
+Inference-time scaling for complex tasks: where we stand and what lies ahead.
+
+arXiv preprint arXiv:2504.00294.
+
+Cited by: §7.
+
+Bao et al. (2023)
+K. Bao, J. Zhang, Y. Zhang, W. Wang, F. Feng, and X. He
+
+TALLRec: an effective and efficient tuning framework to align large language model with recommendation.
+
+In Proceedings of the 17th ACM Conference on Recommender Systems,
+
+pp. 1007–1014.
+
+Cited by: §7.
+
+Chen et al. (2023)
+L. Chen, M. Zaharia, and J. Zou
+
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+
+arXiv preprint arXiv:2305.05176.
+
+Cited by: §7.
+
+Dekoninck et al. (2024)
+J. Dekoninck, M. Baader, and M. Vechev
+
+A unified approach to routing and cascading for LLMs.
+
+arXiv preprint arXiv:2410.10347.
+
+Cited by: §7.
+
+Ding et al. (2025)
+D. Ding, A. Mallick, C. Wang, R. Sim, H. V. Simhadri, V. Rangan, and S. Rajmohan
+
+BEST-Route: adaptive LLM routing with test-time optimal compute.
+
+arXiv preprint arXiv:2506.22716.
+
+Cited by: §7.
+
+Gao et al. (2023)
+Y. Gao, T. Sheng, Y. Xiang, Y. Xiong, H. Wang, and J. Zhang
+
+Chat-REC: towards interactive and explainable LLMs-augmented recommender system.
+
+arXiv preprint arXiv:2303.14524.
+
+Cited by: §7.
+
+Harper and Konstan (2015)
+F. M. Harper and J. A. Konstan
+
+The MovieLens datasets: history and context.
+
+ACM Transactions on Interactive Intelligent Systems 5 (4), pp. 1–19.
+
+Cited by: §5.
+
+Hou et al. (2024)
+Y. Hou, J. Li, Z. He, A. Yan, X. Chen, and J. McAuley
+
+Bridging language and items for retrieval and recommendation.
+
+arXiv preprint arXiv:2403.03952.
+
+Cited by: §5.
+
+Hou et al. (2023)
+Y. Hou, J. Zhang, Z. Lin, H. Lu, R. Xie, J. McAuley, and W. X. Zhao
+
+Large language models are zero-shot rankers for recommender systems.
+
+arXiv preprint arXiv:2305.08845.
+
+Cited by: §5,
+§7.
+
+Hu et al. (2008)
+Y. Hu, Y. Koren, and C. Volinsky
+
+Collaborative filtering for implicit feedback datasets.
+
+In 2008 Eighth IEEE International Conference on Data Mining,
+
+pp. 263–272.
+
+Cited by: §5.
+
+Krichene and Rendle (2020)
+W. Krichene and S. Rendle
+
+On sampled metrics for item recommendation.
+
+In Proceedings of the 26th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining,
+
+pp. 1748–1757.
+
+Cited by: §5.
+
+Lemdiasova and Zmanovskii (2026)
+E. Lemdiasova and N. Zmanovskii
+
+Diagnosing LLM-based rerankers in cold-start recommender systems: coverage, exposure and practical mitigations.
+
+arXiv preprint arXiv:2604.16318.
+
+Cited by: §7.
+
+Li et al. (2021)
+Y. Li, H. Chen, Z. Fu, Y. Ge, and Y. Zhang
+
+User-oriented fairness in recommendation.
+
+In Proceedings of the Web Conference 2021,
+
+pp. 624–632.
+
+Cited by: Ethical Statement.
+
+Lin et al. (2025)
+J. Lin, X. Dai, Y. Xi, W. Liu, B. Chen, H. Zhang, Y. Liu, C. Wu, X. Li, C. Zhu, H. Guo, Y. Yu, R. Tang, and W. Zhang
+
+How can recommender systems benefit from large language models: a survey.
+
+ACM Transactions on Information Systems 43 (2).
+
+Cited by: §7.
+
+Liu et al. (2025)
+J. Liu, Q. Dong, S. Xu, S. Wang, Y. Ma, and F. Wei
+
+Route to reason: adaptive routing for LLM and reasoning strategy selection.
+
+arXiv preprint arXiv:2505.19435.
+
+Cited by: §7.
+
+Luo et al. (2024)
+S. Luo, B. He, H. Zhao, Y. Zhou, W. Shao, Y. Yao, L. Song, X. Ma, et al.
+
+RecRanker: instruction tuning large language model as ranker for top-k recommendation.
+
+ACM Transactions on Information Systems.
+
+Note: arXiv:2312.16018
+
+Cited by: §7.
+
+Mudgal et al. (2026)
+P. Mudgal, K. Zhao, G. Zhang, A. Olsen, E. Miller, X. Chu, and A. J. Blanken
+
+MemLeak: cross-user semantic leakage in multi-tenant AI agent memory.
+
+arXiv preprint arXiv:2610.04195.
+
+Cited by: Ethical Statement.
+
+Ong et al. (2025)
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica
+
+RouteLLM: learning to route LLMs with preference data.
+
+In International Conference on Learning Representations,
+
+Note: arXiv:2406.18665
+
+Cited by: §7.
+
+Pouryousef and Montazer (2026)
+S. Pouryousef and A. Montazer
+
+Do LLMs understand collaborative signals? diagnosis and repair.
+
+In Proceedings of the 2026 ACM SIGIR Conference on Human Information Interaction and Retrieval (CHIIR),
+
+Cited by: §7.
+
+Qin et al. (2024)
+Z. Qin, R. Jagerman, K. Hui, H. Zhuang, J. Wu, L. Yan, J. Shen, T. Liu, J. Liu, D. Metzler, X. Wang, and M. Bendersky
+
+Large language models are effective text rankers with pairwise ranking prompting.
+
+In Findings of the Association for Computational Linguistics: NAACL 2024,
+
+pp. 1504–1518.
+
+Cited by: §7.
+
+Salemi et al. (2025)
+A. Salemi, C. Li, M. Zhang, Q. Mei, Z. Li, H. Zamani, and M. Bendersky
+
+Pathways of thoughts: multi-directional thinking for long-form personalized question answering.
+
+arXiv preprint arXiv:2509.19094.
+
+Cited by: §7.
+
+Salemi et al. (2024)
+A. Salemi, S. Mysore, M. Bendersky, and H. Zamani
+
+LaMP: when large language models meet personalization.
+
+In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics,
+
+pp. 7370–7392.
+
+Cited by: §7.
+
+Snell et al. (2024)
+C. Snell, J. Lee, K. Xu, and A. Kumar
+
+Scaling LLM test-time compute optimally can be more effective than scaling model parameters.
+
+arXiv preprint arXiv:2408.03314.
+
+Cited by: §3.4.
+
+Sun et al. (2023)
+W. Sun, L. Yan, X. Ma, S. Wang, P. Ren, Z. Chen, D. Yin, and Z. Ren
+
+Is ChatGPT good at search? investigating large language models as re-ranking agents.
+
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing (EMNLP),
+
+pp. 14918–14937.
+
+Cited by: §7.
+
+Volkovs et al. (2017)
+M. Volkovs, G. Yu, and T. Poutanen
+
+DropoutNet: addressing cold start in recommender systems.
+
+In Advances in Neural Information Processing Systems,
+
+Vol. 30.
+
+Cited by: §7.
+
+Wang et al. (2023)
+X. Wang, J. Wei, D. Schuurmans, Q. V. Le, E. H. Chi, S. Narang, A. Chowdhery, and D. Zhou
+
+Self-consistency improves chain of thought reasoning in language models.
+
+In International Conference on Learning Representations,
+
+Cited by: §3.4.
+
+Wei et al. (2021)
+Y. Wei, X. Wang, Q. Li, L. Nie, Y. Li, X. Li, and T. Chua
+
+Contrastive learning for cold-start recommendation.
+
+In Proceedings of the 29th ACM International Conference on Multimedia,
+
+pp. 5382–5390.
+
+Cited by: §7.
+
+Wu et al. (2024)
+L. Wu, Z. Zheng, Z. Qiu, H. Wang, H. Gu, T. Shen, C. Qin, C. Zhu, H. Zhu, Q. Liu, H. Xiong, and E. Chen
+
+A survey on large language models for recommendation.
+
+World Wide Web 27 (5).
+
+Cited by: §7.
+
+Yue et al. (2023)
+Z. Yue, S. Rabhi, G. de Souza P. Moreira, D. Wang, and E. Oldridge
+
+LlamaRec: two-stage recommendation using large language models for ranking.
+
+In Proceedings of the CIKM 2023 Workshop on Personalized Generative AI (PGAI),
+
+Note: arXiv:2311.02089
+
+Cited by: §7.
+
+Zhang et al. (2025a)
+G. Zhang, W. Guo, Z. Tan, S. Vippagunta, S. Raman, S. Chatterjee, J. Lin, S. Liu, M. Schladenhauffen, J. Luo, and H. Jiang
+
+Serverless GPU architecture for enterprise HR analytics: a production-scale BDaaS implementation.
+
+In 2025 IEEE International Conference on Big Data (BigData),
+
+pp. 2503–2512.
+
+Cited by: §4.1.
+
+Zhang et al. (2026a)
+G. Zhang, Z. Tan, W. Guo, K. Zhao, H. Yang, M. Luo, Q. Ning, and F. Yang
+
+Budget boundary effects in test-time mathematical reasoning.
+
+In The 6th Workshop on Mathematical Reasoning and AI (MATH-AI) at NeurIPS 2026,
+
+Cited by: §7.
+
+Zhang et al. (2025b)
+G. Zhang, S. Vippagunta, R. Nandagopal, S. Raman, J. Xu, M. Pfeiffer, S. Chatterjee, Z. Tan, W. Guo, and H. Jiang
+
+AAPA: an archetype-aware predictive autoscaler with uncertainty quantification for serverless workloads on Kubernetes.
+
+In 2025 IEEE High Performance Extreme Computing Conference (HPEC),
+
+Cited by: §4.1.
+
+Zhang et al. (2026b)
+G. Zhang, K. Zhao, J. Friedman, and X. Chu
+
+LLMs as orchestrators: constraint-compliant multi-agent optimization for recommendation systems.
+
+In Companion Proceedings of the ACM on Web Conference 2026,
+
+Note: arXiv:2601.19121
+
+Cited by: §7.
+
+Zhang et al. (2026c)
+G. Zhang, K. Zhao, J. Friedman, and X. Chu
+
+RobustExplain: evaluating robustness of LLM-based explanation agents for recommendation.
+
+In Companion Proceedings of the ACM on Web Conference 2026,
+
+Note: arXiv:2601.19120
+
+Cited by: §7.
+
+Zhang et al. (2025c)
+W. Zhang, Y. Bei, L. Yang, H. P. Zou, P. Zhou, A. Liu, et al.
+
+Cold-start recommendation towards the era of large language models (LLMs): a comprehensive survey and roadmap.
+
+arXiv preprint arXiv:2501.01945.
+
+Cited by: §7.
+
+Zhang et al. (2024)
+X. Zhang, Z. Huang, E. O. Taga, C. Joe-Wong, S. Oymak, and J. Chen
+
+Efficient contextual LLM cascades through budget-constrained policy learning.
+
+In Advances in Neural Information Processing Systems,
+
+Vol. 37.
+
+Cited by: §7.
+
+Zhao et al. (2025)
+J. X. Zhao, B. Hooi, and S. Ng
+
+Test-time scaling in reasoning models is not effective for knowledge-intensive tasks yet.
+
+arXiv preprint arXiv:2509.06861.
+
+Cited by: §7.
+
+Zhu et al. (2020)
+Z. Zhu, S. Sefati, P. Saadatpanah, and J. Caverlee
+
+Recommendation for new users and new items via randomized training and mixture-of-experts transformation.
+
+In Proceedings of the 43rd International ACM SIGIR Conference on Research and Development in Information Retrieval,
+
+pp. 1121–1130.
+
+Cited by: §7.
+
+Zhuang et al. (2024)
+S. Zhuang, H. Zhuang, B. Koopman, and G. Zuccon
+
+A setwise approach for effective and highly efficient zero-shot ranking with large language models.
+
+In Proceedings of the 47th International ACM SIGIR Conference,
+
+Cited by: §7.
+
+Experimental support, please
+view the build logs
+for errors. Generated by
+
+L
+A
+T
+E
+
+xml
+
+.
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+
+We gratefully acknowledge support from our major funders,
+member institutions, ,
+and all contributors.
+
+About ·
+Help ·
+Contact ·
+Subscribe ·
+Copyright ·
+Privacy ·
+Accessibility ·
+Operational Status (opens in new tab)

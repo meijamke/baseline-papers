@@ -1,0 +1,1502 @@
+Skip to main content
+
+Report GitHub Issue
+
+×
+
+Title:
+
+Content selection saved. Describe the issue below:
+
+Description:
+
+Submit without GitHub
+Submit in GitHub
+
+Why HTML?
+
+Report Issue
+
+Back to Abstract
+
+Download PDF
+
+Contents
+
+Reading mode
+
+Colour theme
+
+Abstract
+
+Introduction
+
+Related Work
+
+Efficiency.
+
+Dynamic Routing and Model Orchestration.
+
+Dynamic MAS Topology.
+
+Preliminary
+
+Problem Formulation
+
+Graph Construction and Search Space.
+
+Sequential Graph Generation.
+
+Joint Optimization Objective.
+
+Agent Heterogeneity Modeling
+
+Multidimensional Capability Profiling.
+
+Noisy Priors and Robustness.
+
+Methodology
+
+Asynchronous Pipelining Framework
+
+Graph Rewriting Operators
+
+Node Retention (Direct Routing).
+
+Node Fusion (Topology Compression).
+
+Node Fission (Topology Expansion).
+
+Stream-MCTS: Online Receding Horizon Search
+
+Tree Policy and Expansion.
+
+Predictive Evaluation via LLM Proxy.
+
+Scalarized Reward and Simultaneous Update.
+
+Max-Backup and Asynchronous Commit.
+
+Experiments
+
+Experimental Setup
+
+Datasets.
+
+Baselines.
+
+Main Results
+
+Cross-Family Generalization.
+
+Ablation Analysis.
+
+Sliding Window Size Sensitivity.
+
+Discussion and Conclusion
+
+Discussion.
+
+Conclusion.
+
+References
+
+A Experimental Setup
+
+A.1 Datasets
+
+A.2 Baselines
+
+B LLM Profile Construction
+
+B.1 Intrinsic Cognitive Capabilities
+
+B.2 Agentic Interaction Competencies
+
+B.3 Computational Utility
+
+C Supplementary Experiments
+
+Evaluator Backbone Sensitivity.
+
+Predictive Evaluation versus Execution-Score Evaluation.
+
+License: arXiv.org perpetual non-exclusive license
+
+arXiv:2611.40631v1 [cs.CL] 30 Nov 2026
+
+MASA: Multi-Agent Asynchronous Structural Adaptation for Efficient Heterogeneous Agent Systems
+
+Fulin Lin
+
+  
+Yuqing Huang*
+
+  
+Zhaofen Wu
+
+  
+Ling Liu
+
+  
+Hongwei Wang
+††thanks: Equal contribution. Corresponding author.
+
+Abstract
+
+While Multi-Agent Systems (MAS) exhibit superior reasoning capabilities, their deployment is hindered by prohibitive inference latency and token costs.
+Existing optimization methods typically decouple topology generation from model routing and rely on a static "generate-then-optimize" paradigm, failing to address the dynamic trade-off between task structure and model heterogeneity.
+To address this, we propose Masa (Multi-agent Asynchronous Structural Adaptation), a training-free framework that performs online joint optimization of agent topology and backbone routing via a Stream-MCTS algorithm.
+Masa iteratively refines the task stream using graph rewriting operators, while employing an asynchronous pipelining mechanism to effectively mask the search overhead.
+This process is guided by a Max-Backup strategy, which balances throughput against agility to accurately navigate the combinatorial search space of heterogeneous agents.
+Empirical results on complex reasoning benchmarks demonstrate that Masa achieves a superior Pareto frontier, significantly reducing end-to-end latency compared to static and decoupled baselines.
+
+Zhejiang University
+
+Introduction
+
+The evolution of Large Language Models (LLMs) has catalyzed a paradigm shift from isolated conversational agents to sophisticated Multi-Agent Systems (MAS) (Huan-ang Gao et al. 2026; Tran et al. 2025). Empowered by tool utilization and long-term memory (Schick et al. 2023; Park et al. 2023), agents have demonstrated remarkable proficiency across both general and specialized domains (Tran et al. 2025; Luo et al. 2025). Compared to single-agent counterparts, MAS offers a higher performance ceiling through modular specialization, extended context windows, and inherent robustness via redundancy (Liu et al. 2025a). By decomposing complex queries into sub-tasks handled by specialized roles, MAS effectively mimics the "System 2" slow thinking process, enabling deeper reasoning and collaborative problem-solving (Li et al. 2025b; Du et al. 2023).
+
+Figure 1: Comparison of different MAS paradigms. Serial (ReAct-centric), topology-centric, and router-centric methods optimize reasoning traces, collaboration structures, and model selection separately, while Masa jointly optimizes routing and topology during runtime.
+
+However, this enhanced capability comes at a steep price. The collaborative nature of MAS necessitates frequent LLM invocations, intricate context maintenance, and multi-step reasoning chains (Ferrag, Tihanyi, and
+Debbah 2025; Zhang et al. 2025b), leading to prohibitive inference latency and exorbitant token costs (Li et al. 2025a; Park et al. 2025). These efficiency bottlenecks severely restrict the scalability and real-world deployment of MAS (Feng et al. 2026a; Wang et al. 2025a). Existing efforts to mitigate these issues typically fall into two isolated camps: Topology-centric methods that optimize information flow structures to enhance parallelization (Zhang et al. 2025b; Zhang, Liu, and Xiao 2025), and Router-centric methods that dynamically select model backbones to match task difficulty (Ong et al. 2025; Yue et al. 2025).
+
+Figure 2: Overview of MASA. The framework jointly optimizes model routing and collaboration topology through Stream-MCTS. The planner incrementally generates executable steps, while the optimization stream rewrites the collaboration graph and dynamically assigns models from a heterogeneous LLM pool using model profiles, metadata, and execution feedback.
+
+Despite their progress, these decoupled approaches face specific limitations.
+First, the rapid evolution of LLMs renders training-based routers obsolete (Ong et al. 2025). Relying on neural routers necessitates frequent retraining to adapt to new backbones (Song, Han, and Goodman 2026). This dependency severely hinders the agility required to leverage state-of-the-art models instantly.
+Second, static topological structures impose a rigid upper bound on efficiency. Standard architectures, such as ReAct (Yao et al. 2022) or Chain-of-Thought (Wei et al. 2022), fail to adapt to the varying complexity of dynamic sub-tasks.
+
+Third, the "overkill" phenomenon remains unaddressed. Static architectures often deploy the most powerful, yet slowest, models for even trivial sub-tasks (Fu et al. 2026). Conversely, while smaller models provide faster inference, they frequently lack the reasoning depth needed for complex nodes (Guan et al. 2025).
+Thus, current methods struggle to navigate the trade-off between the "System 1" speed of small models and the "System 2" depth of large models within a unified framework (Saha et al. 2025).
+
+We argue that achieving the Pareto frontier of efficiency and performance requires a Joint Optimization of both the interaction topology and the backbone routing. As illustrated in Figure 1, compared to linear collaboration, a co-designed architecture can significantly compress task completion time by assigning cost-effective models to parallel sub-tasks.
+To realize this vision, we must address three fundamental challenges:
+(1) How to formalize the diverse topological variations using a finite set of graph operators?
+(2) How to efficiently identify the optimal LLM backbone that matches sub-task difficulty without supervised training?
+(3) How to perform this joint optimization in real-time without introducing significant computational overhead?
+
+To address these challenges, we propose Masa (Multi-agent Asynchronous Structural Adaptation), a training-free framework for the online joint optimization of MAS topology and routing (see Figure 2).
+Building upon an initial Seed Plan, Masa employs a Stream-MCTS algorithm to iteratively refine the agent collaboration graph using three graph rewriting operators: Fusion, Fission, and Retention.
+Crucially, to balance search determinism with execution flexibility, we decouple the "Macro-Optimization" of the system architecture from the "Micro-Execution" of individual agents. Masa optimizes the high-level collaboration structure and backbone allocation, while leaving atomic tool usage and reasoning steps to the individual agents. This design restricts the search space for fast convergence while preserving the general problem-solving capabilities of single agents.
+
+Our core contributions are summarized as follows:
+
+•
+
+Problem Formulation of Joint Optimization: We formally define the problem of joint topology and routing optimization for MAS. By modeling the system as a dynamic graph, we transform the efficiency challenge into a constrained multi-objective search problem over a discrete operator space.
+
+•
+
+Asynchronous Pipelining Framework: We introduce a novel asynchronous architecture that parallelizes the Instruction, Optimization, and Execution streams. This design achieves near-zero optimization overhead by masking the search latency behind the planner’s generation and the executor’s operation. Furthermore, our Stream-MCTS with a dynamic root and sliding window mechanism significantly accelerates the search process.
+
+•
+
+Comprehensive Evaluation: We conduct extensive experiments across three complex reasoning benchmarks using heterogeneous LLM pools. Empirical results demonstrate that Masa significantly outperforms both topology-centric, router-centric, and hybrid baselines, achieving superior performance with reduced latency and cost.
+
+Related Work
+
+Efficiency.
+
+Current approaches to optimizing MAS efficiency typically balance performance against computational costs by relying on specific training objectives or heuristic constraints (Liu et al. 2025b). In this landscape, topological methods mitigate bottlenecks by excising redundant nodes (Wang et al. 2025c; Zhang et al. 2025b),while runtime frameworks such as SMAS (Lin et al. 2025) and ACON (Kang et al. 2025) employ adaptive filters to proactively intercept inefficient loops. Complementary speculative accelerators leverage look-ahead execution to parallelize reasoning processes (Ye et al. 2025; Guan et al. 2025; Huang et al. 2025). Addressing the conflict between adaptation overheads and token wastage, our Masa framework introduces a cost-effective paradigm for flexible and precise optimization.
+
+Dynamic Routing and Model Orchestration.
+
+Research in agent orchestration has shifted toward dynamic, learning-based routing. ToolOrchestra (Su et al. 2025a) and ScoreFlow (Wang et al. 2025b) optimize model selection through reinforcement learning, while AgentRouter (Zhang et al. 2025d), GraphRouter (Feng, Shen, and You 2025), and AFlow (Zhang et al. 2025c) use graph modeling or search to navigate routing and workflow spaces. Difficulty-aware methods such as DAAO (Su et al. 2025b) adapt routing to query complexity, and MasRouter (Yue et al. 2025) jointly determines the collaboration mode, agent roles, and LLM assignments. GraphPlanner (Feng et al. 2026b) jointly selects agent roles and LLM backbones to generate query-specific workflows, using heterogeneous graph memories and a PPO-trained policy. Masa likewise coordinates workflow structure and backbone selection, but uses training-free online search over explicit topology-rewriting and model-assignment decisions. Its asynchronous streaming pipeline further overlaps planning, optimization, and execution.
+
+Dynamic MAS Topology.
+
+Constructing effective MAS communication topologies often requires searching over structural spaces or adapting from interaction history. Prior work automates this process through MCTS-based reasoning or workflow search, such as LATS (Zhou et al. 2024) and AFlow (Zhang et al. 2025c), differentiable or modular architecture search, such as MaAS (Zhang et al. 2025a) and AgentSquare (Shang et al. 2025), and runtime orchestration mechanisms, such as Puppeteer (Dang et al. 2025) and EvoRoute (Zhang et al. 2026). Generative methods further synthesize task-specific agents or graph templates, including AutoAgents (Chen et al. 2024) and AMAS (Leong et al. 2025). However, these methods mostly operate at step-scale, focusing on shallow reasoning structures or restricted collaboration patterns, often with homogeneous backbones. This limits their scalability on complex long-horizon tasks; in contrast, our method targets heterogeneous MAS-scale topology generation and routing.
+
+Figure 3: Asynchronous execution pipeline of MASA. The Instruction Stream continuously generates executable steps, the Optimization Stream incrementally rewrites and routes the collaboration graph through Stream-MCTS, and the Execution Stream starts node execution before the full plan is finalized, enabling overlap between planning, optimization, and execution to reduce end-to-end latency.
+
+Preliminary
+
+Problem Formulation
+
+Graph Construction and Search Space.
+
+We first formalize the fundamental building block of our streaming multi-agent system, namely the configurable agent node.
+
+Definition 0.1 (Configurable Agent Node).
+
+A configurable agent node v is a tuple representing an atomic execution unit, characterized by its instruction context and the assigned computational backbone. For the i -th node:
+
+\begin{gathered}v_{i}=\langle\mathcal{I}_{i},m_{k}\rangle,\;\mathcal{I}_{i}\in\mathcal{D},\;m_{k}\in\mathcal{M},\end{gathered}
+
+(1)
+
+where \mathcal{D} denotes the semantic space of natural language instructions (prompts), and \mathcal{M}=\{m_{1},\dots,m_{K}\} represents the finite pool of heterogeneous LLM backbones. The assignment m_{k} constitutes the routing decision.
+
+Based on this definition, we model the Multi-Agent System (MAS) as a directed acyclic graph (DAG). The structural space is defined as:
+
+\begin{gathered}\mathcal{G}=(\mathcal{V},\mathcal{E}),\;\mathcal{V}=\{v_{1},\dots,v_{n}\},\;\mathcal{E}\subseteq\mathcal{V}\times\mathcal{V},\\
+\end{gathered}
+
+(2)
+
+where n=|\mathcal{V}| is the dynamic number of agents. Consequently, the joint search space \Omega for topology and routing grows exponentially with the graph scale. Theoretically, the unconstrained search space can be approximated as:
+
+\Omega\approx\sum_{n=1}^{N_{max}}\underbrace{(\mathcal{D}\times\mathcal{M})^{n}}_{\text{Routing Space}}\times\underbrace{2^{n^{2}}}_{\text{Topology Space}},
+
+(3)
+
+where N_{max} is the maximum allowable steps. Since \mathcal{D} is theoretically infinite, we reduce \mathcal{D} to a finite set of system prompts to render the problem tractable for MCTS.
+
+Sequential Graph Generation.
+
+The construction of the optimal execution graph is formulated as a sequential decision-making process. We define the dynamics of this process using graph rewriting operators.
+
+Definition 0.2 (Sequential Decision Dynamics).
+
+Let \mathcal{A} be the set of abstract graph rewriting operators. The graph generation follows a sequential decision process governed by a policy \pi and a transition function \mathcal{T} . At step t , the policy determines the action based on the current state, which triggers the LLM-driven transition:
+
+a_{t}=\pi(\mathcal{S}_{t}),\quad\mathcal{S}_{t+1}=\mathcal{T}(\mathcal{S}_{t},a_{t}).
+
+(4)
+
+Here, \pi represents the optimization agent selecting operators, while \mathcal{T} represents the semantic execution engine generating the actual node content and updating the graph topology.
+
+Joint Optimization Objective.
+
+Given an initial user query q , our objective is to identify the optimal action sequence that constructs the target graph \mathcal{G}^{*} maximizing a multi-objective utility function. We formulate this as a discrete optimization problem:
+
+\displaystyle\mathcal{G}^{*}
+\displaystyle=\underset{\mathcal{G}\in\Omega^{\prime}}{\arg\max}\;\mathcal{J}(\mathcal{G})
+
+(5)
+
+\displaystyle=\underset{\mathcal{G}}{\arg\max}\;\Big[Q(\mathcal{G};q)-\gamma\cdot C(\mathcal{G})
+
+\displaystyle-\delta\cdot L(\mathcal{G})\Big],
+
+where \Omega^{\prime} denotes the subspace of graphs constructible via sequences of operators in \mathcal{A} . Q(\cdot) , C(\cdot) , and L(\cdot) represent the semantic quality score, token consumption cost, and end-to-end latency, respectively. \gamma,\delta\in\mathbb{R}^{+} are Lagrange multipliers governing the trade-off between performance and efficiency.
+
+Agent Heterogeneity Modeling
+
+Effective routing within the joint optimization framework requires a structured representation of the heterogeneous capabilities of LLMs. Rather than treating models as opaque identifiers, we map each backbone m\in\mathcal{M} to a multidimensional profile vector.
+
+Multidimensional Capability Profiling.
+
+We define a profiling function \Phi:\mathcal{M}\to\mathbb{R}^{d} that projects each discrete model into a continuous capability space. The profile vector \mathbf{v}_{m} is decomposed into three orthogonal dimensions:
+
+\mathbf{v}_{m}=\Phi(m)=\left[I_{\text{cog}}(m),\;\mathbf{I}_{\text{exe}}(m),\;I_{\text{util}}(m)\right]^{\top},
+
+(6)
+
+where
+I_{\text{cog}}\in\mathbb{R} quantifies Intrinsic Cognitive Capabilities, synthesizing deep reasoning and domain knowledge benchmarks. \mathbf{I}_{\text{exe}}\in\mathbb{R}^{3} represents Agentic Interaction Competencies, a vector capturing tool-use precision, format compliance, and error resilience. I_{\text{util}}\in\mathbb{R} denotes the Computational Utility, a dual-pathway metric balancing throughput efficiency against latency constraints.
+
+Detailed formulations and data sources for these metrics are provided in Appendix.
+
+Noisy Priors and Robustness.
+
+Crucially, the profile \mathbf{v}_{m} is derived from public third-party benchmarks, which act as heuristic priors rather than ground-truth guarantees. We model the observed capability \hat{\mathbf{v}}_{m} as an approximation of the true capability \mathbf{v}^{*}_{m} subject to epistemic uncertainty:
+
+\hat{\mathbf{v}}_{m}=\mathbf{v}^{*}_{m}+\epsilon,\;\epsilon\sim\mathcal{N}(\mathbf{0},\Sigma),\;\Sigma\in\mathbb{R}^{d\times d},
+
+(7)
+
+where \epsilon\in\mathbb{R}^{d} represents the noise introduced by benchmark contamination or distribution shifts.
+Consequently, simply maximizing a static utility function based on \hat{\mathbf{v}}_{m} is prone to sub-optimal routing.
+This necessitates the use of our MCTS-based framework. By treating \hat{\mathbf{v}}_{m} as heuristic guidance for the selection policy, the search algorithm dynamically validates these priors through rollout simulations, thereby achieving robustness against the inherent unreliability of external evaluations.
+
+Methodology
+
+Asynchronous Pipelining Framework
+
+To resolve the joint optimization problem defined in Preliminary, we propose Masa (Multi-agent Asynchronous Structural Adaptation). Unlike traditional "Generate-then-Optimize" paradigms that block execution, Masa utilizes a training-free asynchronous pipelining mechanism. As shown in Figure 3, the system operates across three concurrent streams:
+
+•
+
+Instruction Stream ( \mathcal{S}_{\text{ins}} ): Driven by a Planner LLM, this stream generates the seed plan \mathcal{Z}=\{z_{1},z_{2},\dots\} sequentially. Each z_{t} acts as a raw instructional unit containing dependencies but lacking model allocation.
+
+•
+
+Optimization Stream ( \mathcal{S}_{\text{opt}} ): Governed by our Stream-MCTS algorithm, this stream performs online receding horizon search. It continuously monitors \mathcal{S}_{\text{ins}} and transforms raw steps z into configured agent nodes v .
+
+•
+
+Execution Stream ( \mathcal{S}_{\text{exe}} ): This stream consumes the committed nodes from \mathcal{S}_{\text{opt}} and instantly dispatches them to the assigned backbones in \mathcal{M} .
+
+A critical advantage of this design is Latency Masking: most of the optimization overhead is effectively hidden as \mathcal{S}_{\text{opt}} operates in parallel with the ongoing generation of \mathcal{S}_{\text{ins}} and the physical execution in \mathcal{S}_{\text{exe}} .
+
+Graph Rewriting Operators
+
+We instantiate the abstract action space \mathcal{A} with three specific operators. These operators function as the transition logic \mathcal{T} , transforming the local instruction window \mathcal{W}_{t}=(z_{t},z_{t+1}) into configured agent nodes. Note that these operators modify not only the topological structure but also the instruction context \mathcal{I} to maintain semantic consistency.
+
+Node Retention (Direct Routing).
+
+This operator maintains the atomic structure of the seed instruction z_{t} and focuses purely on selecting the optimal backbone. It serves as the default transition:
+
+a_{\text{ret}}:z_{t}\xrightarrow{\mathcal{T}}v_{t}=\langle\mathcal{I}_{t},m^{*}\rangle,\quad m^{*}\in\mathcal{M}.
+
+(8)
+
+Node Fusion (Topology Compression).
+
+To leverage the long-context capabilities of stronger models, this operator merges z_{t} with its successor z_{t+1} . The transition logic concatenates their instructions into a unified context, reducing graph depth:
+
+a_{\text{fuse}}:(z_{t},z_{t+1})\xrightarrow{\mathcal{T}}v_{\text{fused}}=\langle\textsc{Merge}(\mathcal{I}_{t},\mathcal{I}_{t+1}),m^{*}\rangle.
+
+(9)
+
+Node Fission (Topology Expansion).
+
+For complex tasks exceeding single-model capabilities, this operator decomposes z_{t} into sub-tasks. The transition splits the original instruction \mathcal{I}_{t} into semantically distinct sub-instructions \mathcal{I}_{a},\mathcal{I}_{b} to execute:
+
+\displaystyle a_{\text{fis}}:z_{t}
+\displaystyle\xrightarrow{\mathcal{T}}\{v_{a},v_{b}\},
+
+(10)
+
+\displaystyle\text{where }v_{a}
+\displaystyle=\langle\mathcal{I}_{a},m_{j}\rangle,\;v_{b}=\langle\mathcal{I}_{b},m_{k}\rangle.
+
+Stream-MCTS: Online Receding Horizon Search
+
+The core of \mathcal{S}_{\text{opt}} is Stream-MCTS, adapted for long-horizon streaming tasks. It employs a Sliding Window of size w=2 to limit the branching factor and focuses computational resources on the immediate decision frontier.
+
+Tree Policy and Expansion.
+
+We traverse the search tree using the UCT criterion to balance exploration and exploitation. Upon reaching a leaf node, we employ a lightweight proxy policy \pi_{\text{light}} to generate potential actions, LLM profile vector a\in\mathcal{A} based on the current context, the profile vector \mathbf{v}_{m} and available models \mathcal{M} :
+
+\{a^{(1)},\dots,a^{(k)}\}\sim\pi_{\text{light}}(\mathcal{A}\mid\mathcal{W}_{t},\mathcal{M},\mathbf{v}_{m}).
+
+(11)
+
+This allows for rapid topology enumeration without invoking heavy backbones.
+
+Predictive Evaluation via LLM Proxy.
+
+Unlike traditional methods that require full execution to estimate value, we propose a cost-effective Predictive Evaluation mechanism. We utilize the lightweight policy \pi_{\text{light}} to assess the compatibility between the assigned model m_{k} and the specific step instruction \mathcal{I}_{t} , utilizing the model’s profile \mathbf{v}_{m} as context:
+
+q_{m},d\sim\pi_{\text{light}}(q,d\mid\mathcal{I}_{t},m_{k},\mathbf{v}_{m}),
+
+(12)
+
+where q_{m}\in[0,1] represents the Compatibility Score, and d\in\{\text{Low},\text{Mid},\text{High}\} denotes the estimated Subtask Difficulty.
+
+The difficulty d serves as a proxy to retrieve expected token counts from a pre-calibrated look-up table. We then compute the estimated cost \hat{C} and latency \hat{L} :
+
+\displaystyle\hat{C}
+\displaystyle=T_{\text{in}}(d)\cdot P_{\text{in}}^{(m)}+T_{\text{out}}(d)\cdot P_{\text{out}}^{(m)},
+
+(13)
+
+\displaystyle\hat{L}
+\displaystyle=\text{TTFT}^{(m)}+c\cdot\frac{T_{\text{out}}(d)}{\text{Speed}^{(m)}},
+
+(14)
+
+where T_{\text{in/out}}(d) are the expected token counts for difficulty d , and P_{\text{in/out}}^{(m)} are the unit prices for model m . In the latency formula, TTFT and Speed are retrieved from the profile \mathbf{v}_{m} , and c is a penalty coefficient for reasoning-intensive models to account for non-linear generation delays.
+
+Scalarized Reward and Simultaneous Update.
+
+To accelerate convergence, we incorporate a progress signal \mathcal{P}_{\text{prog}} (current step depth / predicted total steps). The final reward R(v) is formulated as:
+
+R(v)=\alpha\cdot\mathcal{P}_{\text{prog}}+\beta\cdot q_{m}-\gamma\cdot\hat{C}-\delta\cdot\hat{L},
+
+(15)
+
+where \mathcal{P}_{\text{prog}}=n_{\text{step}}/n_{\text{total}} quantifies progress, and \{\alpha,\beta,\gamma,\delta\} are trade-off hyperparameters. To minimize latency, we implement parallel evaluation, where sibling nodes generated during expansion are scored concurrently.
+
+Max-Backup and Asynchronous Commit.
+
+We employ a Max-Backup strategy: V(n)\leftarrow\max_{n^{\prime}\in\text{children}(n)}V(n^{\prime}) , accelerating convergence toward high-value trajectories. To handle the continuous stream, a Commit Mechanism solidifies the root decision when the visit count N_{root} exceeds a threshold N_{th} . The committed node v^{*} is pushed to \mathcal{S}_{\text{exe}} , and the window slides forward as well.
+
+Experiments
+
+Experimental Setup
+
+Type
+Baseline
+AIME 25
+GPQA
+SciCode
+
+pass@3 (%)
+Cost ($)
+Latency (s)
+pass@3 (%)
+Cost ($)
+Latency (s)
+Main (%)
+Sub (%)
+Cost ($)
+Latency (s)
+
+Vanilla
+Qwen3-8B
+29.17
+0.0647
+42.69
+40.25
+0.1113
+6.90
+3.08
+24.40
+0.8382
+58.41
+
+Qwen3-14B
+33.33
+0.1857
+58.98
+65.41
+0.0471
+0.62
+3.08
+29.90
+1.5402
+65.13
+
+Qwen3-30B-a3b-instruct
+45.83
+0.1890
+42.74
+55.35
+0.2564
+6.38
+4.62
+32.99
+1.2279
+50.01
+
+Qwen3-30B-a3b-thinking
+91.67
+2.1285
+197.82
+78.62
+3.9840
+55.53
+9.23
+32.99
+10.4943
+254.51
+
+Router (model list)
+MASRouter
+70.83
+1.6919
+123.16
+81.76
+5.6694
+60.45
+1.54
+35.05
+41.6306
+1049.59
+
+Topology (instruct)
+AFlow
+70.83
+9.9441
+71.12
+80.50
+7.0540
+43.25
+6.15
+34.02
+21.3361
+344.43
+
+Hybrid (model list)
+GraphPlanner
+62.50
+0.9781
+54.91
+76.10
+6.0015
+49.01
+9.23
+36.08
+10.9724
+260.33
+
+MAS (thinking)
+OAgents
+83.33
+3.4359
+256.77
+81.76
+19.5989
+178.36
+9.23
+37.11
+38.6758
+542.94
+
+Ours
+MASA
+100.00
+0.4390
+44.76
+86.79
+9.3652
+77.49
+10.77
+36.43
+7.5308
+99.05
+
+Table 1: Main results (pass@3) on AIME25, GPQA, and SciCode. We compare Masa against vanilla single-model inference, router-only methods, topology-only methods, hybrid methods, and general MAS baselines under performance, cost, and latency metrics. Masa consistently improves the Pareto frontier, achieving stronger reasoning performance while reducing the cost and latency overhead typically introduced by large multi-agent systems.
+
+We conduct a rigorous empirical evaluation to assess the efficacy of Masa across diverse reasoning domains. This section details our experimental setup, comprising the selected datasets, comparative baselines, and evaluation metrics. Extensive implementation details are provided in Appendix.
+
+Datasets.
+
+We evaluate on three challenging benchmarks: AIME 2025 (Zhang and Math-AI 2025) (advanced math), SciCode (Tian et al. 2024) (hierarchical scientific coding), and GPQA-Diamond (Rein et al. 2024) (expert scientific synthesis). For each benchmark, we use a fixed, seeded train–test split of approximately 1:4. All trainable baselines use the same training subset. In the main comparison, Masa and all baselines run on the same held-out problems without access to test labels. The SciCode test set contains 65 main problems and 291 subtasks.
+
+Baselines.
+
+We compare Masa with four representative agentic systems that isolate the design dimensions of interest: AFlow (Zhang et al. 2025c) optimizes workflow topology, MasRouter (Yue et al. 2025) improves model routing for MAS, GraphPlanner (Feng et al. 2026b) jointly optimizes agent roles and model routing to construct query-specific topologies, and OAgents (Zhu et al. 2025a) represents a general-purpose multi-agent system; vanilla LLM inference provides the single-model reference.
+
+Main Results
+
+Table 1 reports the pass@3 comparison across mathematical reasoning, scientific QA, and scientific coding. Overall, Masa consistently occupies the high-performance region of the accuracy–cost–latency Pareto frontier across all three benchmarks (see Figure 4). The advantage is most evident on reasoning-intensive tasks, where stronger single-model and multi-agent baselines typically improve performance at substantially higher inference cost or latency.
+
+On AIME25, Masa achieves 100.00% pass@3, exceeding the strongest baseline by 8.33 points while being 4.8 \times cheaper and 4.4 \times faster. On GPQA, it reaches the best pass@3 score of 86.79%, improving over MASRouter and OAgents by 5.03 points, while substantially reducing cost and latency relative to OAgents. On SciCode, Masa obtains the highest main-task score of 10.77% and a subtask score of 36.43% (106/291), two solved subtasks behind OAgents (108/291, a gap of 0.69 percentage points), while reducing latency to 99.05s. Compared with GraphPlanner, it improves main-task performance by 1.54 points while being 1.46 \times cheaper and 2.63 \times faster. These results demonstrate that the instruction–optimization–execution pipeline consistently improves reasoning quality while maintaining practical cost and latency across heterogeneous task domains.
+
+Figure 4: Pareto frontier on GPQA. Masa shifts the frontier toward higher accuracy compared with router-only, topology-only, hybrid, and general MAS baselines.
+
+Method / Model
+Main (%)
+Sub (%)
+Cost ($)
+Latency (s)
+
+DeepSeek V4 Flash
+13.85
+41.92
+0.2303
+47.93
+
+Claude Sonnet 4.6
+13.85
+43.30
+17.8963
+122.44
+
+GPT-5.6 Terra
+16.92
+46.05
+5.8190
+85.51
+
+Qwen3.7 Max
+18.46
+52.23
+15.2232
+496.44
+
+MASA (mixed pool)
+27.69
+61.17
+6.7273
+151.87
+
+Table 2: Cross-family SciCode results. MASA uses a mixed pool of GPT, Qwen, DeepSeek, and Claude models and achieves the strongest Main and Sub performance with competitive cost and latency.
+
+Cross-Family Generalization.
+
+We further evaluate Masa on SciCode using a pool spanning GPT, Qwen, DeepSeek, and Claude, including recently released backbones. As shown in Table 2, Masa improves the strongest single-model Main and Sub scores by 9.23 and 8.93 percentage points, respectively. On the 291 subtasks, the mixed pool solves 178, compared with 152 for Qwen3.7 Max. These results demonstrate that its profile-based routing and graph rewriting transfer across model families and can incorporate new backbones without retraining.
+
+Configuration
+Avg.@3 (%)
+Cost ($)
+Latency (s)
+
+Full MASA
+90.28 \pm 4.81
+0.44
+44.76
+
+w/o Sliding Window
+90.28 \pm 8.67
+0.53
+45.54
+
+w/o Max Backup
+86.11 \pm 4.81
+0.51
+47.25
+
+w/o Prediction
+88.89 \pm 6.36
+0.51
+42.04
+
+Table 3: Ablation on AIME25. Each Stream-MCTS component is removed separately and evaluated by Avg@3 accuracy, cost, and latency.
+
+Ablation Analysis.
+
+Table 3 isolates the roles of three Stream-MCTS components. Removing the Sliding Window preserves mean accuracy but increases its variance, cost by 20.5%, and latency by 1.7%, showing that early commitment mainly improves efficiency and stability. Removing Max Backup causes the accuracy drop of 4.17 points and increases both cost and latency, indicating that it helps concentrate search on high-value branches. Removing Subtask Prediction lowers accuracy by 1.39 points and increases cost by 15.9%, although latency decreases by 6.1%, reflecting a trade-off from its additional planning overhead. Overall, the full method provides the most balanced performance.
+
+\mathbf{w}
+Avg.@3 (%)
+Cost ($)
+Total Lat. (s)
+Plan Lat. (s)
+
+1
+88.89 \pm 6.36
+0.46
+43.74
+13.32
+
+2
+90.28 \pm 4.81
+0.44
+44.76
+14.34
+
+4
+91.67 \pm 0.00
+0.53
+50.02
+16.28
+
+8
+90.28 \pm 6.36
+0.51
+47.60
+16.74
+
+Table 4: Sliding window sensitivity on AIME25. Increasing w improves search lookahead but raises planning overhead, with w=2 providing the best cost-efficiency trade-off.
+
+Sliding Window Size Sensitivity.
+
+The sliding window size w controls the trade-off between search lookahead and online optimization overhead. Table 4 shows that increasing w generally raises planning latency, while total latency remains non-monotonic because improved topology and routing decisions can reduce downstream execution time. Although w=4 achieves the highest Avg@3, w=2 provides the lowest cost with near-lowest latency, motivating its use as the default Pareto-efficient setting.
+
+Discussion and Conclusion
+
+Discussion.
+
+Our results suggest that efficient heterogeneous MAS depends more on selecting the appropriate model for each subtask than on uniformly using the largest or most expensive backbone.
+The cross-family evaluation shows that allocating complementary backbones to different subtasks can outperform every individual backbone, while the ablations indicate that topology adaptation and predictive routing contribute in different ways.
+Sliding Window and Max Backup mainly reduce redundant execution and coordination overhead, whereas Subtask Prediction improves model–task matching at a modest planning cost. These findings support a task-dependent view of model capability, where reasoning strength, tool use, latency, and reliability should be considered jointly rather than reduced to model scale alone.
+
+Training-free routing is particularly valuable as model pools evolve rapidly. Unlike learned routers that require retraining when new backbones are introduced, Masa can incorporate recently released models through lightweight profiling and test-time search. Its asynchronous pipeline further reduces end-to-end latency by overlapping graph construction, routing, and execution rather than treating them as blocking stages. However, fine-grained model switching may reduce KV-cache reuse and increase context-transfer overhead in persistent production workloads. The current framework also relies on approximate model profiles, lightweight predictive policies, and verifier-aware finalization, whose reliability may vary under distribution shift. Serving-aware routing, coarser agent-level decisions, better uncertainty calibration, and automated profile construction remain important directions for deployment at scale.
+
+Conclusion.
+
+We present Masa, a training-free framework that jointly optimizes collaboration topology and model routing during inference. Stream-MCTS incrementally rewrites the execution graph, while the asynchronous pipeline overlaps search with downstream execution. Experiments on mathematical reasoning, scientific QA, and coding show that Masa consistently reaches the high-performance region of the accuracy–cost–latency pareto frontier. The ablation, sensitivity, and cross-family results further demonstrate the complementary roles of online graph optimization, predictive routing, and asynchronous execution. Future work will explore serving-aware routing, stronger uncertainty calibration, and automated adaptation to larger and continually evolving heterogeneous model pools.
+
+References
+
+Artificial Analysis (2026)
+
+Artificial Analysis. 2026.
+
+Comparison of Models: Intelligence, Performance, & Price Analysis.
+
+https://artificialanalysis.ai/models.
+
+Barres et al. (2025)
+
+Barres, V.; Dong, H.; Ray, S.; Si, X.; and Narasimhan, K. 2025.
+
+\tau^{2} -Bench: Evaluating Conversational Agents in a Dual-Control
+Environment.
+
+arXiv:2506.07982.
+
+Chen et al. (2024)
+
+Chen, G.; Dong, S.; Shu, Y.; Zhang, G.; Sesay, J.; Karlsson, B.; Fu, J.; and
+Shi, Y. 2024.
+
+AutoAgents: a framework for automatic agent generation.
+
+In Proceedings of the Thirty-Third International Joint
+Conference on Artificial Intelligence, 22–30.
+
+Dang et al. (2025)
+
+Dang, Y.; Qian, C.; Luo, X.; Fan, J.; Xie, Z.; Shi, R.; Chen, W.; Yang, C.;
+Che, X.; Tian, Y.; et al. 2025.
+
+Multi-Agent Collaboration via Evolving Orchestration.
+
+arXiv preprint arXiv:2505.19591.
+
+Du et al. (2023)
+
+Du, Y.; Li, S.; Torralba, A.; Tenenbaum, J. B.; and Mordatch, I. 2023.
+
+Improving factuality and reasoning in language models through
+multiagent debate.
+
+In Forty-first International Conference on Machine Learning.
+
+Feng et al. (2026a)
+
+Feng, L.; Yang, F.; Chen, F.; Cheng, X.; Xu, H.; Wan, Z.; Yan, M.; and An, B.
+2026a.
+
+AgentOCR: Reimagining Agent History via Optical Self-Compression.
+
+arXiv:2601.04786.
+
+Feng, Shen, and You (2025)
+
+Feng, T.; Shen, Y.; and You, J. 2025.
+
+GraphRouter: A Graph-based Router for LLM Selections.
+
+arXiv:2410.03834.
+
+Feng et al. (2026b)
+
+Feng, T.; Zhang, H.; Lei, Z.; Han, P.; and You, J. 2026b.
+
+GraphPlanner: Graph Memory-Augmented Agentic Routing for Multi-Agent
+LLMs.
+
+In The Fourteenth International Conference on Learning
+Representations.
+
+Ferrag, Tihanyi, and
+Debbah (2025)
+
+Ferrag, M. A.; Tihanyi, N.; and Debbah, M. 2025.
+
+From LLM Reasoning to Autonomous AI Agents: A Comprehensive Review.
+
+arXiv:2504.19678.
+
+Fu et al. (2026)
+
+Fu, Y.; Zhong, H.; Huang, D.; and Lu, Y. 2026.
+
+FLARE: Fine-Grained Length-Aware Routing for Resource-Efficient
+Heterogeneous LLM Serving.
+
+In Liakata, M.; Moreira, V. P.; Zhang, J.; and Jurgens, D., eds.,
+Proceedings of the 64th Annual Meeting of the Association for
+Computational Linguistics (Volume 1: Long Papers), 22249–22266. San
+Diego, California, United States: Association for Computational Linguistics.
+
+ISBN 979-8-89176-390-6.
+
+Guan et al. (2025)
+
+Guan, Y.; Lan, Q.; Fei, S.; Ding, D.; Acharya, D.; Wang, C.; Wang, W. Y.; and
+Hua, W. 2025.
+
+Dynamic Speculative Agent Planning.
+
+arXiv:2509.01920.
+
+Huan-ang Gao et al. (2026)
+
+Huan-ang Gao; Geng, J.; Hua, W.; Hu, M.; Juan, X.; Liu, H.; Liu, S.; Qiu, J.;
+Qi, X.; Wu, Y.; Wang, H.; Xiao, H.; Zhou, Y.; Zhang, S.; Zhang, J.; Xiang,
+J.; Fang, Y.; Zhao, Q.; Liu, D.; Ren, Q.; Qian, C.; Wang, Z.; Hu, M.; Wang,
+H.; Wu, Q.; Ji, H.; and Wang, M. 2026.
+
+A Survey of Self-Evolving Agents: What, When, How, and Where to
+Evolve on the Path to Artificial Super Intelligence.
+
+arXiv:2507.21046.
+
+Huang et al. (2025)
+
+Huang, Z.; Zeng, W.; Fu, T.; Liu, T.; Sun, Y.; Hong, K.; Yang, X.; Liu, C.; Li,
+Y.; Zhang, Q.; Dai, G.; Zhu, Z.; and Wang, Y. 2025.
+
+Reducing Latency of LLM Search Agent via Speculation-based
+Algorithm-System Co-Design.
+
+arXiv:2511.20048.
+
+Kang et al. (2025)
+
+Kang, M.; Chen, W.-N.; Han, D.; Inan, H. A.; Wutschitz, L.; Chen, Y.; Sim, R.;
+and Rajmohan, S. 2025.
+
+ACON: Optimizing Context Compression for Long-horizon LLM Agents.
+
+arXiv:2510.00615.
+
+Leong et al. (2025)
+
+Leong, H. Y.; Li, Y.; Wu, Y.; Ouyang, W.; Zhu, W.; Gao, J.; and Han, W. 2025.
+
+Amas: Adaptively determining communication topology for llm-based
+multi-agent system.
+
+In Proceedings of the 2025 Conference on Empirical Methods in
+Natural Language Processing: Industry Track, 2061–2070.
+
+Li et al. (2025a)
+
+Li, A.; Xie, Y.; Li, S.; Tsung, F.; Ding, B.; and Li, Y. 2025a.
+
+Agent-Oriented Planning in Multi-Agent Systems.
+
+In The Thirteenth International Conference on Learning
+Representations.
+
+Li et al. (2025b)
+
+Li, Z.-Z.; Zhang, D.; Zhang, M.-L.; Zhang, J.; Liu, Z.; Yao, Y.; Xu, H.; Zheng,
+J.; Wang, P.-J.; Chen, X.; Zhang, Y.; Yin, F.; Dong, J.; Guo, Z.; Song, L.;
+and Liu, C.-L. 2025b.
+
+From System 1 to System 2: A Survey of Reasoning Large Language
+Models.
+
+IEEE transactions on pattern analysis and machine
+intelligence, PP.
+
+Lin et al. (2025)
+
+Lin, F.; Chen, S.; Fang, R.; Wang, H.; and Lin, T. 2025.
+
+Stop Wasting Your Tokens: Towards Efficient Runtime Multi-Agent
+Systems.
+
+arXiv:2510.26585.
+
+Liu et al. (2025a)
+
+Liu, B.; Li, X.; Zhang, J.; Wang, J.; He, T.; Hong, S.; Liu, H.; Zhang, S.;
+Song, K.; Zhu, K.; Cheng, Y.; Wang, S.; Wang, X.; Luo, Y.; Jin, H.; Zhang,
+P.; Liu, O.; Chen, J.; Zhang, H.; Yu, Z.; Shi, H.; Li, B.; Wu, D.; Teng, F.;
+Jia, X.; Xu, J.; Xiang, J.; Lin, Y.; Liu, T.; Liu, T.; Su, Y.; Sun, H.;
+Berseth, G.; Nie, J.; Foster, I.; Ward, L.; Wu, Q.; Gu, Y.; Zhuge, M.; Liang,
+X.; Tang, X.; Wang, H.; You, J.; Wang, C.; Pei, J.; Yang, Q.; Qi, X.; and Wu,
+C. 2025a.
+
+Advances and Challenges in Foundation Agents: From Brain-Inspired
+Intelligence to Evolutionary, Collaborative, and Safe Systems.
+
+arXiv:2504.01990.
+
+Liu et al. (2025b)
+
+Liu, B.; Li, X.; Zhang, J.; Wang, J.; He, T.; Hong, S.; Liu, H.; Zhang, S.;
+Song, K.; Zhu, K.; Cheng, Y.; Wang, S.; Wang, X.; Luo, Y.; Jin, H.; Zhang,
+P.; Liu, O.; Chen, J.; Zhang, H.; Yu, Z.; Shi, H.; Li, B.; Wu, D.; Teng, F.;
+Jia, X.; Xu, J.; Xiang, J.; Lin, Y.; Liu, T.; Liu, T.; Su, Y.; Sun, H.;
+Berseth, G.; Nie, J.; Foster, I.; Ward, L.; Wu, Q.; Gu, Y.; Zhuge, M.; Liang,
+X.; Tang, X.; Wang, H.; You, J.; Wang, C.; Pei, J.; Yang, Q.; Qi, X.; and Wu,
+C. 2025b.
+
+Advances and Challenges in Foundation Agents: From Brain-Inspired
+Intelligence to Evolutionary, Collaborative, and Safe Systems.
+
+arXiv:2504.01990.
+
+Luo et al. (2025)
+
+Luo, J.; Zhang, W.; Yuan, Y.; Zhao, Y.; Yang, J.; Gu, Y.; Wu, B.; Chen, B.;
+Qiao, Z.; Long, Q.; Tu, R.; Luo, X.; Ju, W.; Xiao, Z.; Wang, Y.; Xiao, M.;
+Liu, C.; Yuan, J.; Zhang, S.; Jin, Y.; Zhang, F.; Wu, X.; Zhao, H.; Tao, D.;
+Yu, P. S.; and Zhang, M. 2025.
+
+Large Language Model Agent: A Survey on Methodology, Applications and
+Challenges.
+
+ArXiv, abs/2503.21460.
+
+Merrill et al. (2026)
+
+Merrill, M. A.; Shaw, A. G.; Carlini, N.; Li, B.; Raj, H.; Bercovich, I.; Shi,
+L.; Shin, J. Y.; Walshe, T.; Buchanan, E. K.; Shen, J.; Ye, G.; Lin, H.;
+Poulos, J.; Wang, M.; Nezhurina, M.; Jitsev, J.; Lu, D.; Mastromichalakis,
+O. M.; Xu, Z.; Chen, Z.; Liu, Y.; Zhang, R.; Chen, L. L.; Kashyap, A.; Uslu,
+J.-L.; Li, J.; Wu, J.; Yan, M.; Bian, S.; Sharma, V.; Sun, K.; Dillmann, S.;
+Anand, A.; Lanpouthakoun, A.; Koopah, B.; Hu, C.; Guha, E.; Dreiman, G.
+H. S.; Zhu, J.; Krauth, K.; Zhong, L.; Muennighoff, N.; Amanfu, R.; Tan, S.;
+Pimpalgaonkar, S.; Aggarwal, T.; Lin, X.; Lan, X.; Zhao, X.; Liang, Y.; Wang,
+Y.; Wang, Z.; Zhou, C.; Heineman, D.; Liu, H.; Trivedi, H.; Yang, J.; Lin,
+J.; Shetty, M.; Yang, M.; Omi, N.; Raoof, N.; Li, S.; Zhuo, T. Y.; Lin, W.;
+Dai, Y.; Wang, Y.; Chai, W.; Zhou, S.; Wahdany, D.; She, Z.; Hu, J.; Dong,
+Z.; Zhu, Y.; Cui, S.; Saiyed, A.; Kolbeinsson, A.; Hu, J.; Rytting, C. M.;
+Marten, R.; Wang, Y.; Dimakis, A.; Konwinski, A.; and Schmidt, L. 2026.
+
+Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in
+Command Line Interfaces.
+
+arXiv:2601.11868.
+
+Ong et al. (2025)
+
+Ong, I.; Almahairi, A.; Wu, V.; Chiang, W.-L.; Wu, T.; Gonzalez, J. E.; Kadous,
+M. W.; and Stoica, I. 2025.
+
+RouteLLM: Learning to Route LLMs from Preference Data.
+
+In The Thirteenth International Conference on Learning
+Representations.
+
+OpenRouter (2026)
+
+OpenRouter. 2026.
+
+OpenRouter Models.
+
+https://openrouter.ai/models.
+
+Park et al. (2023)
+
+Park, J. S.; O’Brien, J. C.; Cai, C. J.; Morris, M. R.; Liang, P.; and
+Bernstein, M. S. 2023.
+
+Generative Agents: Interactive Simulacra of Human Behavior.
+
+arXiv:2304.03442.
+
+Park et al. (2025)
+
+Park, S.; Jeon, S.; Lee, C.; Jeon, S.; Kim, B.-S.; and Lee, J. 2025.
+
+A Survey on Inference Engines for Large Language Models: Perspectives
+on Optimization and Efficiency.
+
+arXiv:2505.01658.
+
+Pyatkin et al. (2025)
+
+Pyatkin, V.; Malik, S.; Graf, V.; Ivison, H.; Huang, S.; Dasigi, P.; Lambert,
+N.; and Hajishirzi, H. 2025.
+
+Generalizing Verifiable Instruction Following.
+
+arXiv:2507.02833.
+
+Rein et al. (2024)
+
+Rein, D.; Hou, B. L.; Stickland, A. C.; Petty, J.; Pang, R. Y.; Dirani, J.;
+Michael, J.; and Bowman, S. R. 2024.
+
+GPQA: A Graduate-Level Google-Proof Q&A Benchmark.
+
+In First Conference on Language Modeling.
+
+Saha et al. (2025)
+
+Saha, S.; Prasad, A.; Chen, J.; Hase, P.; Stengel-Eskin, E.; and Bansal, M.
+2025.
+
+System 1.x: Learning to Balance Fast and Slow Planning with Language
+Models.
+
+In The Thirteenth International Conference on Learning
+Representations.
+
+Schick et al. (2023)
+
+Schick, T.; Dwivedi-Yu, J.; Dessi, R.; Raileanu, R.; Lomeli, M.; Hambro, E.;
+Zettlemoyer, L.; Cancedda, N.; and Scialom, T. 2023.
+
+Toolformer: Language Models Can Teach Themselves to Use Tools.
+
+In Oh, A.; Naumann, T.; Globerson, A.; Saenko, K.; Hardt, M.; and
+Levine, S., eds., Advances in Neural Information Processing Systems,
+volume 36, 68539–68551. Curran Associates, Inc.
+
+Shang et al. (2025)
+
+Shang, Y.; Li, Y.; Zhao, K.; Ma, L.; Liu, J.; Xu, F.; and Li, Y. 2025.
+
+AgentSquare: Automatic LLM Agent Search in Modular Design Space.
+
+In The Thirteenth International Conference on Learning
+Representations.
+
+Song, Han, and Goodman (2026)
+
+Song, P.; Han, P.; and Goodman, N. 2026.
+
+Large Language Model Reasoning Failures.
+
+Transactions on Machine Learning Research.
+
+Su et al. (2025a)
+
+Su, H.; Diao, S.; Lu, X.; Liu, M.; Xu, J.; Dong, X.; Fu, Y.; Belcak, P.; Ye,
+H.; Yin, H.; Dong, Y.; Bakhturina, E.; Yu, T.; Choi, Y.; Kautz, J.; and
+Molchanov, P. 2025a.
+
+ToolOrchestra: Elevating Intelligence via Efficient Model and Tool
+Orchestration.
+
+arXiv:2511.21689.
+
+Su et al. (2025b)
+
+Su, J.; Lan, Q.; Xia, Y.; Sun, L.; Tian, W.; Shi, T.; Song, X.; and He, L.
+2025b.
+
+Difficulty-Aware Agentic Orchestration for Query-Specific Multi-Agent
+Workflows.
+
+arXiv:2509.11079.
+
+Team (2025)
+
+Team, A. A. 2025.
+
+Artificial Analysis Omniscience (AA-Omniscience).
+
+Tian et al. (2024)
+
+Tian, M.; Gao, L.; Zhang, S. D.; Chen, X.; Fan, C.; Guo, X.; Haas, R.; Ji, P.;
+Krongchon, K.; Li, Y.; Liu, S.; Luo, D.; Ma, Y.; Tong, H.; Trinh, K.; Tian,
+C.; Wang, Z.; Wu, B.; Xiong, Y.; Yin, S.; Zhu, M.; Lieret, K.; Lu, Y.; Liu,
+G.; Du, Y.; Tao, T.; Press, O.; Callan, J.; Huerta, E.; and Peng, H. 2024.
+
+SciCode: A Research Coding Benchmark Curated by Scientists.
+
+arXiv:2407.13168.
+
+Tran et al. (2025)
+
+Tran, K.-T.; Dao, D.; Nguyen, M.-D.; Pham, Q.-V.; O’Sullivan, B.; and Nguyen,
+H. D. 2025.
+
+Multi-Agent Collaboration Mechanisms: A Survey of LLMs.
+
+arXiv:2501.06322.
+
+Wang et al. (2025a)
+
+Wang, Q.; Tang, Z.; JIANG, Z.; Chen, N.; Wang, T.; and He, B.
+2025a.
+
+AgentTaxo: Dissecting and Benchmarking Token Distribution of LLM
+Multi-Agent Systems.
+
+In ICLR 2025 Workshop on Foundation Models in the Wild.
+
+Wang et al. (2025b)
+
+Wang, Y.; Yang, L.; Li, G.; Wang, M.; and Aragam, B. 2025b.
+
+ScoreFlow: Mastering LLM Agent Workflows via Score-based Preference
+Optimization.
+
+arXiv:2502.04306.
+
+Wang et al. (2025c)
+
+Wang, Z.; Wang, Y.; Liu, X.; Ding, L.; Zhang, M.; Liu, J.; and Zhang, M.
+2025c.
+
+AgentDropout: Dynamic Agent Elimination for Token-Efficient and
+High-Performance LLM-Based Multi-Agent Collaboration.
+
+arXiv:2503.18891.
+
+Wei et al. (2022)
+
+Wei, J.; Wang, X.; Schuurmans, D.; Bosma, M.; Chi, E. H.; Xia, F.; Le, Q.; and
+Zhou, D. 2022.
+
+Chain of Thought Prompting Elicits Reasoning in Large Language
+Models.
+
+ArXiv, abs/2201.11903.
+
+Yao et al. (2022)
+
+Yao, S.; Zhao, J.; Yu, D.; Du, N.; Shafran, I.; Narasimhan, K.; and Cao, Y.
+2022.
+
+ReAct: Synergizing Reasoning and Acting in Language Models.
+
+arXiv preprint arXiv:2210.03629.
+
+Ye et al. (2025)
+
+Ye, N.; Ahuja, A.; Liargkovas, G.; Lu, Y.; Kaffes, K.; and Peng, T. 2025.
+
+Speculative Actions: A Lossless Framework for Faster Agentic Systems.
+
+arXiv:2510.04371.
+
+Yue et al. (2025)
+
+Yue, Y.; Zhang, G.; Liu, B.; Wan, G.; Wang, K.; Cheng, D.; and Qi, Y. 2025.
+
+MasRouter: Learning to Route LLMs for Multi-Agent Systems.
+
+In Che, W.; Nabende, J.; Shutova, E.; and Pilehvar, M. T., eds.,
+Proceedings of the 63rd Annual Meeting of the Association for
+Computational Linguistics (Volume 1: Long Papers), 15549–15572. Vienna,
+Austria: Association for Computational Linguistics.
+
+ISBN 979-8-89176-251-0.
+
+Zhang et al. (2025a)
+
+Zhang, G.; Niu, L.; Fang, J.; Wang, K.; Bai, L.; and Wang, X.
+2025a.
+
+Multi-agent Architecture Search via Agentic Supernet.
+
+arXiv preprint arXiv:2502.04180.
+
+Zhang et al. (2026)
+
+Zhang, G.; Yu, H.; Yang, K.; Wu, B.; Huang, F.; Li, Y.; and Yan, S. 2026.
+
+EvoRoute: Experience-Driven Self-Routing LLM Agent Systems.
+
+arXiv preprint arXiv:2601.02695.
+
+Zhang et al. (2025b)
+
+Zhang, G.; Yue, Y.; Li, Z.; Yun, S.; Wan, G.; Wang, K.; Cheng, D.; Yu, J. X.;
+and Chen, T. 2025b.
+
+Cut the Crap: An Economical Communication Pipeline for LLM-based
+Multi-Agent Systems.
+
+In The Thirteenth International Conference on Learning
+Representations.
+
+Zhang et al. (2025c)
+
+Zhang, J.; Xiang, J.; Yu, Z.; Teng, F.; Chen, X.-H.; Chen, J.; Zhuge, M.;
+Cheng, X.; Hong, S.; Wang, J.; Zheng, B.; Liu, B.; Luo, Y.; and Wu, C.
+2025c.
+
+AFlow: Automating Agentic Workflow Generation.
+
+In The Thirteenth International Conference on Learning
+Representations.
+
+Zhang, Liu, and Xiao (2025)
+
+Zhang, Y.; Liu, X.; and Xiao, C. 2025.
+
+MetaAgent: Automatically Constructing Multi-Agent Systems Based on
+Finite State Machines.
+
+In Forty-second International Conference on Machine Learning.
+
+Zhang and Math-AI (2025)
+
+Zhang, Y.; and Math-AI, T. 2025.
+
+American Invitational Mathematics Examination (AIME) 2025.
+
+Zhang et al. (2025d)
+
+Zhang, Z.; Shi, K.; Yuan, Z.; Wang, Z.; Ma, T.; Murugesan, K.; Galassi, V.;
+Zhang, C.; and Ye, Y. 2025d.
+
+AgentRouter: A Knowledge-Graph-Guided LLM Router for Collaborative
+Multi-Agent Question Answering.
+
+arXiv:2510.05445.
+
+Zhou et al. (2024)
+
+Zhou, A.; Yan, K.; Shlapentokh-Rothman, M.; Wang, H.; and Wang, Y.-X. 2024.
+
+Language agent tree search unifies reasoning, acting, and planning in
+language models.
+
+In Proceedings of the 41st International Conference on Machine
+Learning, 62138–62160.
+
+Zhu et al. (2025a)
+
+Zhu, H.; Qin, T.; Zhu, K.; Huang, H.; Guan, Y.; Xia, J.; Li, H.; Yao, Y.; Wang,
+N.; Liu, P.; Peng, T.; Gui, X.; Xiaowan, L.; Liu, Y.; Tang, X.; Yang, J.;
+Zhang, G.; Gao, X.; Jiang, Y. E.; Zhang, C.; Wang, J.; Liu, J.; and Zhou, W.
+2025a.
+
+OAgents: An Empirical Study of Building Effective Agents.
+
+In Christodoulopoulos, C.; Chakraborty, T.; Rose, C.; and Peng, V.,
+eds., Findings of the Association for Computational Linguistics: EMNLP
+2025, 13354–13369. Suzhou, China: Association for Computational
+Linguistics.
+
+ISBN 979-8-89176-335-7.
+
+Zhu et al. (2025b)
+
+Zhu, M.; Tian, M.; Yang, X.; Zhou, T.; Zhu, P.; Chertkov, E.; Liu, S.; Du, Y.;
+Yuan, L.; Ji, Z.; et al. 2025b.
+
+Probing the Critical Point (CritPt) of AI Reasoning: a Frontier
+Physics Research Benchmark.
+
+arXiv preprint arXiv:2509.26574.
+
+Appendix A Experimental Setup
+
+A.1 Datasets
+
+Here, we provide a detailed introduction to the datasets used in this paper.
+
+•
+
+AIME 2025 (Zhang and Math-AI 2025) contains 30 problems from the 2025 American Invitational Mathematics Examination, covering algebra, geometry, number theory, and combinatorics. We use 6 problems for training and 24 for testing.
+
+•
+
+SciCode (Tian et al. 2024) is a challenging, scientist-curated benchmark designed to evaluate models on realistic scientific research workflows. Spanning diverse natural science domains (e.g., physics, mathematics, biology, and chemistry), it comprises 80 complex main problems decomposed into 338 hierarchical subproblems. Our test set contains 65 main problems. We compute the Main score over these 65 problems and the Sub score over all 291 subtasks in the test set. Unlike standard coding tasks, it requires models to demonstrate deep domain knowledge, advanced reasoning, and multi-step scientific code synthesis.
+
+•
+
+GPQA (Rein et al. 2024) is a challenging question-answering benchmark containing high-quality multiple-choice questions across biology, physics, and chemistry. We utilize the GPQA-Diamond subset to evaluate the model’s capability to synthesize complex scientific knowledge where simple information retrieval fails.
+
+To strictly evaluate these diverse capabilities, we assign distinct agent pools based on task requirements. For text-centric reasoning tasks (AIME 2025, SciCode, and GPQA-Diamond), we employ the Qwen series, specifically Qwen-8B, Qwen-14B, and the Qwen3-30B-A3B variants (Thinking/Instruct).
+
+A.2 Baselines
+
+•
+
+MasRouter (Yue et al. 2025) addresses Multi-Agent System Routing with a cascaded controller network that determines the collaboration mode, progressively allocates agent roles, and assigns an LLM backbone to each agent. It thereby adapts model usage to each query while balancing task performance and inference overhead.
+
+•
+
+AFlow (Zhang et al. 2025c) automatically searches over executable LLM workflows represented as directed graphs. Its optimizer iteratively revises workflow code using execution feedback; in our experiments, we use it as the topology-optimization baseline with a sample size of 3 and at most 5 optimization rounds.
+
+•
+
+GraphPlanner (Feng et al. 2026b) is a graph-memory-augmented agentic router that jointly selects an agent role (Planner, Executor, or Summarizer) and an LLM backbone at each step, thereby producing a query-specific multi-agent workflow. It formulates this sequential construction process as an MDP and trains the policy with reinforcement learning, while its heterogeneous GARNet memory encodes query–agent–response interactions and historical workflows to support both inductive and transductive routing.
+
+•
+
+OAgents (Zhu et al. 2025a) is a general-purpose, modular agent framework derived from a controlled empirical study of agent design choices. It combines effective components for planning, acting, tool use, memory, and multi-agent collaboration, and serves as our representative full MAS baseline rather than a specialized router or topology optimizer.
+
+Appendix B LLM Profile Construction
+
+Standard scalar metrics obscure the nuanced trade-offs essential for Multi-Agent Systems (MAS). To enable precise routing, we implement a multi-dimensional weighted evaluation framework, characterizing each LLM via five orthogonal metrics. This quantized metadata equips the optimizer with a high-fidelity capability landscape, facilitating optimal model-task alignment. To ensure reproducibility and representative performance, we aggregate foundational metrics from verified third-party evaluators, specifically Artificial Analysis (Artificial Analysis 2026) and OpenRouter (OpenRouter 2026).
+
+B.1 Intrinsic Cognitive Capabilities
+
+This category quantifies a model’s cognitive upper bound, specifically its capacity to navigate novel, out-of-distribution (OOD) tasks without succumbing to hallucination. To operationalize this dimension, we introduce the Frontier Reasoning Index (FRI) While conventional evaluations often treat reasoning depth and hallucination rates as orthogonal metrics, we posit that in frontier domains, hallucination is a direct byproduct of insufficient reasoning. The FRI unifies these aspects, certifying a model’s ability to generate grounded deductions rather than stochastic fabrications when facing expert-level proofs and unseen research challenges.
+We aggregate performance from three high-signal benchmarks: AA-Omniscience (Team 2025) (General Knowledge), GPQA Diamond (Rein et al. 2024) (Expert-level Hallucination Resistance), and CritPt (Zhu et al. 2025b) (Frontier Physics). The index is formally defined as:
+
+S_{\text{FRI}}=\alpha\cdot\bar{S}_{\text{Omni}}+\beta\cdot\bar{S}_{\text{GPQA}}+\gamma\cdot\bar{S}_{\text{Crit}}
+
+(16)
+
+where \bar{S}_{x} denotes the normalized score on dataset x . The coefficients \alpha,\beta , and \gamma represent weighting factors for general knowledge, expert reasoning, and frontier exploration, respectively, calibrated such that \alpha+\beta+\gamma=1 . In our experiments, these are set to 0.4 , 0.3 , and 0.3 , respectively.
+
+B.2 Agentic Interaction Competencies
+
+Beyond static reasoning, effective agents require dynamic interaction capabilities. We characterize this dimension through three specialized metrics:
+
+•
+
+Tool-Calling Precision (TCP). TCP evaluates instrumental efficacy across diverse modalities (API, Python, Search) via \tau^{2} -Bench (Barres et al. 2025), targeting the semantic and temporal precision of tool invocation. We define S_{\text{TCP}}=\mathcal{N}_{\tau}(s_{\text{raw}}) , normalizing tool selection and argument accuracy against the benchmark’s optimal bounds.
+
+•
+
+Structural Compliance Index (SCI). Critical for MAS interoperability, SCI measures syntactic fidelity to rigid constraints (e.g., JSON) within IFBench (Pyatkin et al. 2025). We calculate S_{\text{SCI}}=\mathcal{N}_{\text{fmt}}(s_{\text{raw}}) to index the reliability of inter-agent data serialization, ensuring workflow stability against parsing failures.
+
+•
+
+Self-Remediation Index(SRI). Serving as a proxy for execution survival rate, SRI quantifies the autonomy to recover from runtime exceptions by synthesizing alternative trajectories from error logs. We define S_{\text{SRI}}=\mathcal{N}_{\text{hard}}(s_{\text{raw}}) , normalizing raw performance against the empirical ceiling of the Terminal-Bench leaderboard (Merrill et al. 2026).
+
+B.3 Computational Utility
+
+Standard metrics focusing solely on verbosity or speed fail to reconcile diverse operational profiles: high-throughput generation, high-agility interaction, and the inherent latency characteristic of reasoning-intensive models. We therefore formulate Adaptive Response Efficiency (ARE). as a Max-Pooling Utility Function.This design permits utility maximization via either the throughput or agility pathway, while enforcing a hard Quality of Service (QoS) constraint to penalize the excessive latency often inherent in deep reasoning.The score is the maximum of two efficiency pathways, penalized by a QoS constraint:
+
+\displaystyle S_{\text{ARE}}(m)=
+\displaystyle\max\left(E_{\text{thm}}(m),E_{\text{agi}}(m)\right)
+
+(17)
+
+\displaystyle\cdot\mathcal{P}_{\text{qos}}(m).
+
+(1) Throughput Pathway ( E_{\text{thm}} ): For generation-heavy tasks, we prioritize parallel decoding speed. We apply logarithmic normalization to smooth order-of-magnitude differences in TPS:
+
+E_{\text{thm}}(m)=\frac{\ln(1+\text{TPS}_{m})}{\ln(1+\text{TPS}_{\max})}.
+
+(18)
+
+(2) Agility Pathway ( E_{\text{agi}} ): For interactive, short-turn steps, we define effective information density. This pathway favors models with low Time-To-First-Token (TTFT) and conciseness (low Verbosity):
+
+E_{\text{agi}}(m)=\frac{\kappa}{\sqrt{\text{TTFT}_{m}\cdot\text{Verbosity}_{m}}},
+
+(19)
+
+where \kappa is a scaling factor. This metric highlights models that deliver concise answers instantly, even if their generation speed is moderate.
+
+(3) QoS Constraint ( \mathcal{P}_{\text{qos}} ): To guarantee real-time responsiveness, we impose a soft latency barrier. If a model’s TTFT exceeds a threshold \tau (e.g., 10s), its utility decays exponentially:
+
+\mathcal{P}_{\text{qos}}(m)=\mathbb{I}(\delta_{m}\leq 0)+\mathbb{I}(\delta_{m}>0)\cdot e^{-\lambda\delta_{m}},
+
+(20)
+
+where \delta_{m}=\text{TTFT}_{m}-\tau , ensuring that high-latency models are deprioritized regardless of their reasoning scores.
+
+For completeness, we report the capability profiles used in our Qwen
+experiments. For each dimension j , the raw score x_{m,j} of model m is
+standardized over the four-model candidate pool and transformed as
+
+\displaystyle z_{m,j}
+\displaystyle=\frac{x_{m,j}-\mu_{j}}{\sigma_{j}},
+
+(21)
+
+\displaystyle\widetilde{S}_{m,j}
+\displaystyle=1+\frac{9}{1+\exp\!\left(-z_{m,j}/T\right)},\qquad T=0.5.
+
+Here, \mu_{j} and \sigma_{j} denote the pool-wise mean and standard deviation.
+If \sigma_{j}<10^{-6} , we assign the neutral score 5.0 to all candidates.
+The resulting values lie in [1,10] and represent relative strengths within
+the deployed pool rather than absolute benchmark performance.
+The normalized profiles computed for the four Qwen models are summarized in
+Table 5.
+
+Model
+Intrinsic
+Agentic Interaction
+Utility
+
+FRI
+TCP
+SCI
+SRI
+ARE
+
+Qwen3-8B
+1.8
+6.2
+3.4
+1.3
+8.2
+
+Qwen3-14B
+2.5
+8.9
+2.1
+6.9
+7.0
+
+Qwen3-30B-A3B-Instruct-2507
+8.4
+1.3
+5.0
+8.9
+8.2
+
+Qwen3-30B-A3B-Thinking-2507
+9.3
+7.6
+9.7
+6.9
+1.3
+
+Table 5: Normalized capability profiles of the four Qwen backbones.
+Scores are relative to the deployed model pool; higher is better.
+
+Appendix C Supplementary Experiments
+
+Evaluator Backbone Sensitivity.
+
+We investigate the sensitivity of MASA to the choice of evaluator backbone on AIME25. As shown in Table 6, stronger evaluators generally improve Avg@3, while all three backbones achieve 100% Pass@3, indicating that every problem is solved at least once across three samples. DeepSeek-V4-Flash attains the highest Avg@3 with latency comparable to Qwen-Flash, whereas GPT-OSS-120B incurs substantially higher planning overhead, demonstrating a clear accuracy–efficiency trade-off across evaluator choices.
+
+Evaluator
+Avg@3
+
+Mean cost
+($/run)
+
+Mean plan cost
+($/run)
+
+Latency
+Plan Lat.
+
+Qwen-Flash
+90.28%
+$0.15
+$0.03
+44.76s
+14.34s
+
+GPT-OSS-120B
+93.06%
+$0.19
+$0.05
+59.14s
+28.27s
+
+DeepSeek-V4-Flash
+97.22%
+$0.20
+$0.05
+44.68s
+16.18s
+
+Table 6: Evaluator sensitivity on AIME25. Each cost column reports the mean per run across the three runs used to compute Avg@3. Stronger evaluators improve Avg@3 with moderate planning overhead, while DeepSeek-V4-Flash achieves the best accuracy–latency trade-off.
+
+Predictive Evaluation versus Execution-Score Evaluation.
+
+As a supplementary control, we use test-set outcomes to construct an execution-score-only alternative to our multidimensional predictive evaluator. We use these outcomes only for this control. The main comparison in Table 1 evaluates Masa and the reproduced baselines without access to test labels. As shown in Table 7, replacing the profile-based evaluator with a single scalar execution score reduces AIME Pass@3 by 33.33 points, while increasing total cost by 2.22 \times and latency by 2.73 \times . This result suggests that fine-grained modeling of reasoning ability, tool use, reliability, cost, and latency provides substantially more informative routing signals than aggregate execution performance alone.
+
+Evaluator
+Pass@3
+Total cost
+Latency
+
+Multidimensional predictor
+100.00%
+$0.44
+44.76s
+
+Execution score only
+66.67%
+$0.97
+122.20s
+
+Table 7: Supplementary evaluator control on AIME25. Total cost sums all three runs. The cost ratio uses the unrounded totals. Multidimensional capability modeling outperforms an execution-score-only evaluator in accuracy, cost, and latency.
+
+Experimental support, please
+view the build logs
+for errors. Generated by
+
+L
+A
+T
+E
+
+xml
+
+.
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+
+We gratefully acknowledge support from our major funders,
+member institutions, ,
+and all contributors.
+
+About ·
+Help ·
+Contact ·
+Subscribe ·
+Copyright ·
+Privacy ·
+Accessibility ·
+Operational Status (opens in new tab)

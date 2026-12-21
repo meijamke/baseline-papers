@@ -1,0 +1,1194 @@
+Skip to main content
+
+Report GitHub Issue
+
+×
+
+Title:
+
+Content selection saved. Describe the issue below:
+
+Description:
+
+Submit without GitHub
+Submit in GitHub
+
+Why HTML?
+
+Report Issue
+
+Back to Abstract
+
+Download PDF
+
+Contents
+
+Reading mode
+
+Colour theme
+
+Abstract
+
+1 Introduction
+
+Contributions.
+
+2 Related Work
+
+Evaluation interfaces.
+
+Closest-work delta.
+
+3 Method
+
+3.1 Problem and Protocol
+
+Information boundary and trust.
+
+Formal trace semantics.
+
+3.2 Counterfactual Prefix Non-Interference Audit
+
+Counterfactual influence frontier.
+
+3.3 Aggregate-Equivalent Trace Validity
+
+3.4 Audit Consequence
+
+3.5 Routing and Measurement Objectives
+
+3.6 Sequential Route and Fallback
+
+4 Experiments
+
+4.1 Experimental Setup
+
+Task and serving study.
+
+4.2 Main Results
+
+4.3 Mechanism Results and Audit
+
+4.4 Analysis and Ablations
+
+5 Conclusion
+
+References
+
+A Implementation and Audit Details
+
+A.1 Notation and task contract
+
+A.2 Full replay algorithm and event semantics
+
+Request, event, and ledger-entry counts.
+
+A.3 Data provenance and implementation
+
+A.4 Mutation coverage and error interpretation
+
+B Counterfactual Audit Extensions
+
+B.1 Evaluation questions and counterfactual replay
+
+B.2 Audit coverage and stress tests
+
+B.3 Influence localization and adversarial mutations
+
+B.4 Audit overhead and intervention coverage
+
+B.5 Router and threshold sensitivity
+
+B.6 Reproducibility and trust assumptions
+
+C Evaluation Protocol and Resource Behavior
+
+C.1 Task and serving evaluation protocol
+
+C.2 Split and baseline contracts
+
+C.3 Resource use and fallback behavior
+
+D Additional Results and Analysis
+
+D.1 Routing quality, resource use, and verifier behavior
+
+D.2 Router fitting and paired uncertainty
+
+E Reproducibility and Measurement Interpretation
+
+E.1 Reproduction and route-level aggregation
+
+E.2 Measurement interpretation and paired comparisons
+
+License: arXiv.org perpetual non-exclusive license
+
+arXiv:2610.20668v3 [cs.CR] 07 Dec 2026
+
+CascadeLedger: Counterfactual Auditing of Information and Resource Integrity in LLM Cascades
+
+Miaobo Hu
+
+Affiliation: School of Artificial Intelligence, University of Chinese Academy of Sciences, Beijing, China
+
+Affiliation: Institute of Information Engineering, Chinese Academy of Sciences, Beijing, China*Corresponding author: humiaobo@iie.ac.cn
+
+  
+Shuhao Hu
+
+Affiliation: Institute of Information Engineering, Chinese Academy of Sciences, Beijing, China*Corresponding author: humiaobo@iie.ac.cn
+
+  
+Xiaobo Guo
+
+Affiliation: Institute of Information Engineering, Chinese Academy of Sciences, Beijing, China*Corresponding author: humiaobo@iie.ac.cn
+
+  
+Xin Wang
+
+Affiliation: Institute of Information Engineering, Chinese Academy of Sciences, Beijing, China*Corresponding author: humiaobo@iie.ac.cn
+
+  
+Bokun Wang
+
+Affiliation: Institute of Information Engineering, Chinese Academy of Sciences, Beijing, China*Corresponding author: humiaobo@iie.ac.cn
+
+  
+Daren Zha
+
+Affiliation: Institute of Information Engineering, Chinese Academy of Sciences, Beijing, China*Corresponding author: humiaobo@iie.ac.cn
+
+Abstract
+
+We introduce CascadeLedger, a counterfactual framework for auditing the execution of budgeted language-model cascades. The protocol enforces call-before-read semantics, binds successful reads to service and cache identities, and records service availability and per-component budget transitions. It freezes the event trace before any target or task scorer is joined.
+
+The central object is aggregate-equivalent trace validity: two executions can share a final answer, declared resource projection, and service histogram while differing in whether their routing decisions used only legitimately observable information. We complement single-trace invariants with counterfactual prefix non-interference (CPNI), which couples a visible prefix and policy randomness while changing only a declared hidden family. The counterfactual influence frontier (CIF) locates the earliest violating prefix and a minimal hidden witness. Projection-preserving adversarial mutation (PPAM) searches for invalid traces that pass a non-counterfactual checker.
+
+In a frozen-candidate replay on GSM8K, counterfactual checks detect some injected implementation faults that the single-trace checker misses. Under service unavailability or a tight budget, those faults can remain inactive and go undetected. On the same benchmark, the learned cross-entropy router and the sequential format verifier match fixed routing in accuracy and use more service calls. The utility-trained routers show no consistent improvement over fixed routing.
+
+1 Introduction
+
+Cascade systems follow a conditional-computation rule: spend extra computation only when an observed signal justifies it. That rule is difficult to audit when candidate outputs are revealed before payment, unavailable calls disappear from the trace, or a verifier is evaluated with the same target used to select the route. A final answer, call histogram, and cost summary can remain unchanged while an implementation reads a target or future output before that field is observable.
+
+To audit this behavior, we define CascadeLedger, a replayable protocol. Candidate outputs are frozen before routing. Online policies see only the query, observations returned by successful paid calls, declared confidence fields, service availability, and remaining budget. Targets and future service outputs are joined only after the trace is frozen. The ledger records the serialized execution trace, while CPNI tests the realized router under controlled hidden-state interventions.
+
+The replay also makes verifier redundancy visible. On GSM8K, the fixed cascade returns the same answers as the sequential format-verifier cascade while making fewer calls, because the verifier never changes the escalation decision. We analyze completions reaching the 256-token cap, alongside a semantic-verifier comparison, to examine how much this finding depends on the candidate and verifier setting.
+
+The routing and fault-injection evaluations share frozen candidates but address different questions. The routing evaluation measures answer accuracy and resource use after scoring. The fault-injection evaluation alters implementation state during replay and records whether the perturbation changes a decision or is detected by the audit.
+
+The protocol is policy-agnostic: routing evaluation provides a testbed for the audit. The primary methodological question is whether a hidden field can alter an action before that field’s reveal boundary while every legitimately visible part of the state and every random draw of the policy stay fixed. This question separates behavioral information integrity from the validity of the serialized event stream.
+
+Contributions.
+
+1.
+
+Behavioral hidden-information audit. We define CPNI, a paired counterfactual audit that detects whether an unrevealed target or future service output changes a routing action before the corresponding reveal boundary.
+
+2.
+
+Influence localization and aggregate equivalence. We formalize indistinguishability when only aggregate projections are inspected and extend CPNI with CIF, which reports the earliest violating prefix and a minimal witness among the perturbed hidden fields.
+
+3.
+
+Two-layer audit. The protocol combines paid-read, ordering, binding, and budget invariants with counterfactual influence checks, and we report their complementary coverage.
+
+4.
+
+Projection-preserving stress test. We introduce PPAM, a bounded search for invalid traces that preserve a declared quality–resource projection while passing the strongest non-counterfactual checker.
+
+5.
+
+Audit consequence. We define a paired recomputation statistic and measure whether injected faults change pre-reveal routing decisions in a frozen-candidate replay. On frozen GSM8K candidates, the learned cross-entropy and sequential routers match the accuracy of the fixed router while making more calls.
+
+2 Related Work
+
+Model cascades implement conditional computation: a cheap stage handles easy cases, and an expensive stage runs when its expected value exceeds its cost. FrugalGPT and RouteLLM study learned model selection under quality-cost trade-offs (Chen et al., 2023; Ong et al., 2025), and SelectiveNet addresses the related reject-option trade-off between coverage and correctness (Geifman & El-Yaniv, 2019). Qwen2.5-Math and DeepSeek-V3 reflect the scale of recent verifier-guided reasoning and training systems (Yang et al., 2024a; DeepSeek-AI, 2024). Process supervision provides feedback on intermediate reasoning steps (Lightman et al., 2024). CascadeLedger separately records whether a verifier signal was revealed by a paid call. Work on sequence-level control motivates recording state, action, and budget transitions rather than reporting only final quality (Chen et al., 2021; Janner et al., 2022). ReAct and Toolformer expose the action and tool interface (Yao et al., 2023; Schick et al., 2023). WebArena, AgentBench, ToolSandbox, Tau-bench, AgentDojo, SWE-agent, and SWE-bench demonstrate that availability, state, executable environments, policy consistency, adversarial tool returns, and downstream task artifacts shape agent results (Zhou et al., 2024; Liu et al., 2024; Lu et al., 2024; Yao et al., 2024; Debenedetti et al., 2024; Yang et al., 2024b; Jimenez et al., 2024). CascadeLedger provides a frozen-candidate replay layer that makes these routing events inspectable before an independent task scorer is attached.
+
+Evaluation interfaces.
+
+Held-out reward-model comparisons and interactive evaluation suites motivate separately versioned scoring and service interfaces (Lambert et al., 2024; Yao et al., 2024; Debenedetti et al., 2024; Yang et al., 2024b). CascadeLedger records the event history that connects these interfaces to a route decision.
+
+Closest-work delta.
+
+Recent routing work studies joint deployment and routing, cost policies based on contextual bandits, and adaptive verifier cascades. Cascadia jointly optimizes LLM deployment and routing under latency and quality objectives (Jiang et al., 2025), and PILOT formulates budgeted adaptive routing with contextual-bandit and knapsack components (Panda et al., 2025). RouterEval evaluates routing across models and tasks (Huang et al., 2025). CAPS and Cluster, Route, Escalate report adaptive cascades with live quality and latency measurements on reasoning or code tasks (Lin et al., 2026; Moslem et al., 2026). An analysis of routing, cascades, and user choice shows that static policies can be preferred under some choice models (Mahmood, 2026). CascadeLedger adds an auditable frozen-candidate layer: format confidence, verifier outputs, and service costs are recorded in the trace with explicit provenance, while semantic task scoring remains a separate evaluation step (Rajput et al., 2026).
+
+Audit trails and provenance systems make recorded executions easier to inspect. In contrast, our work focuses on information integrity with respect to visible policy state. CPNI checks whether changing an unrevealed field can alter the next action even when the serialized trace and aggregate projection stay well formed.
+
+Information-flow control constrains admissible dependencies (Sabelfeld & Myers, 2003), and hyperproperties compare sets of executions (Clarkson & Schneider, 2010). Runtime verification checks a monitored execution against a specification (Bartocci et al., 2018), while metamorphic testing compares behavior under input transformations (Chen et al., 2018). CPNI instantiates a relational test for cascade decisions: it holds the visible prefix and policy randomness fixed, intervenes on unrevealed state, and compares actions before the reveal boundary. This comparison exposes dependencies absent from the serialized event stream. Each audit result is reported alongside its trusted recorder and binding layer, intervention families, and tested coverage.
+
+3 Method
+
+Figure 1: CascadeLedger overview. Online execution reveals candidates only after paid calls; post-freeze auditing joins targets and runs counterfactual checks.
+
+3.1 Problem and Protocol
+
+Small-model, verifier, and large-model outputs are produced once and stored in a cache. The online router reveals a candidate after its corresponding paid call and receives the query, returned observations, declared confidence, service availability, and remaining budget. It stops when small-model confidence reaches \tau_{a} or verifier confidence reaches \tau_{v} , and records unavailable or unaffordable calls as skip or fallback events. Targets and future service outputs remain in a separate post-trace join. Once the trace is frozen, the audit joins the target, scores the returned candidate, and checks invariants and counterfactuals. The policies differ in when they request an additional service. Figure 1 traces one request through this protocol: the append-only panel illustrates control steps, and the serialized action list records one call event per successful paid service access.
+
+Information boundary and trust.
+
+The ledger records each successful paid fetch, replay order, service availability, and the component-wise budget. The recorder, cache producer, and observation-to-service binding are trusted. Counterfactual replay tests the router under interventions on fields outside its observed state. Proxy matching and normalized answer scoring follow separate rules.
+
+Formal trace semantics.
+
+For record i , let C_{i}(j) denote the cached observation for service j , c_{j} its declared resource-cost vector, and A_{t}(j)\in\{0,1\} its availability at step t . The online state is
+
+s_{t}=(q_{i},O_{t},A_{t},b_{t},p_{t}),
+
+where O_{t} contains observations returned by successful paid calls, b_{t} is the remaining component-wise budget, and p_{t} is the ordered successful-call path. A policy request occurs before reading the requested service and resolves to either a call or a failure outcome; verify records the verifier’s accept/reject decision after its paid call. If A_{t}(j)=1 and b_{t}\succeq c_{j} , then O_{t+1}=O_{t}\mathbin{\|}(j,C_{i}(j)) , b_{t+1}=b_{t}-c_{j} , and p_{t+1}=p_{t}\mathbin{\|}j . Otherwise the outcome is unavailable, budget_skip, or budget_exhausted, with O_{t} , b_{t} , and p_{t} unchanged. Stop and fallback are terminal return decisions. Appendix A.2 maps these decisions to the serialized action list. The router is a_{t}=\pi(s_{t}) ; oracle matching m_{i}=\mathbf{1}[\hat{a}_{i}=a_{i}^{\star}] follows trace freeze. Threshold tests use paid confidence fields \kappa_{s},\kappa_{v} and tie rule \kappa\geq\tau .
+
+3.2 Counterfactual Prefix Non-Interference Audit
+
+Let H_{t} contain request fields that remain hidden at prefix t , including the target and cached outputs for services that have not completed a successful paid call. Consider two executions with the same visible state and policy randomness,
+
+s_{t}(\omega)=s_{t}(\omega^{\prime}),\qquad\xi(\omega)=\xi(\omega^{\prime}),
+
+but potentially different hidden state H_{t} . An observed-only policy satisfies
+
+\widetilde{\pi}(s_{t},H_{t};\xi)=\widetilde{\pi}(s_{t},H^{\prime}_{t};\xi)
+
+until a field on which the executions differ has been legitimately revealed. Here \widetilde{\pi} is the realized implementation, including any hidden dependency; a conforming implementation factors through \pi(s_{t};\xi) . Any action difference before the reveal boundary is a counterfactual prefix non-interference (CPNI) violation, even when the corresponding access is omitted from the serialized trace.
+
+For every audited prefix, the paired replay preserves the query, paid observations, availability, remaining budget, successful-call path, configuration, and random seed. It changes one hidden family at a time: the target, an unrevealed verifier output, an unrevealed large-model candidate, or a future serving field. The twin is replayed until the intervention becomes visible or the first action divergence occurs. CPNI tests behavior under the declared families, while the trusted binding layer supplies recorder authenticity (Appendix B.6).
+
+Counterfactual influence frontier.
+
+For a hidden family k and intervention z , let D_{i,t}^{(k,z)} indicate an action difference at prefix t before the family is revealed. We define the family–prefix surface
+
+\widehat{V}_{k,t}=\frac{\sum_{(i,z)\in\mathcal{E}_{k,t}}D_{i,t}^{(k,z)}}{|\mathcal{E}_{k,t}|},
+
+and let \tau_{i}^{\star} be the earliest prefix at which any eligible intervention produces an action difference.
+An empty set of eligible pairs has no estimated influence, and \tau_{i}^{\star}=\infty if no divergence is observed. Hierarchical delta debugging yields a witness that is inclusion-minimal under the search order. Passing the tested interventions establishes invariance over the tested families, prefixes, and draws.
+
+3.3 Aggregate-Equivalent Trace Validity
+
+Let \Phi(T) be a declared projection of a trace, such as final candidate, successful-call count, service histogram, route depth, event count, or total declared cost. Two traces are aggregate-equivalent when
+
+T\equiv_{\Phi}T^{\prime}\quad\Longleftrightarrow\quad\Phi(T)=\Phi(T^{\prime}).
+
+An aggregate-preserving fault \mu satisfies \Phi(\mu(T))=\Phi(T) while violating an execution relation or the CPNI condition. Thus equal quality–resource summaries can coexist with differences in action order, cache binding, failure semantics, budget transitions, or hidden information flow.
+
+Proposition 1 (aggregate indistinguishability). Let an aggregate-only auditor have the form A_{\Phi}(T)=g(\Phi(T)) . If \Phi(T)=\Phi(T^{\prime}) , then A_{\Phi}(T)=A_{\Phi}(T^{\prime}) . Proof. Substitution gives identical inputs to g . Hence every auditor restricted to \Phi assigns the same result to an aggregate-equivalent valid and invalid pair.
+
+Proposition 2 (observed-only invariance). If the realized router factors through the visible state and coupled random draws, identical visible prefixes give identical actions before reveal. Proof. Both executions evaluate the same function on the same arguments; induction extends this equality across unchanged prefixes. A divergence witnesses a violated interface under the tested intervention. A finite pass records no witness over the sampled families, prefixes, and draws.
+
+3.4 Audit Consequence
+
+Let \mathcal{C} be a predeclared conclusion operator over paired quality, resource differences, and the quality margin. For each of N corrupted comparison instances, D_{j}^{\mathrm{raw}} accepts the corrupted trace and D_{j}^{\mathrm{audit}} recomputes it against the same frozen observations. The audit consequence rate is
+
+\mathrm{ACR}=\frac{1}{N}\sum_{j=1}^{N}\mathbf{1}\!\left[\mathcal{C}(D_{j}^{\mathrm{raw}})\neq\mathcal{C}(D_{j}^{\mathrm{audit}})\right].
+
+Mutation recall measures detection, whereas ACR measures whether accepting the invalid trace changes a prespecified comparison. Both statistics depend on the population of injected faults and the choice of comparison.
+
+3.5 Routing and Measurement Objectives
+
+We measure task quality, resource use, event behavior, and trace validity separately. The cache–target proxy m_{\mathrm{proxy}} checks literal answer equality after trace freeze, and the task score m_{\mathrm{task}} applies normalized answer matching. Declared cost c_{\mathrm{decl}} sums the protocol’s resource units and accounting time. Availability and budget event rates are normalized over all requests; mutation recall is computed over injected faults. Table 3 summarizes the units.
+
+3.6 Sequential Route and Fallback
+
+A cascade state contains the last candidate, observed confidence, remaining budget, and service availability. The sequential route calls the small service first. If \kappa_{s}<\tau_{a} , it pays for the format verifier, which supplies a validity signal for the next route decision. If the verifier passes, the route stops with the current small candidate; otherwise, it permits a large-service call. An unavailable or unaffordable call adds an event and returns the last available candidate, or abstains if no call succeeded. Table 1 distinguishes the baseline policies.
+
+Proxy oracle. After trace freeze, the offline scorer compares the extracted candidate to the target:
+
+m_{\mathrm{proxy}}(i)=\mathbf{1}[\hat{a}_{i}\text{ is present and }\hat{a}_{i}=a_{i}^{\star}],
+
+where a_{i}^{\star} is the stored answer and equality is literal string equality. The normalized scorer also allows a numeric fallback when extracting a candidate. Both scores evaluate the same frozen route.
+
+Policy configuration. A service is unavailable when its availability flag is off. A call is budget-blocked when the service is available but its full declared cost does not fit within the remaining budget. Fallback returns the last candidate after one of these events. Table 5 lists the relations checked before scoring.
+
+Table 1: Observed-only policy definitions. A verifier call never reveals a target and, in the sequential policy, supplies only a stop signal.
+
+Policy
+
+Action rule
+
+Fallback / budget rule
+
+One-shot
+
+Pay small and return it.
+
+Return no candidate if small is blocked.
+
+Fixed
+
+Pay small; if \kappa_{s}<\tau_{a} , pay large directly.
+
+Return small if large is unavailable or blocked.
+
+Sequential
+
+Pay small; if rejected, pay verifier. A passing verifier stops with small; otherwise pay large.
+
+Return the last candidate after a blocked escalation.
+
+Budget-conditioned
+
+Pay verifier only when it and a possible large call fit; otherwise prefer a direct large call.
+
+Same fallback; budget is checked before every call.
+
+Policy comparison. Each comparison pairs queries, cached candidates, and scoring rules. Alongside the fixed and sequential baselines, we evaluate a learned cross-entropy gate and two routers trained to trade off task score and declared cost. Appendix D.2 specifies their split assignments and held-out comparisons.
+
+Independent router contract. During evaluation, each router receives only features of the current visible state s_{t} . Target labels are confined to fitting or post-trace scoring.
+
+4 Experiments
+
+4.1 Experimental Setup
+
+The replay uses GSM8K (Cobbe et al., 2021) with frozen Qwen3.5-0.8B and Qwen3.5-2B candidates, generated greedily on a Tesla T4. The fit, calibration, and held-out partitions contain 1,024, 256, and 1,319 questions. The initial generation cap is 256 tokens per candidate. The normalized scorer compares the extracted numeric answer to the benchmark answer after the route is frozen. Appendix A specifies the trace contract.
+
+Task and serving study.
+
+The task study replays policies on shared candidates, counting paid calls and generated tokens and applying a declared service cost for budget accounting. Fixed routing escalates when the small candidate lacks a strict answer marker; in the same case, the sequential route calls a paid format verifier. We align routing comparisons by query and evaluate the fitted policies on the same held-out candidates.
+
+4.2 Main Results
+
+Complementary audit coverage. Under baseline replay, the single-trace ledger detects none of the injected faults (global capture, closure capture, cache alias, memoized hidden feature, and asynchronous access). Across individual family–seed combinations, CPNI recall ranges from 0.7233 to 0.7650. After averaging the three seeds within each family, decision-change rates range from 0.3675 to 0.3872. The clean false-positive count is zero in each mutation seed. Table 6 summarizes the detector and permission checks.
+
+Figure 2: Held-out GSM8K accuracy versus mean paid calls per question. Sequential and learned cross-entropy coincide with no gain over fixed routing (Table 7).
+
+Held-out task quality and cost. Fixed routing reaches 0.3692 accuracy with 1.702 calls per question. Sequential routing and the learned cross-entropy gate match that accuracy at the same token cost, but require 2.404 calls per question. The sequential and learned cross-entropy routes agree on every question across the cost weights and router seeds. The format verifier adds calls without improving the score. Figure 2 shows the accuracy–call trade-off for the executable policies.
+
+Split-aware learned-gate diagnostic. On a separate exact-match diagnostic, the learned gate matches 41 of 128 targets (versus 42 of 128 for sequential routing) and spends 15.34375 declared units per question (versus 13.734375). This diagnostic relies on literal matching; the normalized GSM8K results use a separate candidate cache and scoring rule.
+
+4.3 Mechanism Results and Audit
+
+The format acceptance rule aligns closely with the generation cap. On held-out questions, the Jaccard index between escalation by the fixed router and small-model responses that reach the cap is 0.9799. Among the 206 held-out questions where the small answer is incorrect and the large answer is correct, in 148 cases only the small response reaches the cap. Reaching the cap is a length proxy: a response at the cap can still contain the answer marker.
+
+The threshold selected to approximate the fixed router’s calibration call rate scores 0.3222 on held-out questions, versus 0.3692 for fixed routing. Their mean call counts are 1.7066 and 1.7020, respectively. Its adjusted lower bounds on paired utility are -0.064773 , -0.064003 , and -0.062072 at weights 0.05, 0.15, and 0.50, respectively. A confidence signal can therefore rank answers well without a threshold on that signal improving the measured routing trade-off.
+
+4.4 Analysis and Ablations
+
+Neither the utility-trained linear router nor the multilayer perceptron has a positive lower bound on paired utility at weights 0.05 and 0.15. At weight 0.50, utility can improve at the cost of lower accuracy. The linear router scores 0.3677, and the multilayer perceptron scores 0.3563 to 0.3624 across seeds, compared with 0.3692 for fixed routing.
+
+Stress tests and scope. Under large-service unavailability and the tight budget, the combined ledger and CPNI audit detects none of the implementation faults, wrong bindings, or budget corruptions tested in those conditions. Those trials remain in the detection denominator even when the routing path leaves the injected fault inactive. Table 6 separates prevention, detection, and clean false alarms.
+
+5 Conclusion
+
+CascadeLedger connects cascade actions to their paid observations, resource transitions, and scored answers. The GSM8K replay identifies verifier calls that do not change the returned answer, while the injected-fault study shows that an otherwise valid serialized trace can hide a pre-reveal dependency.
+
+Coupled counterfactual replay detects a subset of injected implementation faults under baseline conditions. Its coverage depends on whether the route reaches the affected decision under the tested availability and budget settings. The utility-trained routers show no consistent improvement over fixed routing.
+
+Ethics Statement
+
+The experiments use public GSM8K questions and frozen language-model completions. Faults are deliberately injected into replayed routing implementations, and the audit evaluates the behavior of those replays under controlled visibility and budget constraints.
+
+Reproducibility Statement
+
+Section 3.2 and Appendix A.2 define the counterfactual and single-trace replay checks. Appendix A specifies the observation schema, and Appendix D.2 describes the fitted-router comparison.
+
+References
+
+Bartocci et al. (2018)
+
+Ezio Bartocci, Yliès Falcone, Adrian Francalanza, and Giles Reger.
+
+Introduction to runtime verification.
+
+In Ezio Bartocci and Yliès Falcone (eds.), Lectures on
+Runtime Verification, pp. 1–33. Springer International Publishing, 2018.
+
+doi: 10.1007/978-3-319-75632-5_1.
+
+Chen et al. (2021)
+
+Lili Chen et al.
+
+Decision transformer: Reinforcement learning via sequence modeling.
+
+In Advances in Neural Information Processing Systems, 2021.
+
+Chen et al. (2023)
+
+Lingjiao Chen, Matei Zaharia, and James Zou.
+
+Frugalgpt: How to use large language models while reducing cost and
+improving performance.
+
+In arXiv preprint arXiv:2305.05176, 2023.
+
+Chen et al. (2018)
+
+Tsong Yueh Chen, Fei-Ching Kuo, Huai Liu, Pak-Lok Poon, Dave Towey, T. H. Tse,
+and Zhi Quan Zhou.
+
+Metamorphic testing: A review of challenges and opportunities.
+
+ACM Computing Surveys, 51(1):1–27, 2018.
+
+doi: 10.1145/3143561.
+
+Clarkson & Schneider (2010)
+
+Michael R. Clarkson and Fred B. Schneider.
+
+Hyperproperties.
+
+Journal of Computer Security, 18(6):1157–1210, 2010.
+
+Cobbe et al. (2021)
+
+Karl Cobbe et al.
+
+Training verifiers to solve math word problems.
+
+In arXiv preprint arXiv:2110.14168, 2021.
+
+Debenedetti et al. (2024)
+
+Edoardo Debenedetti, Jie Zhang, Mislav Balunovic, Luca Beurer-Kellner, Marc
+Fischer, and Florian Tramer.
+
+Agentdojo: A dynamic environment to evaluate prompt injection attacks
+and defenses for llm agents.
+
+In Advances in Neural Information Processing Systems, 2024.
+
+DeepSeek-AI (2024)
+
+DeepSeek-AI.
+
+Deepseek-v3 technical report.
+
+arXiv preprint arXiv:2412.19437, 2024.
+
+Geifman & El-Yaniv (2019)
+
+Yonatan Geifman and Ran El-Yaniv.
+
+Selectivenet: A deep neural network with an integrated reject option.
+
+In International Conference on Machine Learning, 2019.
+
+Huang et al. (2025)
+
+Zhongzhan Huang, Guoming Ling, Yupei Lin, Yandong Chen, Shanshan Zhong, Hefeng
+Wu, and Liang Lin.
+
+RouterEval: A comprehensive benchmark for routing LLMs to explore
+model-level scaling up in LLMs.
+
+In Findings of the Association for Computational Linguistics:
+EMNLP 2025, 2025.
+
+URL https://aclanthology.org/2025.findings-emnlp.208/.
+
+Janner et al. (2022)
+
+Michael Janner, Yilun Du, Joshua B. Tenenbaum, and Sergey Levine.
+
+Planning with diffusion for flexible behavior synthesis.
+
+In International Conference on Machine Learning, 2022.
+
+Jiang et al. (2025)
+
+Youhe Jiang, Fangcheng Fu, Wanru Zhao, Stephan Rabanser, Jintao Zhang,
+Nicholas D. Lane, and Binhang Yuan.
+
+Cascadia: An efficient cascade serving system for large language
+models.
+
+arXiv preprint arXiv:2506.04203, 2025.
+
+URL https://arxiv.org/abs/2506.04203.
+
+Jimenez et al. (2024)
+
+Carlos E. Jimenez et al.
+
+Swe-bench: Can language models resolve real-world github issues?
+
+In International Conference on Learning Representations, 2024.
+
+Lambert et al. (2024)
+
+Nathan Lambert, Valentina Pyatkin, Jacob Morrison, LJ Miranda, Bill Yuchen Lin,
+Khyathi Chandu, Nouha Dziri, Sachin Kumar, Tom Zick, Yejin Choi, Noah A.
+Smith, and Hannaneh Hajishirzi.
+
+Rewardbench: Evaluating reward models for language modeling.
+
+arXiv preprint arXiv:2403.13787, 2024.
+
+Lightman et al. (2024)
+
+Hunter Lightman et al.
+
+Let’s verify step by step.
+
+In International Conference on Learning Representations, 2024.
+
+Lin et al. (2026)
+
+Fangzhou Lin, Shuo Xing, Peiran Li, Siyuan Yang, Qianwen Ge, Kazunori Yamada,
+Ziming Zhang, Haichong Zhang, and Zhengzhong Tu.
+
+CAPS: Cascaded adaptive pairwise selection for efficient parallel
+reasoning.
+
+arXiv preprint arXiv:2605.15513, 2026.
+
+URL https://arxiv.org/abs/2605.15513.
+
+Liu et al. (2024)
+
+Xiao Liu et al.
+
+Agentbench: Evaluating llms as agents.
+
+In International Conference on Learning Representations, 2024.
+
+Lu et al. (2024)
+
+Jiarui Lu et al.
+
+Toolsandbox: A stateful, conversational, interactive evaluation
+benchmark for llm tool use capabilities.
+
+In arXiv preprint arXiv:2408.04682, 2024.
+
+Mahmood (2026)
+
+Rafid Mahmood.
+
+Routing, cascades, and user choice for llms.
+
+In International Conference on Learning Representations, 2026.
+
+URL
+https://proceedings.iclr.cc/paper_files/paper/2026/hash/564a224e88f2490f3c1deaae877d37e3-Abstract-Conference.html.
+
+Moslem et al. (2026)
+
+Yasmin Moslem, Magdalena Kacmajor, Vasudevan Nedumpozhimana, Ammar Abbas,
+Solmaz Panahi, David Lynch, Zhuangzhuang Nie, Alexandros Agapitos, Aleksandar
+Milenovic, Hongmeng Song, Yucheng Shi, Yue Pan, Patricia Buffini, and John D.
+Kelleher.
+
+Cluster, route, escalate: Cascaded framework for cost-aware LLM
+serving.
+
+arXiv preprint arXiv:2606.27457, 2026.
+
+URL https://arxiv.org/abs/2606.27457.
+
+Ong et al. (2025)
+
+Isaac Ong et al.
+
+Routellm: Learning to route llms with preference data.
+
+In International Conference on Learning Representations, 2025.
+
+Panda et al. (2025)
+
+Pranoy Panda, Raghav Magazine, Chaitanya Devaguptapu, Sho Takemori, and Vishal
+Sharma.
+
+Adaptive llm routing under budget constraints.
+
+arXiv preprint arXiv:2508.21141, 2025.
+
+URL https://arxiv.org/abs/2508.21141.
+
+Rajput et al. (2026)
+
+Dushyant Rajput, Nirdesh Chauhan, and Siddharth Kosaraju.
+
+Cheap verifiers, large blind spots: Measuring the reliability cost of
+cost-saving cascades.
+
+arXiv preprint arXiv:2609.01345, 2026.
+
+URL https://arxiv.org/abs/2609.01345.
+
+Sabelfeld & Myers (2003)
+
+Andrei Sabelfeld and Andrew C. Myers.
+
+Language-based information-flow security.
+
+IEEE Journal on Selected Areas in Communications, 21(1):5–19, 2003.
+
+Schick et al. (2023)
+
+Timo Schick et al.
+
+Toolformer: Language models can teach themselves to use tools.
+
+In Advances in Neural Information Processing Systems, 2023.
+
+Yang et al. (2024a)
+
+An Yang, Beichen Zhang, Binyuan Hui, Bofei Gao, Bowen Yu, Chengpeng Li,
+Dayiheng Liu, Jianhong Tu, Jingren Zhou, Junyang Lin, Keming Lu, Mingfeng
+Xue, Runji Lin, Tianyu Liu, Xingzhang Ren, and Zhenru Zhang.
+
+Qwen2.5-math technical report: Toward mathematical expert model via
+self-improvement.
+
+arXiv preprint arXiv:2409.12122, 2024a.
+
+Yang et al. (2024b)
+
+John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao,
+Karthik Narasimhan, and Ofir Press.
+
+Swe-agent: Agent-computer interfaces enable automated software
+engineering.
+
+In Advances in Neural Information Processing Systems,
+2024b.
+
+Yao et al. (2023)
+
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan,
+and Yuan Cao.
+
+React: Synergizing reasoning and acting in language models.
+
+In International Conference on Learning Representations, 2023.
+
+Yao et al. (2024)
+
+Shunyu Yao, Noah Shinn, Pedram Razavi, and Karthik Narasimhan.
+
+tau-bench: A benchmark for tool-agent-user interaction in real-world
+domains.
+
+arXiv preprint arXiv:2406.12045, 2024.
+
+Zhou et al. (2024)
+
+Shuyan Zhou et al.
+
+Webarena: A realistic web environment for building autonomous agents.
+
+In International Conference on Learning Representations, 2024.
+
+Appendix A Implementation and Audit Details
+
+This appendix specifies the event contract, deterministic replay, and mutation families.
+
+A.1 Notation and task contract
+
+A replay record i carries query q_{i} , cached observations C_{i}(j) , and a post-trace answer a_{i}^{\star} . The policy emits a finite event sequence T_{i} and returns \hat{a}_{i} . Table 2 defines the replay symbols. Both exact matching and normalized scoring join the returned candidate and target after the trace is frozen.
+
+Table 2: Notation for replay. Target answers are joined after routing.
+
+Symbol
+
+Meaning
+
+Phase
+
+q_{i}
+
+Query text for record i
+
+Online
+
+C_{i}(j)
+
+Cached observation returned by service j
+
+Paid call
+
+A_{t}(j)
+
+Availability bit for service j at step t
+
+Online
+
+b_{t}
+
+Component-wise remaining ledger budget
+
+Online
+
+p_{t}
+
+Ordered successful-call path
+
+Online
+
+T_{i}
+
+Complete event trace for record i
+
+Trace freeze
+
+a_{i}^{\star}
+
+Stored task answer used by the proxy join
+
+Oracle join
+
+Table 3: Measurement objects and evaluation units.
+
+Measurement
+Value or unit
+Evaluation object
+
+m_{\mathrm{proxy}}
+Match fraction
+Cache–target proxy match
+
+c_{\mathrm{decl}}
+Ledger units
+Declared resource accounting
+
+\ell_{\mathrm{decl}}
+Accounting ms
+Declared latency component
+
+d_{\mathrm{ledger}}
+Detection fraction
+Detected/injected mutations
+
+m_{\mathrm{task}}
+Normalized task accuracy
+Held-out answers
+
+A.2 Full replay algorithm and event semantics
+
+The replay is deterministic once the candidate cache, policy, availability, and budget are fixed. The steps below specify call-before-read behavior and fallback after a blocked escalation.
+
+1.
+
+Initialize s_{0}=(q_{i},\emptyset,A_{0},b_{0},\emptyset) and an empty event list.
+
+2.
+
+Query the policy for a service request a_{t}=\pi(s_{t}) . Treat this point as the pre-read state of the attempted call, and inspect availability and budget before looking up C_{i}(j) .
+
+3.
+
+If A_{t}(j)=0 , append unavailable (j) while leaving observations, remaining budget, and the successful path unchanged.
+
+4.
+
+If A_{t}(j)=1 but b_{t}\not\succeq c_{j} , append the policy-specific budget_skip or budget_exhausted outcome and leave those state components unchanged.
+
+5.
+
+Otherwise authorize the ledger debit, reveal C_{i}(j) , append a successful call, subtract c_{j} , and append j to the paid path. A paid verifier call is followed by a verify action with its accept/reject bit.
+
+6.
+
+Continue until the route stops or the action budget is exhausted. Serialize the final answer, abstention flag, and failure flags; after a failed escalation, return the last answer-bearing candidate.
+
+7.
+
+Freeze T_{i} , join \hat{a}_{i} with a_{i}^{\star} , and score the answer.
+
+Before scoring, the checker validates event order, path alignment, observation binding, cost reconciliation, paid-read consistency, and budget conservation. Appendix A.4 describes the injected faults.
+
+Request, event, and ledger-entry counts.
+
+A request represents policy intent rather than an additional serialized event. Event count is the length of actions: successful calls, verifier decisions, and recorded failures. Stop and fallback are terminal fields, and paid-call count equals the length of the accepted call path. Ledger entries also include rejected budget debits; availability failures occur before a debit is proposed. The position in actions identifies an event, while service:j:k identifies a debit at position k of the accepted call path. These indices have different denominators.
+
+Table 4: Serialized replay schema. Action positions index events and debit identifiers index charges.
+
+Field
+
+Content
+
+Written by
+
+Validation
+
+query_id
+
+Record identifier
+
+Producer
+
+Input membership
+
+Action position / action_id
+
+List index / debit identifier
+
+Router / ledger
+
+Action order and accepted path index
+
+service_id
+
+small, verify, or large
+
+Router
+
+Service catalog
+
+action
+
+call, verify, unavailable, budget_skip, or budget_exhausted
+
+Router
+
+Serialized action schema
+
+Terminal fields
+
+answer, abstained, unavailable, budget_exhausted
+
+Router
+
+Stop/fallback decision
+
+cache_digest / read_set
+
+Cache binding / paid services
+
+Recorder
+
+Observation and read-set consistency
+
+Availability configuration
+
+Fixed service availability
+
+Condition
+
+Match to configured availability
+
+spent
+
+Declared units and milliseconds
+
+Ledger
+
+Reconciliation
+
+remaining
+
+Budget after the event
+
+Ledger
+
+Conservation
+
+target_field
+
+Joined answer field, absent online
+
+Oracle join
+
+Oracle isolation
+
+Table 4 distinguishes the recorded events from the post-trace target.
+
+Table 5: Machine-checkable ledger invariants applied before the offline oracle join.
+
+Invariant
+
+Required relation
+
+Oracle isolation
+
+Online rows contain no target/oracle fields or future service outputs.
+
+Path–action alignment
+
+p_{T} equals the ordered service IDs of successful call actions.
+
+Action schema
+
+Every event has a supported action/service form; verifier events follow a verifier call.
+
+Action order
+
+Accepted ledger entry k has action ID service:j:k for its path position.
+
+Cache binding
+
+A called observation and final candidate match the cache digest for (i,j) .
+
+Ledger reconciliation
+
+Spent cost equals the component-wise sum of accepted service-call costs and the row cost.
+
+Paid-read consistency
+
+The set of recorded successful paid reads equals the service IDs represented by accepted call events. The checker flags recorded reads without a matching accepted call.
+
+Budget conservation
+
+Remaining budget equals the declared limit minus spent cost, component-wise.
+
+A.3 Data provenance and implementation
+
+Both fitting and calibration use the GSM8K training partition, with calibration selecting operating points before held-out replay. The fitted routers share the held-out questions and completions. Small and large outputs are generated before routing and indexed by record and service. The frozen proxy applies literal equality after the declared extraction rule runs.
+
+A read requires an available service and sufficient budget. A verifier call returns a format signal, and the route pays its declared cost even when that signal leaves the escalation decision unchanged. Candidate answers are revealed only after their paid-call event; target answers and future cache entries remain outside the online state. Unavailable or budget-blocked services produce an explicit event, and failed calls do not extend the call path or consume budget. Replaying a run reconstructs the observation stream and re-applies the recorded actions.
+
+A.4 Mutation coverage and error interpretation
+
+The injection experiment distinguishes explicit forbidden inputs from hidden dependencies. The permission interface blocks explicit target and future-state arguments before execution, while the counterfactual layer tests dependencies that can survive serialization. Appendix B.2 gives the measured comparison.
+
+A wrong or absent answer is a task outcome, whereas an unavailable or budget-blocked call describes the execution path. Recording both distinguishes a failure to escalate from an incorrect answer after escalation.
+
+Normalized matching can recover a number that fails the format gate. The routing signal and task score therefore assess different properties of the same completion.
+
+Appendix B Counterfactual Audit Extensions
+
+The audit examines detection on replayed routes with specified interventions.
+
+B.1 Evaluation questions and counterfactual replay
+
+The experiment tests whether event validity misses hidden dependencies and whether an affected route can remain inactive under tighter resource or availability constraints.
+
+For each trace, the checker reconstructs the visible prefix, selects one hidden
+intervention, builds a twin with the same paid observations and policy seed, and
+re-evaluates the next action. It records the first divergence before the perturbed field is legitimately revealed,
+then resumes until reveal or termination. The clean twin population is sampled with the
+same prefix and seed protocol as the faulty population.
+
+Random draws are coupled by request, prefix, and draw index; a shared initial seed
+alone is insufficient when executions consume random draws in a different order.
+Replayed service outcomes and scheduling inputs are frozen. A pair with an
+unmatched visible prefix or uncontrolled external variation is excluded before
+interpreting action divergence.
+
+B.2 Audit coverage and stress tests
+
+The permission check validates explicit inputs, the single-trace ledger checks recorded relations, and the ledger combined with CPNI also compares decisions across matched replays before the reveal boundary. Table 6 summarizes these outcomes. Explicit target and future-state arguments that are prevented before execution never run, so their detection recall is undefined.
+
+Table 6: Audit outcomes on frozen GSM8K candidates with deliberately injected faults. The baseline recall range is across the 15 family–seed combinations.
+
+Condition and faults
+
+Single-trace ledger
+
+Ledger plus CPNI
+
+Baseline implementation faults
+
+Recall 0
+
+Recall 0.7233–0.7650
+
+Unavailable or tight-budget implementation, binding and budget faults
+
+Recall 0, escape fraction 1
+
+Clean replays
+
+Zero false positives in each mutation seed
+
+An unlogged read occurs when the policy uses a hidden value absent from its event record. The implementation injections cover captures, aliased caches, memoized features, and asynchronous access. Coupled replay tests whether changing such a field alters the action before the reveal boundary.
+
+The replay condition determines whether the route reaches an affected operation. Under unavailability and tight budgets, hidden-influence injections can leave the route unchanged, and these trials remain in the detection denominator. Original and twin executions share policy randomness.
+
+The same prefix test can extend to additional services when their observations and random draws can be aligned until reveal. The measured coverage applies to the routes and families exercised here. Hidden target fields and all unrevealed future service outputs remain outside the online state.
+
+Table 6 isolates the effect of adding CPNI to single-trace validation. The baseline injections exercise dependencies that can change the action while preserving well-formed events.
+
+Because the faults are deliberately injected, the detection fractions describe the tested intervention population. Measuring detection rates on naturally occurring faults would require a separately collected population.
+
+B.3 Influence localization and adversarial mutations
+
+The first eligible divergence locates the earliest witnessed violation. Restricting interventions to subsets of the hidden fields can identify an inclusion-minimal witness under the search order. For a witness to be inclusion-minimal, removing any remaining field must eliminate the tested divergence.
+
+Projection-preserving adversarial mutation (PPAM) searches a bounded mutation grammar without access to the full-audit outcome. It retains a trace satisfying \Phi(\mu(T))=\Phi(T) that passes the selected non-counterfactual checker. The equivalence relation is specified before the search. A witness depends on the mutation grammar and the intervention set.
+
+Section 3.4 defines the consequence statistic, whereas the injection experiment records changes to routing actions. Estimating the consequence rate would also require paired task and resource comparisons under a prespecified conclusion rule.
+
+B.4 Audit overhead and intervention coverage
+
+Online recording appends service and decision events on the serving path, whereas offline counterfactual checking replays eligible prefixes with altered hidden inputs. The two operations therefore carry different execution costs.
+
+Coverage depends on the eligible prefixes and allowed interventions. An observed divergence witnesses influence at the tested prefix, whereas a pass establishes invariance over those comparisons. Prefix counts are eligible pre-reveal decisions; intervention counts are distinct twin executions per trace.
+
+B.5 Router and threshold sensitivity
+
+The semantic verifier is fitted to candidate correctness; its threshold is chosen on calibration, and the realized route is evaluated against the fixed rule on held-out answers.
+
+We select the mean-log-probability threshold to approximate the fixed router’s calibration call rate; thresholds are chosen on the calibration split only, then frozen for held-out routing. On the held-out split, this threshold yields an escalation rate of 0.7066, yet lower accuracy than fixed routing.
+
+The separate learned gate uses a disjoint held-out cache and literal candidate–target matching. It matches 41 of 128 targets, compared with 42 for sequential routing, and uses more declared units. Table 7 instead reports normalized answer scoring.
+
+B.6 Reproducibility and trust assumptions
+
+Using the same initial random seed can produce unrelated action differences when executions consume draws in different orders. The replay instead compares executions whose draws are aligned at each decision prefix.
+
+Split integrity. Fitting, calibration, and held-out outcomes remain distinct. Router seeds reuse the same frozen candidates.
+
+Cost accounting. Task accuracy and paid-call count refer to the same requests. Declared budget units determine permitted actions.
+
+Threat model and limitations.
+The recorder, cache producer, and observation binding are trusted. Coupled replay exposes dependencies under the sampled interventions. It cannot authenticate a producer that changes both observations and their records.
+
+Appendix C Evaluation Protocol and Resource Behavior
+
+The evaluation fixes the data partitions, frozen candidates, scoring rule, and cost weights before held-out replay.
+
+C.1 Task and serving evaluation protocol
+
+The task evaluation replays recorded completions with partition roles fixed before fitting begins: the router is fitted on the training partition, and its thresholds are selected on the calibration partition. Within a seed, all policies share the candidates and scorer, so paired differences compare decisions on the same queries. Large-service unavailability and tight budgets cap escalation depth. Estimating serving latency would require measuring queue and service intervals under a common request protocol that includes service failures and fallback.
+
+The measured comparison tests whether an observed signal improves task accuracy when calibrated to approximate fixed routing’s call rate. The replay directly measures calls and tokens. The quality criterion is evaluated on paired task scores, while the audit criterion uses clean and mutated traces. Keeping the two denominators explicit lets us assess each route for both decision quality and trace validity.
+
+C.2 Split and baseline contracts
+
+A threshold chosen on calibration is applied unchanged to held-out requests under the corresponding budget and model binding. The held-out partition is used for the final paired comparison, which changes the route decision while preserving the evaluation contract. The fixed cascade isolates direct escalation, and the sequential cascade adds a paid verifier decision. Budget conditioning exposes the remaining-resource vector to the policy.
+
+C.3 Resource use and fallback behavior
+
+On calibration, only the large model is correct for 46 of 256 questions, and only the small model is correct for 20. A gold-aware oracle improves accuracy by 0.0430 relative to fixed routing at the same token ceiling. This difference estimates headroom when correctness is known during selection.
+
+Unavailability and insufficient budget can both lead to fallback. The replay distinguishes them by checking service availability and the remaining component-wise budget before each read. A request may retain an answer from a paid small-model call even when a subsequent escalation becomes unavailable or exceeds its budget. Coverage and event-failure rates use separate denominators.
+
+Appendix D Additional Results and Analysis
+
+These diagnostics distinguish exact matching from normalized accuracy and examine candidate length and fault activation.
+
+D.1 Routing quality, resource use, and verifier behavior
+
+Table 7: Normalized held-out task accuracy and mean calls and generated tokens per question on the same frozen GSM8K candidates.
+
+Policy
+Accuracy
+Calls
+Tokens
+
+Small only
+0.2441
+1.000
+243.10
+
+Large only
+0.3389
+1.000
+238.36
+
+Fixed
+0.3692
+1.702
+417.55
+
+Sequential
+0.3692
+2.404
+417.55
+
+Learned cross-entropy
+0.3692
+2.404
+417.55
+
+In a separate diagnostic using literal matching, small-only routing matches 27 of 128 stored answers, and fixed and sequential routing both match 41 of 128. Table 7 reports the normalized task comparison separately.
+
+Table 7 pairs accuracy, calls, and tokens on the same queries. Each policy comparison shares the frozen candidates and scorer within a seed. Sequential and cross-entropy routing leave accuracy and generated tokens unchanged relative to fixed routing while making more service calls.
+
+On the calibration split, the small model reaches the 256-token cap in 71.09% of cases. Where only the large model is correct, the small completion alone reaches the cap in 30 of 46 cases.
+
+At the 256-token cap, escalation by the fixed router closely tracks small-model completions that reach the cap. The route protocol is designed to be portable across model versions, cache producers, and evaluator implementations.
+
+The tested LoRA verifier uses Qwen3.5-0.8B, with its acceptance cutoff selected on calibration. Ground-truth verifier labels remain in the post-trace join; the paid verifier prediction is the online observation. This verifier setup distinguishes semantic correctness from strict answer extraction.
+
+A verifier can add calls without generating answer tokens. The replay reports this difference without assigning measured queueing or end-to-end latency to it.
+
+Serving calibration would require repeated observations of service and queue timings under controlled workloads; in replay, declared cost determines which actions fit the budget.
+
+An audit may detect an injected fault even if the fault leaves scores and costs unchanged. Section 3.4 separates detection from changes in matched conclusions.
+
+The injected families exercise hidden reads through different storage and execution mechanisms. Table 6 reports their measured coverage.
+
+D.2 Router fitting and paired uncertainty
+
+The independent router uses a fitting interface separate from the frozen-cache gate.
+
+1.
+
+Freeze disjoint training, calibration, and held-out query partitions.
+
+2.
+
+Build training states from paid observations, availability, and budget. Attach targets in the offline fitting interface.
+
+3.
+
+Fit the router and estimate feature normalization on training states only.
+
+4.
+
+Freeze fitted parameters and select the operating threshold on calibration under the quality/cost criterion.
+
+5.
+
+Evaluate held-out queries with matched policies and scorer. Freeze traces before joining targets.
+
+Queries and candidates are shared across paired policies. Within a fixed router seed, uncertainty is estimated across the held-out questions. Results over repeated router fits describe variation on the shared benchmark and candidate cache.
+
+Appendix E Reproducibility and Measurement Interpretation
+
+Appendix A.2 defines replay and validation. Appendix B defines the counterfactual pairing and intervention scope.
+
+E.1 Reproduction and route-level aggregation
+
+Reproduction follows the order of information exposure. Candidate bindings and policy configurations are fixed first; paid observations are then replayed, the trace is checked, and the scorer is applied to the returned answer. A successful replay retains both the final answer and the event path that produced it. Paired policies use the same scorer, and clean runs and injection trials remain in distinct populations.
+
+Paired random draws control variation in counterfactual replay. Hyperproperties provide a relational view of execution (Clarkson & Schneider, 2010), while metamorphic testing provides the input-transformation perspective (Chen et al., 2018).
+
+Successful calls determine the paid path and its charges. Answer scores are recorded separately. Paired summaries preserve the common query denominator. The policy comparison tests whether a different routing decision improves the quality–resource trade-off on shared requests.
+
+Paid-call count equals the length of the paid path, declared cost sums the authorized debits, and accuracy averages the scores of evaluated queries. Aggregate summaries preserve the denominator of their underlying events. Coverage and abstention partition requests, whereas a request can contain several service events.
+
+E.2 Measurement interpretation and paired comparisons
+
+Although the literal proxy and normalized accuracy use different matching rules, both report per-query outcomes. The audit detection fraction is conditional on the configured injections and replay conditions. Let g_{i,s}^{\pi} be the task score for query i under policy \pi and router seed s . A paired learned-minus-sequential comparison uses
+
+d_{i,s}=g_{i,s}^{\mathrm{L}}-g_{i,s}^{\mathrm{S}},\qquad\Delta_{s}=\frac{1}{N_{s}}\sum_{i=1}^{N_{s}}d_{i,s}.
+
+The same query and seed identify both members of the pair. Held-out replay follows fitting and calibration.
+
+Interpreting the interval. A positive lower endpoint supports a positive paired effect for the stated sampling unit.
+
+Resource matching. Calls and tokens retain their original units. Declared costs specify the replay budget.
+
+Experimental support, please
+view the build logs
+for errors. Generated by
+
+L
+A
+T
+E
+
+xml
+
+.
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+
+We gratefully acknowledge support from our major funders,
+member institutions, ,
+and all contributors.
+
+About ·
+Help ·
+Contact ·
+Subscribe ·
+Copyright ·
+Privacy ·
+Accessibility ·
+Operational Status (opens in new tab)

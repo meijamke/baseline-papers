@@ -1,0 +1,2091 @@
+Skip to main content
+
+Report GitHub Issue
+
+×
+
+Title:
+
+Content selection saved. Describe the issue below:
+
+Description:
+
+Submit without GitHub
+Submit in GitHub
+
+Why HTML?
+
+Report Issue
+
+Back to Abstract
+
+Download PDF
+
+Contents
+
+Reading mode
+
+Colour theme
+
+Abstract
+
+I Introduction
+
+II Structure-Aware Uncertainty
+
+II-A Token-Level Uncertainty
+
+II-B Line-Level Aggregation
+
+II-C Structural Dimensions
+
+III Experimental Design
+
+III-A Evaluated LLMs and Inference Environment
+
+III-B Benchmarks and Correctness Oracles
+
+III-C Evaluation Protocols and Statistical Analysis
+
+IV Results
+
+IV-A RQ1: Does Uncertainty Reflect Code Correctness?
+
+IV-A1 Motivation
+
+IV-A2 Approach
+
+IV-A3 Results
+
+IV-B RQ2: How Does Code Structure Shape Uncertainty Differences?
+
+IV-B1 Motivation
+
+IV-B2 Approach
+
+IV-B3 Results
+
+IV-C RQ3: Does Structure-Aware Uncertainty Improve Function-Level Prediction?
+
+IV-C1 Motivation
+
+IV-C2 Approach
+
+IV-C3 Results
+
+IV-D RQ4: Can Structure-Aware Uncertainty Learned from Function-Level Code Transfer to Multi-Step Coding Agents?
+
+IV-D1 Motivation
+
+IV-D2 Approach
+
+IV-D3 Results
+
+V Related Work
+
+VI Implications
+
+VII Threats to Validity
+
+VII-A Construct Validity
+
+VII-B Internal Validity
+
+VII-C External Validity
+
+VIII Conclusion
+
+References
+
+License: CC BY 4.0
+
+arXiv:2612.22031v1 [cs.SE] 14 Dec 2026
+
+Structure-Aware Uncertainty in LLM Code Generation: From Error Prediction to Agentic Routing
+
+Yiping Jia
+
+  
+Shayan Noei
+
+  
+Ying Zou
+††thanks: Y.˜Jia, S.˜Noei, and Y.˜Zou are with Queen’s University, Kingston, ON, Canada.
+
+E-mail: {yiping.jia, s.noei, ying.zou}@queensu.ca
+
+Abstract
+
+Large language models (LLMs) generate code and support multi-step coding agents, yet generated code can be syntactically valid and still contain logical defects that are difficult to detect when unit tests are missing or costly to run.
+During code generation, the spread of each next-token probability distribution reflects how hesitant the model is at each step, which provides a natural risk signal before any tests run. However, existing
+uncertainty estimators either judge individual tokens against a uniform threshold that ignores syntactic context and output length, or aggregate uncertainty without distinguishing code structure, so routine comments and syntax tokens dilute high uncertainty on executable logic.
+Therefore, we propose Structure-Aware Uncertainty, a representation computed during code generation without running tests. It aggregates uncertainty (computed as Shannon entropy) into upper-quantile line-level metrics and organizes each line along three abstract syntax tree (AST) structural dimensions: statement type, nesting depth, and reverse depth (levels above the deepest block). Across seven open-weight LLMs and three Python benchmarks totaling 16,735 programs, uncertainty in each of the six core executable statement types separates failing from passing programs in at least 16 of 21 model–benchmark combinations. Conditional statements show the largest uncertainty difference (2.73 times that of comments), whereas comments and imports show no significant difference. Under Leave-One-Benchmark-Out evaluation, a predictor that averages per-model Logistic Regression and Random Forest classifiers trained on our type-and-depth features achieves a mean ROC-AUC of 0.7065. This combined predictor beats Global Max, the highest uncertainty across the entire program, by +0.0736 across all 21 combinations, up from 0.6329. It also beats Top-5 token entropy (the mean of the five highest-entropy tokens, 0.6573) by +0.0492 overall and by +0.0711 on reasoning LLMs. Finally, we transfer our predictors trained on function-level benchmarks to a repository-level coding agent on SWE-bench Verified after aligning the uncertainty features of agent-proposed edits on 10 unlabeled cases. Routing the riskiest 10%–25% of edits to a stronger cloud LLM identifies failing trajectories (multi-step agent runs that fail repository tests) with up to 93.8% precision on Ornith 1.5 and 77.8% on Qwen 3.8. At the 25% routing threshold on Qwen 3.8, this routing achieves 8.9% Gap Recovery while using only 5.44% of the cloud calls required by a cloud-only setup. On long-horizon SlopCodeBench tasks, routing recovers 53.19%–56.60% of the Core Pass Rate gap and 56.46%–65.86% of the Strict Pass Rate gap across both local LLMs using only 11.50%–13.15% of cloud-only calls and 5.74%–6.61% of cloud-only input tokens. Overall, organizing uncertainty by code structure supports both predicting code errors before running tests and budget-controlled routing in coding agents.
+
+Index Terms: 
+
+Large Language Models, Code Generation, Predictive Uncertainty, Abstract Syntax Trees, Error Prediction, Coding Agents, Model Routing
+
+I Introduction
+
+Writing and maintaining reliable code is a central task in software engineering. In traditional workflows, engineers inspect specifications, modify source files, and run test suites to verify every change. With recent advances in large language models (LLMs) and coding agents (agentic workflows in which an LLM browses files, runs commands, and edits repositories across multiple steps), developers and software companies increasingly use these models and agents to write and edit code [1, 2, 3]. However, LLM-generated code is often syntactically valid yet hides subtle logical defects [4, 5], while unit tests are frequently missing, incomplete [6], or too costly to run on every candidate change. Software engineering workflows therefore need reliable risk signals drawn directly from the generation process before running tests. Such a signal lets developers prioritize error-prone generated code for review and testing, and lets coding agents route risky edits to a stronger cloud LLM while keeping routine steps on a local LLM.
+
+LLM uncertainty offers a natural signal for this purpose. As an LLM generates code token by token, a wider next-token probability distribution indicates higher uncertainty, which we refer to intuitively as model hesitation among competing candidate tokens [7, 8]. For example, after generating while lo, a model that places almost all probability on <= has low uncertainty, whereas a model that splits probability evenly between < and <= has high uncertainty. Prior studies show that uncertainty can help detect hallucinations, assess model calibration, and flag unreliable code [9, 10]. Existing approaches fall into two common strategies: token-threshold methods, which trigger branching or lookahead whenever a single token’s uncertainty exceeds a cutoff [11], and unstructured aggregation, which summarizes token uncertainty over highest-entropy tokens, whole outputs, or text spans split by punctuation and line breaks without categorizing their statement type [7, 12, 13, 10, 14]. Both strategies have clear limitations. First, token-threshold methods and peak-token metrics are biased by output length. A longer generation has more chances to produce a high-entropy outlier even when the model is no less confident per token. Second, unstructured aggregation mixes comments, variable names, and punctuation with core control logic. However, different code structures exhibit substantially different baseline uncertainty levels. As we show in RQ2, comments typically exhibit high uncertainty but show little difference between passing and failing programs, whereas conditional statements exhibit much lower uncertainty yet show the largest difference between the two groups. Consequently, even peak-token metrics such as Top-5 token entropy can overlook unusually high uncertainty in critical control logic when routine comments exhibit higher absolute uncertainty. An uncertainty value that is typical for a comment may be unusually high for a conditional statement. Unlike natural language, programming languages have a regular syntactic structure that cleanly segments code into statements and categorizes them through abstract syntax trees (ASTs) [15, 16]. Based on this property, we organize uncertainty by code structure and study how it relates to code correctness, how well it predicts errors before running tests, and how it guides coding agents.
+
+Fig. 1: Illustrative motivating example on binary search showing (a) a correct implementation with peak hesitation on a variable name, (b) a buggy implementation with peak hesitation on the loop condition, and (c) global metrics versus structure-aware comparison.
+
+Figure 1 illustrates how code structure separates risky hesitation from routine token choices on two candidate Python implementations of binary search. In Candidate A, the code is functionally correct, and uncertainty peaks ( H_{t}=1.85 ) when the model chooses among equivalent variable names (found_idx = -1). In Candidate B, uncertainty peaks ( H_{t}=1.88 ) on the loop condition (while lo < hi), where splitting probability between < and <= coincides with an off-by-one bug. On a single-element input arr = [5] with target = 5, both lo and hi start at 0, so Candidate A enters the loop and returns 0 whereas Candidate B skips the loop and wrongly returns -1. Global metrics summarize uncertainty across the entire generated program into one number, such as the global mean or maximum. In Figure 1(c), both candidates have the same Global Mean ( 0.28 ) and nearly identical Global Max ( 1.85 versus 1.88 ), so they appear equally risky. Once uncertainty is grouped by code structure at depth 1, however, uncertainty on Iteration, depth 1 jumps from 0.16 in Candidate A to 1.88 in Candidate B, while uncertainty on Assignment, depth 1 drops from 1.85 to 0.16 . Organizing uncertainty by code structure therefore pinpoints where the model hesitates and separates the buggy loop guard from the harmless variable name.
+
+In this work, we study uncertainty across seven open-weight LLMs (locally hosted models whose public weights expose full next-token probabilities) and three Python benchmarks totaling 16,735 generated programs. These models include five direct-generation LLMs that generate responses directly and two reasoning LLMs that emit reasoning traces before their final response. Building on our empirical findings, we propose Structure-Aware Uncertainty, a representation computed during code generation without running tests. It summarizes uncertainty into upper-quantile line-level metrics and organizes each line along three structural dimensions: statement type, nesting depth, and reverse depth (levels above the deepest block). We evaluate how this representation improves predicting incorrectly generated functions on unseen benchmarks and guides a coding agent to route high-risk edits to a stronger cloud LLM. Extending function-level predictors to coding agents poses two challenges. An agent takes many actions before receiving a final test outcome, so individual edits lack correctness labels, and short incremental patches follow different feature distributions from standalone functions. To bridge this gap, we design a lightweight unsupervised feature alignment that maps agentic features onto the function-level scale using only a few unlabeled cases, so function-trained predictors can guide routing directly in multi-step coding agents.
+
+Our study answers four research questions:
+
+1.
+
+RQ1: Does Uncertainty Reflect Code Correctness?
+To see whether LLMs show higher uncertainty when generating buggy code,
+we compare global uncertainty metrics between failing and passing programs across the seven LLMs and three benchmarks.
+We find that all six global metrics are higher on failing programs across the 21 ( 7\times 3 ) model–benchmark combinations, with Global Median positive in 20 of 21 combinations. Peak-token metrics such as Global Max and Top-5 token entropy (the mean of the five highest-entropy tokens) distinguish failing from passing programs up to 64% more strongly than global averages and percentiles. However, each model’s median uncertainty spans from near zero ( 0.0000 ) on direct-generation LLMs to 0.2421 on reasoning LLMs. An uncertainty value of 0.05 is much higher than the median of Qwen 3.8 yet sits below the median of Phi-4-reasoning, so each LLM needs to be analyzed on its own scale.
+
+2.
+
+RQ2: How Does Code Structure Shape Uncertainty Differences?
+Hesitating on different types of statements, ranging from routine comments and imports to core control logic, usually carries different levels of risk. Therefore, we aggregate uncertainty within each non-blank line and map each line to its AST statement type, depth, and reverse depth to compare failing and passing programs across code structures.
+We find that all six core executable statement types (such as conditionals, assignments, and loops) show a significant uncertainty difference between failing and passing code. Conditional statements show 2.73 times the mean rank difference of comments, whereas comments and imports (35.31% of non-blank lines) fail to reach significance. Across nesting levels, the uncertainty difference peaks at top-level function-body statements (depth 1), deeply nested blocks (depth 4+ , positive in 19 of 21 combinations), and the outer layers of deeply nested programs (reverse depth 4+ , positive in all 21 combinations). Grouping lines into type-and-depth cells (lines sharing the same statement type, depth, and reverse depth) with upper line quantiles (P75–P95) preserves local failure signals, yet structural patterns vary across LLMs. Although comments show no significant overall difference, they show strong positive differences on Ornith 1.5 but near-zero or negative differences across most depths on Phi-4-reasoning, which motivates retaining all code structures and training a separate predictor for each LLM.
+
+3.
+
+RQ3: Does Structure-Aware Uncertainty Improve Function-Level Prediction? To test whether these structural patterns help predict errors before running tests, we summarize line-level uncertainty within each type-and-depth cell into fixed-length features. We then train a predictor that averages the risk scores of per-model Logistic Regression and Random Forest classifiers and evaluate it under Leave-One-Benchmark-Out evaluation. Our combined predictor reaches a mean ROC-AUC of 0.7065. It beats a matched Global-only baseline (0.6778) by +0.0288, Top-5 token entropy (0.6573) by +0.0492 overall (+0.0711 on reasoning LLMs), and Global Max (0.6329) by +0.0736 across all 21 combinations.
+
+4.
+
+RQ4: Can Structure-Aware Uncertainty Learned from Function-Level Code Transfer to Multi-Step Coding Agents?
+To test whether uncertainty knowledge learned on function-level tasks can generalize into an actionable signal in multi-step coding agents, we deploy our function-trained predictors inside a repository-level coding agent on SWE-bench Verified [17] to route uncertain Python edits to a stronger cloud LLM. After aligning patch uncertainty features to the function-level distribution on 10 unlabeled cases, routing the riskiest 10%–25% of edits captures failing trajectories (multi-step agent runs that fail repository tests) with up to 93.8% precision on Ornith 1.5 and 77.8% precision on Qwen 3.8. At the 25% routing threshold on Qwen 3.8, this routing achieves 8.9% Gap Recovery while using only 5.44% of the cloud calls required by a cloud-only setup. On long-horizon SlopCodeBench tasks, routing recovers 53.19%–56.60% of the Core Pass Rate gap and 56.46%–65.86% of the Strict Pass Rate gap across Ornith 1.5 and Qwen 3.8 while using only 11.50%–13.15% of cloud-only calls and 5.74%–6.61% of cloud-only input tokens.
+
+In summary, this work makes three main contributions:
+
+1.
+
+Empirical Study of Structural Uncertainty. Across seven open-weight LLMs and 16,735 Python programs, we show that different code structures sit at different baseline uncertainty levels and differ sharply in how well they separate passing from failing code, while individual LLMs concentrate their failure signals in different structural cells.
+
+2.
+
+Compact 29-Feature Structure-Aware Representation. We design a lightweight 29-feature representation that summarizes upper-quantile line uncertainty across statement type, depth, and reverse depth. On unseen benchmarks without compiling or running tests, it beats both global-metric baselines and matched Global-only classifiers, and remains effective on reasoning LLMs where peak-token metrics break down.
+
+3.
+
+Unsupervised Cross-Task Routing and Open Artifact. We design a lightweight unsupervised feature alignment that transfers predictors trained on function-level benchmarks to coding agents without step-level labels. Across SWE-bench Verified and long-horizon tasks in SlopCodeBench, routing only risky edits to a stronger cloud LLM recovers 53.19%--56.60% of the Core Pass Rate gap and 56.46%--65.86% of the Strict Pass Rate gap on SlopCodeBench using only 11.50%--13.15% of cloud-only calls. We also release a replication package with our analysis scripts and extracted datasets.11
+1
+
+Replication package: https://anonymous.4open.science/r/Structure-aware-uncertainty-FBD3/.
+
+The remainder of this paper is organized as follows. Section II defines Structure-Aware Uncertainty and its three-stage pipeline. Section III details the evaluated LLMs, benchmarks, and shared statistical protocols. Section IV presents our empirical findings for RQ1 through RQ4. Section V reviews related work. Section VI discusses the implications of our findings, Section VII addresses threats to validity, and Section VIII concludes the paper.
+
+II Structure-Aware Uncertainty
+
+LLMs generate code one token at a time as a linear sequence, whereas program execution depends on nested code blocks and statement types such as branch conditions, loops, and assignments. In this section, we define Structure-Aware Uncertainty, a general representation that connects sequential next-token probabilities with program structure. Because it requires only token probabilities and an abstract syntax tree (AST), the representation can support diverse software engineering tasks beyond this study, including code review prioritization, fault localization, decoding guidance, error prediction, and model routing in coding agents. As shown in Figure 2, Structure-Aware Uncertainty organizes token probability distributions into line-level uncertainty metrics grouped by code structure in three sequential stages:
+(1) token-level uncertainty, which computes uncertainty (computed as Shannon entropy) during code generation, (2) line-level aggregation, which summarizes uncertainty within each non-blank source line via upper quantiles to reduce dilution from routine syntax, and (3) structural dimensions, which map each line to its AST statement type, nesting depth, and reverse depth. Sections II-A–II-C define each stage and explain the design choices behind it.
+
+II-A Token-Level Uncertainty
+
+During autoregressive code generation, an LLM produces a sequence of tokens (\text{token}_{1},\allowbreak\text{token}_{2},\allowbreak\dots,\allowbreak\text{token}_{T}) conditioned on an input prompt x . At each decoding step t , given the prompt and the generated prefix \text{token}_{<t} , the model outputs a probability distribution p_{t}(v)=P(\text{token}_{t}=v\mid x,\text{token}_{<t}) over its vocabulary \mathcal{V} .
+This distribution shows how probability mass is divided across all candidate next tokens, and Shannon entropy captures the spread across the entire vocabulary rather than relying only on the probability of the single sampled token [7, 8]. We therefore quantify next-token uncertainty at step t using the full-vocabulary Shannon entropy of p_{t}  [18]:
+
+H_{t}=-\sum_{v\in\mathcal{V}}p_{t}(v)\log p_{t}(v),
+
+(1)
+
+where H_{t} denotes the token-level Shannon entropy at decoding step t\in\{1,\dots,T\} , \mathcal{V} is the model vocabulary, v\in\mathcal{V} is a candidate next token, and p_{t}(v) is the predicted probability of generating v at step t under the natural logarithm. Low values of H_{t} mean the model concentrates probability mass on one token, whereas high values mean the model spreads probability across competing candidates. Because p_{t} is already produced during standard decoding, H_{t} is computed directly at generation time without running any tests.
+
+Common baselines based on unstructured aggregation [7, 10, 14]
+rely on global pooling, which summarizes all uncertainty \{H_{t}\}_{t=1}^{T} across the entire generated output into a single global metric (such as Global Mean, Median, P75, P95, Max, or Top-5 token entropy). Global pooling has two problems on generated code. First, longer outputs require more decoding steps and are therefore more likely to contain isolated high-entropy tokens under peak-token metrics like Global Max, while Global Mean spreads local uncertainty across routine syntax tokens. As a result, global metrics mix output length with local uncertainty. Second, pooling across the entire token stream treats every token the same and loses both statement boundaries and syntactic types. To preserve where uncertainty actually occurs, the token-level stage passes both the uncertainty \{H_{t}\}_{t=1}^{T} and the decoded token strings to the line-level aggregation stage.
+
+II-B Line-Level Aggregation
+
+To align token uncertainty with executable code units, Structure-Aware Uncertainty aggregates uncertainty at the line level. In Python’s newline-delimited syntax [19], each non-blank source line typically corresponds to a single-line statement (such as an assignment, call, or return), a compound-statement header (such as a function definition, branch condition, or loop header), or a standalone comment. For multi-line statements or docstrings, each non-blank line inherits the statement type of its enclosing AST node, and whitespace-only blank lines are excluded. Because lines follow the LLM’s own generated layout, formatting only affects how many lines a multi-line statement spans and does not change its statement type.
+Line-level aggregation therefore matches Python’s syntactic structure while giving every non-blank line a single summary regardless of its subword token count, so longer lines do not dominate shorter ones. Because a single line still mixes routine syntax tokens with core expression tokens, we compute six
+candidate line-level metrics over the uncertainty on each line: Line Mean, Line Median, Line P75, Line P90, Line P95, and Line Max. We also write Line Median as Line P50 and compare these metrics empirically in Section IV.
+
+Specifically, we align the decoded token stream with the extracted Python code (excluding whitespace-only blank lines) so each non-blank line \ell\in\{1,\dots,L\} collects the multiset of entropies \mathcal{H}_{\ell} of tokens generated on line \ell (including its trailing newline character \n). From \mathcal{H}_{\ell} , we compute each candidate line-level metric:
+
+H_{\ell,\text{metric}}=\operatorname{metric}(\mathcal{H}_{\ell}),
+
+(2)
+
+where \ell\in\{1,\dots,L\} indexes the non-blank lines in the extracted program, \mathcal{H}_{\ell} is the multiset of uncertainty H_{t} assigned to line \ell , \text{metric}\in\{\text{mean},\text{median},\text{P75},\text{P90},\text{P95},\text{max}\} denotes the summary statistic, and H_{\ell,\text{metric}} is the resulting line-level uncertainty score. For example, Figure 2(a) illustrates line 6 (if best == -1 or x < best:) using the entropies of five simplified token groups: low values on routine keywords and syntax (if at 0.12 , or at 0.30 , and : at 0.05 ) and higher values on the two comparisons (best == -1 at 1.05 and x < best at 1.80 ). Collecting these five values \{0.05,0.12,0.30,1.05,1.80\} into \mathcal{H}_{6} gives mean 0.66 , median 0.30 , P75 1.05 , P95 1.65 , and max 1.80 in Figure 2(b). Upper quantiles (P75 and P95) therefore keep the high uncertainty on the comparisons visible even alongside low-entropy syntax tokens. While line-level aggregation limits the influence of token-count differences across lines, it still cannot distinguish a comment from a branch condition or a deeply nested loop body. The line-level stage therefore passes the ordered non-blank lines and their line-level metrics to the structural dimension stage.
+
+II-C Structural Dimensions
+
+To capture how line-level uncertainty varies across statement types and nesting levels, we parse the extracted Python code with Python’s standard ast module [20] and locate every non-blank line along three structural dimensions: statement type, depth, and reverse depth. Together, these dimensions capture the AST statement type of each line, its nesting depth from the top of the program, and its distance from the deepest nested block.
+
+TABLE I: Statement type taxonomy, grouped AST and lexical mapping rules, and corpus distribution.
+
+Statement Type
+
+Mapped Python AST Nodes / Identification Rule
+
+Lines
+All Lines (%)
+Non-Blank (%)
+
+Comment
+
+tokenize-identified comment-only lines
+
+224,175
+29.390
+31.246
+
+Assignment
+
+Assign, AnnAssign, AugAssign, Delete
+
+193,411
+25.357
+26.958
+
+Conditional
+
+If, Match
+
+57,562
+7.547
+8.023
+
+Documentation
+
+Module, class, or function docstrings
+
+50,321
+6.597
+7.014
+
+Invocation
+
+Standalone Expr(Call), Expr(Await(Call))
+
+48,835
+6.403
+6.807
+
+Iteration
+
+For, AsyncFor, While
+
+39,224
+5.142
+5.467
+
+Flow Transfer
+
+Return, Break, Continue, standalone Yield, YieldFrom
+
+33,105
+4.340
+4.614
+
+Import
+
+Import, ImportFrom
+
+29,181
+3.826
+4.067
+
+Definition
+
+FunctionDef, AsyncFunctionDef, ClassDef, TypeAlias, Global, Nonlocal
+
+28,511
+3.738
+3.974
+
+Exception
+
+Try, TryStar, Raise, Assert, ExceptHandler
+
+11,144
+1.461
+1.553
+
+Context Management
+
+With, AsyncWith
+
+1,139
+0.149
+0.159
+
+Other
+
+Pass, other Expr, or lines containing multiple statements with different types
+
+848
+0.111
+0.118
+
+Blank (excluded)
+
+Whitespace-only blank lines excluded from structural analysis
+
+45,291
+5.938
+–
+
+Total
+
+All aligned lines (717,456 non-blank lines)
+
+762,747
+100.000
+100.000
+
+Statement Type ( \text{type}_{\ell} ).
+From the parsed AST, we identify each line’s enclosing statement node and group Python AST nodes by syntactic function into the unified statement types in Table I, while placing any line without a single clear type into Other. Because Python’s AST omits comments,
+we identify comment-only lines separately with tokenize and assign them to Comment. Each line retains its link to the underlying uncertainty and receives an interpretable statement type. Across our corpus, the 11 specific types cover 99.88% of all non-blank lines.
+
+Depth ( \text{depth}_{\ell} ).
+The second dimension measures nesting depth from the outermost scope. Starting at 0 at the outer scope, \text{depth}_{\ell} increases by 1 each time the code enters a nested block such as a function body, conditional branch, or loop. We group observed depths into five bins ( 0,1,2,3, and 4+ ), where bins 0,1,2, and 3 count exact enclosing blocks and bin 4+ groups lines nested four or more blocks deep. The depth dimension connects the linear text generation of an LLM with the nested block structure of Python code, where indentation defines control blocks.
+
+Reverse Depth ( \text{rdepth}_{\ell} ).
+Although nesting depth captures how deep a line sits from the outside, it does not show how close that line is to the deepest logic in the program. We therefore introduce reverse depth:
+
+\text{rdepth}_{\ell}=\text{depth}_{\max}-\text{depth}_{\ell},
+
+(3)
+
+where \text{depth}_{\ell} is the nesting depth of line \ell and \text{depth}_{\max}=\max_{1\leq k\leq L}\text{depth}_{k} is the maximum nesting depth in the program, grouped into the same five bins ( 0,1,2,3, and 4+ ). Under this definition, reverse depth 0 always marks the deepest lines in a program, while reverse depth 4+ marks the outer layers of deeply nested code. For example, a line at depth 1 inside a short two-level function has reverse depth 0 , whereas a line at depth 1 inside a six-level function has reverse depth 4+ . Together, depth and reverse depth locate each line from both the outermost scope and the deepest nested block.
+
+Fig. 2: Overview of the three-stage Structure-Aware Uncertainty pipeline: (a) token-level entropy during code generation, (b) line-level quantile aggregation, and (c) mapping to statement type, depth, and reverse depth.
+
+During code generation, our Structure-Aware Uncertainty pipeline first records per-token uncertainty H_{t} alongside the generated source code and aggregates them into line-level metrics (Table II) for each non-blank line. Each line is then mapped to its statement type, depth, and reverse depth, which separates comments and outer declarations from nested branch conditions, assignments, and flow-transfer statements. Organizing line-level uncertainty along these three structural dimensions partitions each program’s non-blank lines into single-dimension categories and type-and-depth cells, where lines sharing the same statement type, depth, and reverse depth form one cell (for example, all Conditional lines at depth 2 and reverse depth 1). Table II summarizes all uncertainty metrics defined in this section.
+
+TABLE II: Summary of uncertainty metrics across granularity levels.
+
+Granularity
+
+Metric(s)
+
+Definition
+
+Purpose
+
+Token-level
+
+Token entropy ( H_{t} )
+
+Full-vocabulary Shannon entropy at decoding step t (Eq. (1)) [18]
+
+Measures next-token uncertainty directly during code generation
+
+Global metrics
+(whole output)
+
+Global Mean
+
+Mean of \{H_{t}\}_{t=1}^{T} across the entire output [7, 10]
+
+Whole-output average baseline
+
+Global Median
+
+50th percentile of \{H_{t}\}_{t=1}^{T} across the entire output [10]
+
+Typical token uncertainty baseline
+
+Global P75
+
+75th percentile of \{H_{t}\}_{t=1}^{T} across the entire output [10]
+
+Upper-quartile whole-output baseline
+
+Global P95
+
+95th percentile of \{H_{t}\}_{t=1}^{T} across the entire output [10]
+
+High-tail whole-output baseline
+
+Global Max
+
+Maximum of \{H_{t}\}_{t=1}^{T} across the entire output [10, 14]
+
+Single-token peak baseline
+
+Top-5 token entropy
+
+Mean of the five highest token entropies in \{H_{t}\}_{t=1}^{T}  [14]
+
+Multi-token peak baseline
+
+Line-level (Stage 2)
+
+Line Mean, Line Median (P50), Line P75, Line P90, Line P95, Line Max ( H_{\ell,\text{metric}} )
+
+Summary statistic over token entropies \mathcal{H}_{\ell} on non-blank line \ell (Eq. (2))
+
+Removes token-count differences across lines, while upper quantiles (P75–P95) resist syntax dilution
+
+Structure-aware (Stage 3)
+
+Per-cell line metrics
+
+Line-level metrics grouped by (\text{type}_{\ell},\text{depth}_{\ell},\text{rdepth}_{\ell})
+
+Separates high uncertainty on executable logic from comments and imports across nesting levels
+
+III Experimental Design
+
+This section describes the evaluated LLMs, benchmarks, correctness oracles, and shared statistical protocols used throughout our study.
+
+III-A Evaluated LLMs and Inference Environment
+
+To test whether our approach generalizes across model families, architectures, and generation modes, we evaluate seven open-weight LLMs ranging from 14B to 35B parameters, as listed in Table III. These seven LLMs include five direct-generation LLMs and two reasoning LLMs. Direct-generation LLMs generate responses directly after reading the prompt, whereas reasoning LLMs first generate an explicit multi-step reasoning trace before producing the final response, which lets us examine whether reasoning LLMs benefit from structural uncertainty in the same way as direct-generation LLMs. They also span four dense transformers and three sparse mixture-of-experts (MoE) architectures, so we can compare the two architecture families. Across the seven LLMs, parameter counts range from Phi-4-reasoning (14B dense) [21] up to Ornith 1.5 (35B MoE with 3B active parameters)22
+2
+
+Model card: https://huggingface.co/ornith-ai/Ornith-1.5-35B-A3B..
+
+TABLE III: Evaluated open-weight LLMs on the function-level corpus (A3B and A3.6B denote active parameters per token).
+
+Model
+Architecture
+Mode
+Precision
+Programs
+Error Rate (%)
+
+Phi-4-reasoning 14B [21]
+14B Dense
+Reasoning
+BF16
+1,786
+31.89
+
+gpt-oss-20b [22]
+21B-A3.6B MoE
+Reasoning
+MXFP4
+2,432
+39.23
+
+Devstral Small 2 24B [23]
+24B Dense
+Direct
+AWQ INT4
+2,188
+61.95
+
+Qwen 3.8 27B [24]
+27B Dense
+Direct
+AWQ INT4
+2,490
+41.48
+
+Granite 4.2 30B [25]
+30B Dense
+Direct
+MXFP4
+2,392
+55.63
+
+Nemotron 3.5 Lightning 30B A3B [26]
+30B-A3B MoE
+Direct
+NVFP4
+2,537
+86.26
+
+Ornith 1.5 35B A3B
+35B-A3B MoE
+Direct
+NVFP4
+2,910
+70.61
+
+Total / Equal-Weight Mean
+4 Dense, 3 MoE
+5 Direct, 2 Reas.
+BF16 / 4-bit
+16,735
+55.29
+
+All seven models run locally under a unified vLLM 0.27.1 inference pipeline [27] that exports the exact next-token probability distribution over the full vocabulary at every decoding step. We use open-weight LLMs because Equation (1) requires the full next-token distribution. To capture both passing and failing solutions on the same problems, we draw five samples per task and model with fixed random seeds at temperature 0.8 (without top- p or top- k truncation) and compute H_{t} directly from the temperature-scaled distribution. Generation stops at the model’s end-of-turn token or a 10,000-token output cap within a 12,288-token context window, and all prompt templates and seed schedules are provided in our replication package.33
+3
+
+Replication package: https://anonymous.4open.science/r/Structure-aware-uncertainty-FBD3/. As listed in Table III, we switch off optional chain-of-thought thinking mode for the five direct-generation LLMs, whereas Phi-4-reasoning and gpt-oss-20b keep their native reasoning format. To keep draft code inside reasoning traces from interfering with the final output, the pipeline takes only the post-reasoning response, extracts the fenced Python block (or trailing code segment) with the longest prefix accepted by ast.parse, and aligns it with the corresponding uncertainty.
+
+III-B Benchmarks and Correctness Oracles
+
+To evaluate structural uncertainty across diverse programming styles, non-trivial control flow, and executable test oracles, we build our function-level corpus from three Python benchmarks with 200 tasks each, for a total of 600 tasks: BigCodeBench [28], CodeContests [29], and LeetCodeDataset [30]. BigCodeBench focuses on practical library calls and multi-step instructions, CodeContests tests competition-level algorithms, and LeetCodeDataset covers data structures and algorithmic interview problems. For LeetCodeDataset, we sample 200 problems from its temporally held-out test split, to reduce potential pre-training data overlap. Combining these three benchmarks allows us to evaluate whether our findings generalize across different types of programming tasks and perform Leave-One-Benchmark-Out (LOBO) cross-benchmark evaluation.
+
+Across all 21,000 generated outputs ( 7 models \times 3 benchmarks \times 200 tasks \times 5 samples, or 3,000 attempted per model in Table III), we exclude 4,165 responses that hit the 10,000-token cap and 100 responses without parseable Python code, and retain 16,735 Python programs (per-benchmark counts are provided in our replication package).
+Because truncated or malformed outputs can be caught directly from finish reasons and syntax parsing, our evaluation focuses on syntactically valid programs where logical defects remain hidden without running tests. All 16,735 programs align with their token streams and parse into AST structural dimensions across 762,747 aligned lines and 717,456 non-blank lines after excluding 45,291 blank lines, with only 848 lines (0.12%) falling into the Other statement type.
+
+Functional correctness is determined by each benchmark’s official execution sandbox and unit test suite. A generated program is labeled correct if it passes every test case and incorrect if any assertion, runtime exception, or timeout occurs. At inference time, Structure-Aware Uncertainty relies only on the generated code and token probabilities without running any tests, while test results serve solely as ground-truth labels for training and evaluation across RQ1–RQ3.
+
+To test workflow utility beyond function-level tasks, RQ4 evaluates coding agents on both SWE-bench Verified [2, 17] and SlopCodeBench [31]. SWE-bench Verified consists of human-validated GitHub issues in open-source Python repositories, verified by running each repository’s official test suite inside an isolated container. Because most SWE-bench Verified cases only require changes in one or two places, we also include SlopCodeBench, which evaluates long-horizon development across 36 multi-step Python cases tested on core, functionality, exception-handling, and regression suites. Section IV-D details the alignment splits (10 unlabeled cases on SWE-bench Verified and 1 on SlopCodeBench), the disjoint evaluation sets (100 and 35 cases), and the agent routing setup.
+
+III-C Evaluation Protocols and Statistical Analysis
+
+This subsection summarizes the aggregation, cross-benchmark ranking, and statistical testing protocols shared across RQ1–RQ3.
+
+Equal-Weight Averaging Across Models and Benchmarks.
+As shown in Table III, the seven LLMs retain different numbers of valid programs and exhibit different error rates across the three benchmarks. To keep any single model or benchmark from dominating the results, we first compute each metric separately for every model on every benchmark ( 7\times 3=21 model–benchmark combinations) and then take the unweighted average across all 21 combinations. Unless noted otherwise, all aggregate metrics reported in this paper follow this equal-weight average.
+
+Threshold-Free Ranking and Cross-Benchmark Evaluation.
+In practical development workflows, different teams and downstream tasks operate under different review budgets and risk tolerances. To evaluate uncertainty representations independently of any single decision cutoff, we treat predicting code errors before compiling or testing the code as a risk-ranking problem and measure performance with ROC-AUC [32, 33]. Furthermore, because a deployed risk predictor must handle new problem types that differ from its training data, we evaluate RQ3 under a Leave-One-Benchmark-Out (LOBO) protocol that fits all feature normalization and classifiers on two source benchmarks and tests on the held-out third benchmark. We also train each predictor separately for each LLM, so the classifier learns structural failure signals within that LLM’s generations without being confounded by pass-rate differences across LLMs.
+
+Statistical Tests and Analysis.
+To test whether uncertainty differs between passing and failing code across fine-grained type-and-depth cells in RQ2, we use two-sided Welch t -tests [34], which accommodate the unequal sample sizes and unequal variances between correct and incorrect programs across different constructs.
+In each test, we first average non-blank lines belonging to the same cell within each program so the unit of observation is one summary per cell per program, and require at least 10 correct and 10 incorrect programs across at least 5 distinct tasks per class. We apply Benjamini–Hochberg false discovery rate (BH-FDR) correction [35], a multiple-testing adjustment for settings with many parallel hypothesis tests that keeps the expected share of false positives among significant results below 5% ( q<0.05 ). This fits RQ2 because we test hundreds of type-and-depth cells at the same time. Finally, when comparing predictive models in RQ3, we compute 95% confidence intervals with paired bootstrap resampling over task clusters (10,000 iterations) [36, 37]. This nonparametric method is designed for paired comparisons on clustered data where observations inside the same group are correlated instead of independent. It fits our RQ3 evaluation because our corpus contains multiple generated programs per programming task, so resampling whole tasks with replacement keeps all outputs of a task together and avoids underestimating variance.
+
+IV Results
+
+We structure our evaluation around four research questions. We begin with RQ1 to verify whether uncertainty differs between passing and failing programs and whether different LLMs share the same entropy scale. In RQ2, we decompose code by statement type, depth, and reverse depth to examine whether those uncertainty differences vary across code structures and across models. We then turn to prediction in RQ3, testing whether Structure-Aware Uncertainty outperforms structure-unaware baselines when predicting function-level errors on unseen benchmarks. Finally, RQ4 investigates whether predictors trained on function-level benchmarks can transfer to coding agents, where step-level correctness labels are unavailable and feature distributions shift from function-level code.
+
+IV-A RQ1: Does Uncertainty Reflect Code Correctness?
+
+IV-A1 Motivation
+
+Before decomposing code by syntax, we first verify whether uncertainty differs between passing and failing programs and whether different LLMs share the same entropy scale. Specifically, we compare global metrics between correctly and incorrectly generated code before running or testing it, and check whether baseline entropy levels align across models. Answering these questions establishes whether uncertainty provides a consistent risk signal and guides how we normalize and aggregate it in later stages.
+
+IV-A2 Approach
+
+Global Uncertainty Metrics.
+To observe whether global metrics reflect code correctness, we evaluate the six global metrics defined in Table II across all 16,735 programs. Comparing whole-output averages and percentiles against peak metrics (Global Max and Top-5 token entropy) shows whether the uncertainty difference spreads evenly across the output or concentrates in a few high-entropy tokens.
+
+Directional Consistency Testing.
+Within each of the 21 model–benchmark combinations, we sort all generated programs by their uncertainty score and map their ranks onto [0,1] (where 0 is the lowest and 1 is the highest uncertainty). We then measure the uncertainty difference between failing and passing programs as the difference in mean normalized rank between incorrect and correct programs. Because pass rates and entropy distributions vary across the 21 combinations, we count how many combinations show higher uncertainty on incorrect programs than on correct programs. We refer to this agreement in sign across combinations as directional consistency and test it with a two-sided exact binomial sign test [38] at p<0.05 , a nonparametric test for paired comparisons that gives each combination equal weight.
+
+Cross-Model Entropy Level Analysis.
+To examine whether uncertainty scores can be compared directly across LLMs, we compute each program’s median uncertainty (Global Median) and take the median across all retained programs for each of the seven models. Comparing each model’s median entropy level across direct-generation and reasoning LLMs tests whether a single entropy cutoff can be reused across LLMs without normalization.
+
+IV-A3 Results
+
+TABLE IV: Global uncertainty metrics across the 21 model–benchmark combinations.
+
+Global
+Mean Normalized
+Positive
+Sign Test
+
+Metric
+Rank Diff
+Combinations
+p -value
+
+Global Mean
++0.1085
+19 / 21
+0.0002
+
+Global Median
++0.1028
+20 / 21
+\mathbf{<0.0001}
+
+Global P75
++0.0958
+19 / 21
+0.0002
+
+Global P95
++0.0975
+16 / 21
+0.0266
+
+Global Max
++0.1330
+18 / 21
+0.0015
+
+Top-5 token entropy [14]
+\mathbf{+0.1575}
+18 / 21
+0.0015
+
+Uncertainty is significantly higher
+on failing than on passing programs across the 21 model–benchmark combinations (16/21 to 20/21 positive, p<0.05 ), and peak-token metrics distinguish failing from passing programs far better than global averages and percentiles. As shown in Table IV, incorrect programs have higher uncertainty than correct ones across all six metrics, with mean normalized rank differences from +0.0958 to +0.1575 . All six metrics are significantly consistent across the 21 combinations, with 16 to 20 of 21 combinations positive ( p\leq 0.0266 ). Uncertainty therefore shows a consistent difference between failing and passing code before running or testing it. Additionally, peak metrics separate failing from passing programs more strongly than whole-output averages and percentiles. Top-5 token entropy ( +0.1575 ) and Global Max ( +0.1330 ) widen the mean rank difference by up to 64% over Global P75 ( +0.0958 ) and Global Mean ( +0.1085 ). Under global pooling, local signals are averaged out by common syntax tokens, so only the highest values still stand out. Yet different parts of a program may have different typical uncertainty levels, and hesitation in one part may reflect correctness better than hesitation in another. We therefore decompose uncertainty by code structure in RQ2.
+
+TABLE V: Cross-program median of Global Median uncertainty across the seven evaluated LLMs.
+
+Model
+Generation Mode
+Median of Global Median
+
+Granite 4.2 30B
+Direct
+0.000000
+
+Qwen 3.8 27B
+Direct
+0.000059
+
+Nemotron 3.5 30B A3B
+Direct
+0.001070
+
+Ornith 1.5 35B A3B
+Direct
+0.001333
+
+Devstral Small 2 24B
+Direct
+0.002243
+
+gpt-oss-20b
+Reasoning
+0.126092
+
+Phi-4-reasoning 14B
+Reasoning
+0.242146
+
+Uncertainty levels differ sharply across the seven LLMs (with each model’s median uncertainty spanning from 0.0000 to 0.2421), so a single fixed uncertainty threshold cannot transfer across models. As shown in Table V, the five direct-generation LLMs assign near-certain probabilities to most tokens and have median uncertainty near zero, from 0.000000 on Granite 4.2 to 0.002243 on Devstral Small 2. That means in a typical program, these models place nearly 100% probability on a single token at over half of the decoding steps. By contrast, the two reasoning LLMs maintain much higher uncertainty, with medians of 0.126092 on gpt-oss-20b and 0.242146 on Phi-4-reasoning. As a result, the same uncertainty value of 0.05 is much higher than the median of Qwen 3.8 but sits below the median of Phi-4-reasoning. Therefore, each LLM needs to be treated differently when analyzing uncertainty levels.
+
+Answer to RQ1: Uncertainty consistently reflects code correctness across the studied LLMs and benchmarks. All six global metrics are significantly higher on incorrect than on correct programs ( p<0.05 , with Global Median positive in 20 of 21 model–benchmark combinations at p<0.0001 ), and peak-token metrics (Top-5 token entropy at +0.1575 ) distinguish failing from passing programs far more strongly than global averages ( +0.1085 ). However, uncertainty levels differ sharply across models (each model’s median uncertainty spans from 0.0000 to 0.2421 ), which motivates treating each LLM separately and decomposing uncertainty by code structure.
+
+IV-B RQ2: How Does Code Structure Shape Uncertainty Differences?
+
+IV-B1 Motivation
+
+While RQ1 shows that global metrics reflect code correctness, they summarize an entire program into one number and do not distinguish where uncertainty occurs. Different code structures may have different typical uncertainty levels, differ in how strongly hesitation reflects correctness, and vary in importance across LLMs. For example, hesitation on a branch condition may signal a bug in one model, whereas hesitation on a comment or assignment may matter more in another. In RQ2, we aggregate token uncertainty at the line level and decompose it by statement type, depth, and reverse depth to examine how uncertainty differences vary across code structures, which line-level metrics best preserve them, and how these patterns differ across LLMs.
+
+IV-B2 Approach
+
+We compute line-level uncertainty and label every non-blank line in the 16,735 programs (717,456 lines) with its statement type, depth, and reverse depth. We then run three analyses.
+
+Single-Dimension Structural Comparison.
+First, we compare uncertainty differences across individual statement types, depth levels, and reverse depth levels. We use Line P90 as a starting metric to represent each line, and compare all line-level metrics next. Within each of the 21 model–benchmark combinations, we convert each line’s Line P90 score to a percentile rank in [0,1] and compute the mean rank difference between incorrect and correct programs for each category. We then test directional consistency across the 21 model–benchmark combinations using the exact binomial sign test ( p<0.05 ).
+
+Line-Level Metric Comparison Across Cells.
+Next, we group lines sharing the same statement type, depth, and reverse depth into type-and-depth cells, and test which line-level metric best preserves the uncertainty difference across them (Section II-B). We evaluate five candidate metrics: Line Mean, Line Median (P50), Line P75, Line P90, and Line P95. Within each model and benchmark, we test every well-supported cell (at least 10 correct and 10 incorrect programs across at least 5 tasks per class, giving 1,639 cell tests per metric) with a two-sided Welch t -test and BH-FDR correction ( q<0.05 ). Table VII compares how many cell tests reach significance under each metric and what share show higher uncertainty on incorrect programs.
+
+Cross-Model Structural Pattern Analysis.
+Finally, we compare structural uncertainty patterns across the seven LLMs. To visualize these patterns in two dimensions, Figure 5 shows two side-by-side panels: statement types paired with reverse depth (r3–r0, bins 3 down to 0) on the left, and statement types paired with depth (d0–d4, bins 0 through 4+ ) on the right. Each row shows one LLM across four line metrics (P50, P75, P90, and Max), colored by mean Cohen’s d  [39] over the three benchmarks. Red cells ( d>0 ) indicate higher uncertainty on incorrect programs, whereas blue cells ( d<0 ) indicate the opposite.
+
+IV-B3 Results
+
+Fig. 3: Within-combination Line P90 percentile distributions for correct (blue) and incorrect (red) programs across AST statement types, forward depth, and reverse depth, with white horizontal lines marking medians.
+
+Typical uncertainty levels and distribution shapes differ sharply across statement types and nesting depths. Figure 3 compares the Line P90 percentile distributions across the three structural dimensions. Across statement types, Comment and Documentation cluster near the top with much higher medians, whereas executable statements such as Definition, Invocation, and Conditional concentrate near the bottom with much lower medians. Distribution shapes and medians also shift across nesting levels: mid-level nesting (depth 2) shifts upward with more lines in the upper range, whereas depth 1 and depth 4+ stay concentrated near the bottom. Because different structures operate on completely different baseline scales, mixing them together lets naturally high-uncertainty lines like comments mask warning signals on low-baseline statements like conditionals. By contrast, Structure-Aware Uncertainty keeps each category on its own scale so signals on critical logic remain visible.
+
+TABLE VI: Single-dimension rank differences on Line P90 entropy across statement types, depth levels, and reverse depth levels.
+
+Mean
+Positive
+Sign Test
+
+Dimension
+Category
+Rank Diff
+Combinations
+p -value
+
+Statement
+Type
+
+Conditional
++0.0385
+17 / 21
+0.0072
+
+Definition
++0.0301
+18 / 21
+0.0015
+
+Invocation
++0.0283
+18 / 21
+0.0015
+
+Assignment
++0.0268
+16 / 21
+0.0266
+
+Flow Transfer
++0.0263
+16 / 21
+0.0266
+
+Iteration
++0.0257
+16 / 21
+0.0266
+
+Comment
++0.0141
+14 / 21
+0.1892
+
+Import
++0.0079
+12 / 21
+0.6636
+
+Depth
+0
++0.0327
+16 / 21
+0.0266
+
+1
++0.0475
+20 / 21
+\mathbf{<0.0001}
+
+2
++0.0341
+17 / 21
+0.0072
+
+3
++0.0337
+17 / 21
+0.0072
+
+4+
++0.0505
+19 / 21
+0.0002
+
+Reverse
+Depth
+
+0
++0.0417
+18 / 21
+0.0015
+
+1
++0.0278
+16 / 21
+0.0266
+
+2
++0.0302
+16 / 21
+0.0266
+
+3
++0.0259
+15 / 21
+0.0784
+
+4+
++0.0463
+21 / 21
+\mathbf{<0.0001}
+
+Fig. 4: Single-dimension rank differences on Line P90 entropy along (a) statement type, (b) depth, and (c) reverse depth across the 21 model–benchmark combinations.
+
+Incorrect and correct code also differ in how strongly they separate across statement types and nesting levels. As shown in Table VI and Figure 4(a), all six core executable statement types show significantly higher uncertainty on incorrect code ( p<0.05 ). Conditional statements show the largest mean rank difference at +0.0385 ( p=0.0072 ), which is 2.73 times that of comments, followed by Definition and Invocation, whereas Comment and Import (35.31% of non-blank lines) show no significant difference ( p=0.1892 and 0.6636 ). The remaining four types in Table I (Documentation, Exception, Context Management, and Other) are omitted here due to sparse coverage across benchmarks.
+
+Across nesting levels in Figure 4(b)–(c), the uncertainty difference does not simply grow with depth. Instead, it peaks at depth 1 ( +0.0475 , p<0.0001 ) and depth 4+ ( +0.0505 ), and from the deepest block outward it peaks at reverse depth 0 ( +0.0417 ) and reverse depth 4+ ( +0.0463 , positive in all 21 combinations). These patterns match human programming intuition: mistakes often happen at branch conditions (Conditional), function calls (Invocation), the main body of a function (depth 1), and deeply nested or innermost logic (depth 4+ and reverse depth 0). Because both baseline levels and failure signals vary across these structures, pooling all lines globally hides important differences. Instead, uncertainty thresholds and predictors should be organized according to code structure, such as statement type, depth, and reverse depth.
+
+TABLE VII: BH-FDR significant type-and-depth cell tests ( q<0.05 ) across candidate line-level metrics, where each Line metric computes that statistic over the uncertainty on a single non-blank line.
+
+Line-Level
+BH-FDR Significant
+Incorrect
+Positive
+
+Aggregation Metric
+Cell Tests
+> Correct
+Share (%)
+
+Line P75
+112
+111
+99.1
+
+Line Median (P50)
+88
+87
+98.9
+
+Line P90
+123
+118
+95.9
+
+Line Mean
+141
+135
+95.7
+
+Line P95
+137
+131
+95.6
+
+Fig. 5: Cross-model heatmap of mean Cohen’s d (incorrect minus correct) across statement types, reverse depth bins (r3–r0, from 3 down to 0), depth bins (d0–d4, from 0 through 4+ ), and line quantiles (omitting the three lowest-frequency types in Table I that fall below the two-benchmark support threshold).
+
+Upper line quantiles recover far more significant cells than the line median, confirming that structure-aware grouping preserves local failure signals. Across the 1,639 tested cells in Table VII, each significant cell represents a specific code structure where failing and passing programs clearly differ in uncertainty ( q<0.05 ). Line Median (P50) finds only 88 such cells (5.4% of tested cells) because common syntax tokens make up much of each line and pull the median down. By contrast, upper quantiles (P75–P95) uncover 6.8% to 8.4% of tested cells (up to 55.7% more than P50), and 95.6% to 99.1% of them show higher uncertainty on failing code. Line Mean reaches 8.6%, though with a slightly lower positive share (95.7% vs. 99.1% under P75) because averages are still pulled down on longer lines. More significant cells mean stronger preservation of local risk signals, which directly supports our hypothesis from RQ1: once lines are grouped by code structure, upper line quantiles keep local high-uncertainty tokens visible instead of letting routine syntax average them out.
+
+Upper line quantiles make high-difference cells clearer across all seven LLMs, but which cells stand out differs across models, so no single fixed structural rule fits every LLM. In Figure 5, moving from P50 on the left to P75, P90, and Max on the right makes positive red cells much clearer and more contiguous. This shift is especially obvious on Granite 4.2 and Qwen 3.8, whose near-zero medians in RQ1 produce pale cells under P50 that turn into clear red cells on Conditional, Assignment, and Iteration at depths d1–d3 under P75 and P90. Comparing rows across models also shows that different LLMs hesitate in different places. Direct-generation LLMs such as Ornith 1.5 and Devstral Small 2 show broad red bands ( d>0.3 ) across most executable types and depths, whereas reasoning LLMs such as Phi-4-reasoning and gpt-oss-20b concentrate their uncertainty differences in smaller groups such as nested conditionals and iterations (d2–d4) or shallow assignments (d1). The heatmap also clarifies why Comment fails to reach overall directional significance in Table VI (14 of 21 combinations positive, p=0.1892 ): it shows strong positive effect sizes on models such as Ornith 1.5, yet stays near zero or turns negative across most depths on Phi-4-reasoning. Because different LLMs concentrate their uncertainty in different parts of the code structure, a fixed rule that only checks one statement type or one depth level could miss high-difference cells in some LLMs. To predict failures reliably in RQ3, we therefore keep all type-and-depth cells and train a separate predictor for each LLM.
+
+Answer to RQ2: Both baseline uncertainty levels and failure signals vary sharply across statement types and nesting depths: Comment and Documentation sit at much higher typical levels than executable statements, while all six core executable statement types separate failing from passing code and Comment and Import show no significant difference. Across nesting levels, uncertainty differences peak at depth 1, depth 4+, and reverse depth 0 and 4+. Summarizing lines with upper quantiles (P75–P95) uncovers far more significant cells than Line Median (P50), confirming that structure-aware grouping preserves local signals. Finally, because different LLMs concentrate their differences in different cells, we retain all type-and-depth cells and train a separate predictor for each LLM in RQ3.
+
+IV-C RQ3: Does Structure-Aware Uncertainty Improve Function-Level Prediction?
+
+IV-C1 Motivation
+
+RQ2 shows that executable statement types and specific nesting depths carry strong failure signals, and that each LLM concentrates those signals in different type-and-depth cells. Because no fixed heuristic fits every model, we turn these structural patterns into features and train a separate predictor for each LLM. In RQ3, we test whether this structure-aware predictor improves error prediction (measured by ROC-AUC) on unseen benchmarks without compiling the code or running any test, and whether it outperforms global-metric baselines.
+
+IV-C2 Approach
+
+Feature Construction (29 Features).
+Guided by RQ1 and RQ2, we extract 29 features per program across three blocks that capture overall program uncertainty, relative uncertainty within type-and-depth cells (lines sharing the same statement type, depth, and reverse depth), and single-dimension patterns (Figure 6 and Table VIII):
+
+1.
+
+Global metrics (8 features): To capture overall program uncertainty and output length (RQ1), we compute eight program-wide descriptors: mean, standard deviation, minimum, median, the fractions of tokens with uncertainty above 1 and above 2, token count, and log token count.
+
+2.
+
+Cell percentile summaries (9 features): Because different code structures have different baseline levels (RQ2), we evaluate each type-and-depth cell relative to its own baseline. For each cell that appears in a program, we average its Line P90 values and convert that mean into a percentile using the training-data cumulative distribution function (CDF) of the same LLM and cell. Across all cells that appear in the program, we then compute the top-1/3/5/10 means, overall mean, P75, P90, the share of cells at or above the 90th percentile, and the log count of cells present.
+
+3.
+
+Axis-wise uncertainty summaries (12 features): Because 3D type-and-depth cells can be sparse, we also summarize cell-normalized scores along each individual dimension (statement type, depth, and reverse depth) to retain dimension-level patterns. For Line P50 and Line P90 separately, we apply the cell-specific CDF before averaging within each cell, group the scores along each axis, and take the mean and maximum ( 2\text{ quantiles}\times 3\text{ axes}\times 2\text{ summaries} ).
+
+Fig. 6: Overview of the 29-feature structure-aware risk prediction pipeline: (a) sparse 3D structural grid of type-and-depth cells, (b) three compact feature blocks (8 global metrics, 9 cell percentile summaries, and 12 axis-wise uncertainty summaries), and (c) shared 29-feature input to Logistic Regression and Random Forest.
+
+TABLE VIII: Summary of the 29 features used by both Logistic Regression and Random Forest.
+
+Feature Block
+
+Computation Summary
+
+Dim.
+
+Global metrics
+
+Mean, std, min, median, fractions >1 and >2 , token count, log token count
+
+8
+
+Cell percentile summaries
+
+Cell-CDF percentiles of Line P90; top-1/3/5/10 means, mean, P75, P90, \geq 90th share, log cell count
+
+9
+
+Axis-wise summaries
+
+Cell-CDF Line P50 and P90 grouped by statement type, depth, and reverse depth (mean and max per axis)
+
+12
+
+Per-Model Predictor Training.
+Because structural patterns vary across LLMs (RQ2), we train a separate predictor for each LLM using all 29 features. Our Structure-Aware Combined predictor averages a regularized Logistic Regression (Logistic) classifier and a Random Forest (RF) classifier ( \text{risk}=0.5\times\text{Logistic}+0.5\times\text{RF} , implemented in scikit-learn [40, 41]).
+
+Cross-Benchmark Evaluation.
+We evaluate all predictors under the Leave-One-Benchmark-Out (LOBO) protocol from Section III-C, fitting all reference CDFs and classifiers strictly on the two training benchmarks. We compare against four single-metric baselines (Global P95, Global Mean, Global Max, and Top-5 token entropy [14]) and matched Global-only classifiers trained on the eight global metrics in Table VIII alone. We report the mean ROC-AUC across predictors (Table IX, Table X, and Figure 7) and 95% confidence intervals (CI) for the gains over Global-only Combined and Top-5 token entropy.
+
+IV-C3 Results
+
+TABLE IX: Leave-One-Benchmark-Out (LOBO) mean ROC-AUC across global metric baselines, Global-only classifiers, and Structure-Aware predictors. Parentheses denote input feature counts. Direct and Reasoning comprise five and two models, respectively. Differences are computed from unrounded overall AUCs.
+
+Overall
+Direct
+Reasoning
+\Delta vs.
+\Delta vs.
+
+Method / Predictor
+AUC
+AUC (5)
+AUC (2)
+Global Max
+Top-5
+
+Global metric baselines (no source-domain fitting)
+
+Global P95
+0.5974
+0.6362
+0.5003
+-0.0355
+-0.0599
+
+Global Mean
+0.6084
+0.6258
+0.5647
+-0.0245
+-0.0489
+
+Global Max
+0.6329
+0.6777
+0.5209
+0.0000
+-0.0244
+
+Top-5 token entropy [14]
+0.6573
+0.7004
+0.5494
++0.0244
+0.0000
+
+Global-only classifiers (LOBO, 8 global metrics only)
+
+Global-only RF (8)
+0.6610
+0.6892
+0.5906
++0.0281
++0.0037
+
+Global-only Logistic (8)
+0.6772
+0.7056
+0.6060
++0.0443
++0.0199
+
+Global-only Combined (8)
+0.6778
+0.7069
+0.6049
++0.0449
++0.0205
+
+Structure-Aware predictors (LOBO, global + type-and-depth structural features)
+
+Structure-Aware RF (29)
+0.6886
+0.7205
+0.6088
++0.0557
++0.0313
+
+Structure-Aware Logistic (29)
+0.7006
+0.7343
+0.6165
++0.0677
++0.0433
+
+Structure-Aware Combined (29)
+0.7065
+0.7410
+0.6205
++0.0736
++0.0492
+
+Fig. 7: LOBO mean ROC-AUC across (a) Structure-Aware predictors, Global-only classifiers, and global metric baselines and (b) individual evaluated LLMs.
+
+Structure-Aware Combined achieves a mean LOBO ROC-AUC of 0.7065 on unseen benchmarks and outperforms both global metric baselines and matched Global-only classifiers. As shown in Table IX and Figure 7(a), single global metrics offer limited ranking power, from 0.5974 (Global P95) up to 0.6573 (Top-5 token entropy). Training Logistic and RF on the eight global metrics alone reaches 0.6778 at best, and even expanding this baseline to 20 whole-output uncertainty and length statistics lifts it by only 0.0015 to 0.6793 . Adding our 21 structural features lifts Structure-Aware Combined to 0.7065 ( +0.0288 over Global-only Combined, 95% CI [+0.0165,+0.0404] , improving 14 of 21 combinations), and both individual structure-aware classifiers ( 0.7006 for Logistic and 0.6886 for RF) also beat Global-only Combined. Across the 21 model–benchmark combinations, Structure-Aware Combined beats Global Max in all 21 cases ( +0.0736 , p<0.0001 ) and beats Top-5 in 19 of 21 cases ( +0.0492 , 95% CI [+0.0343,+0.0636] , p=0.0002 ). Because both predictors use the same classifiers, the same eight global metrics, and the same two source benchmarks, this +0.0288 gain comes from adding our 21 structure-aware features rather than from classifier fitting alone.
+
+Adding code-structure features improves failure prediction across both generation modes and remains effective on reasoning LLMs where peak-token metrics break down. In Table IX, peak-token metrics work on direct-generation LLMs ( 0.6777 – 0.7004 ) but drop near random guessing on reasoning LLMs ( 0.5209 – 0.5494 ). By contrast, Structure-Aware Combined reaches 0.7410 on direct-generation LLMs ( +0.0405 over Top-5, 95% CI [+0.0267,+0.0544] across 13 of 15 combinations, and +0.0341 over Global-only Combined) and 0.6205 on reasoning LLMs ( +0.0711 over Top-5, 95% CI [+0.0337,+0.1070] across all 6 of 6 combinations, and +0.0156 over Global-only Combined). As shown in RQ1 (Table V), reasoning LLMs run at much higher median uncertainty ( 0.1261 – 0.2421 ) than direct-generation LLMs ( 0.0000 – 0.0022 ), so isolated high-entropy tokens alone no longer separate failing from passing outputs.
+Structure-aware features instead look at where in the code high uncertainty occurs, not just its maximum values. Code structure therefore provides a reliable failure signal across both direct-generation and reasoning LLMs.
+
+TABLE X: Per-model LOBO mean ROC-AUC across the seven evaluated LLMs.
+
+Global
+Top-5
+Global-only
+Struct.-Aware
+\Delta vs.
+\Delta vs.
+
+Model
+Max
+Entropy
+Combined (8)
+Combined (29)
+Top-5
+Global (8)
+
+Granite 4.2 30B
+0.5925
+0.5983
+0.7033
+0.7253
++0.1270
++0.0220
+
+Phi-4-reasoning 14B
+0.4760
+0.4951
+0.6561
+0.5926
++0.0975
+-0.0635
+
+gpt-oss-20b
+0.5659
+0.6037
+0.5538
+0.6483
++0.0446
++0.0945
+
+Devstral Small 2
+0.6704
+0.6992
+0.6967
+0.7300
++0.0308
++0.0333
+
+Qwen 3.8 27B
+0.6491
+0.6694
+0.5931
+0.6959
++0.0265
++0.1028
+
+Nemotron 3.5 30B
+0.6896
+0.7297
+0.7502
+0.7450
++0.0153
+-0.0052
+
+Ornith 1.5 35B
+0.7867
+0.8056
+0.7913
+0.8085
++0.0029
++0.0172
+
+Overall Mean
+0.6329
+0.6573
+0.6778
+0.7065
++0.0492
++0.0288
+
+Structure-Aware Combined generalizes across diverse LLM families, beating both Global Max and Top-5 token entropy on all seven models and beating Global-only Combined on five of seven models. In Table X and Figure 7(b), Structure-Aware Combined improves over Top-5 on every evaluated LLM ( +0.0029 to +0.1270 ) and reaches up to 0.8085 AUC on Ornith 1.5. Compared with Global-only Combined, adding structural features delivers especially large gains on Qwen 3.8 ( 0.5931\rightarrow 0.6959 , +0.1028 ) and gpt-oss-20b ( 0.5538\rightarrow 0.6483 , +0.0945 ). Its two largest gains over Top-5 occur on Granite 4.2 ( 0.5983\rightarrow 0.7253 , +0.1270 ) and Phi-4-reasoning ( 0.4951\rightarrow 0.5926 , +0.0975 ). In Table V, these two LLMs sit at opposite extremes of uncertainty scale ( 0.0000 vs. 0.2421 ), where peak-token metrics give weak ROC-AUC ( 0.5983 and 0.4951 ). Mapping upper-quantile line uncertainty onto statement types and depths recovers clear predictive signal on both LLMs. The same structure-aware pipeline can therefore be applied across different LLM families and uncertainty scales, and helps most when global metrics struggle.
+
+Answer to RQ3: Structure-Aware Uncertainty consistently improves failure prediction on unseen benchmarks over both global metric baselines and matched Global-only classifiers. Structure-Aware Combined reaches 0.7065 mean LOBO ROC-AUC ( +0.0288 over Global-only Combined, +0.0492 over Top-5 token entropy across 19 of 21 combinations, and +0.0736 over Global Max across all 21 combinations), which shows that adding our 21 structure-aware features improves cross-benchmark prediction beyond global uncertainty statistics and classifier fitting alone. It beats Top-5 on all seven LLMs across both direct-generation ( 0.7410 , +0.0405 over Top-5) and reasoning modes ( 0.6205 , +0.0711 over Top-5), and helps most on models where global metrics struggle.
+
+IV-D RQ4: Can Structure-Aware Uncertainty Learned from Function-Level Code Transfer to Multi-Step Coding Agents?
+
+IV-D1 Motivation
+
+In real-world software engineering, developers increasingly rely on coding agents to develop and maintain software projects. After establishing the predictive value of Structure-Aware Uncertainty on standalone functions in RQ3, we investigate whether this learned knowledge can transfer to multi-step coding agents. Transferring function-level predictors to coding agents introduces two challenges. First, an agent receives a pass-or-fail outcome only at the end of a trajectory, so individual edits have no correctness labels for retraining. Second, agent steps propose short incremental patches instead of complete functions, which shifts feature distributions away from function-level code (such as much smaller token and cell counts). In preliminary checks, applying the frozen function-level predictors directly to agent edits without alignment triggers almost no cloud interventions. To bridge this distribution shift, we design a lightweight unsupervised feature alignment using only a few unlabeled cases, so the frozen predictors can flag risky edits and route them to a stronger cloud LLM. We evaluate this transfer by testing whether the aligned predictors identify failing trajectories and improve task performance efficiently on SWE-bench Verified and long-horizon tasks in SlopCodeBench.
+
+IV-D2 Approach
+
+1. Uncertainty-Guided Routing.
+During evaluation, routine steps such as file browsing and shell commands stay on the local LLM. Only steps that propose a parseable Python edit are scored by the predictor. When a patch’s predicted risk exceeds the routing threshold, the agent hands control to a more powerful cloud LLM until it makes a Python edit, and then returns control to the local LLM. We select GLM-5.3 [42] as the cloud LLM44
+4
+
+Exact release: https://huggingface.co/zai-org/GLM-5.3. because it is one of the strongest open-weight LLMs available.
+
+2. Unsupervised Feature Alignment.
+As illustrated in Figure 8(a), we first train one Structure-Aware Combined predictor (averaging Logistic Regression and Random Forest as in RQ3) per local LLM on the three function-level benchmarks and freeze its parameters, while saving the function-level distribution of each feature. Because agent patches are short incremental edits, their raw feature values sit on a different scale from full functions. To bridge this gap without any agent labels (Figure 8(b)), we run the local LLM on a small set of unlabeled cases (10 cases on SWE-bench Verified and 1 case on SlopCodeBench) to collect sample patches. When dealing with new inputs in evaluation, if a feature on agentic tasks falls at percentile q among those sample patches, we replace it with the value at the same percentile q in the function-level distribution. This maps every feature on agentic tasks onto the scale expected by the frozen predictor. To set the routing threshold without labels, we first align every patch from those unlabeled cases onto the function-level scale and score it with the frozen predictor. We then sort those unlabeled risk scores and set the threshold at the score corresponding to the 10%, 25%, and 50% most risky patches. During evaluation, any new patch whose predicted risk exceeds this threshold triggers routing to the cloud LLM (Figure 8(c)).
+
+Fig. 8: Overview of unsupervised few-shot feature alignment and uncertainty-guided routing: (a) offline function-level training, (b) quantile mapping from unlabeled agent patches to the function-level reference distribution, and (c) routing risky Python edits to the cloud LLM.
+
+3. Evaluation Benchmarks and Metrics.
+We evaluate this routing on SWE-bench Verified and SlopCodeBench.
+On SWE-bench Verified, we pair GLM-5.3 with two local LLMs: Ornith 1.5 35B A3B (highest RQ3 AUC at 0.8085 ) and Qwen 3.8 27B (lowest among direct-generation LLMs at 0.6959 ). We randomly sample 10 unlabeled cases for alignment and 100 disjoint cases for evaluation. We use mini-swe-agent [3, 43] proposed by the SWE-bench team and the official evaluation script to measure the pass rate of three setups: local-only, routing, and cloud-only. For the routing setup, we also report how many cases trigger routing and how many of those triggered cases fail if left unrouted, along with the number of API calls and tokens to measure routing efficiency.
+To further evaluate our routing strategy on long-horizon agentic tasks, we test on SlopCodeBench [31], which contains 36 iterative software development cases. We use 1 unlabeled case for alignment and the remaining 35 disjoint cases for evaluation. We run the minimal pi-coding-agent [44] at the 25% routing threshold to eliminate the impact of heavy harness frameworks, and pair both Qwen 3.8 27B and Ornith 1.5 35B A3B with GLM-5.3. Qwen 3.8 completes all 35 evaluation cases. On Ornith 1.5, 3 cases encounter environment setup errors during the local run and produce invalid trajectories, so we evaluate Ornith 1.5 against GLM-5.3 on the remaining 32 valid cases. SlopCodeBench provides four test categories: core, functionality, exception handling, and regression. We evaluate performance using the official Core Pass Rate (passed core tests divided by total core tests) and Strict Pass Rate (passed tests across all four categories divided by total tests). Across both benchmarks, we measure cloud cost by the number of API calls and tokens. We measure effectiveness by Gap Recovery =(\text{Routed}-\text{Local})/(\text{Cloud}-\text{Local}) , and compare this gain against the cloud cost to measure efficiency.
+
+IV-D3 Results
+
+Fig. 9: Agentic routing evaluation on SWE-bench Verified showing (a) precision on failing trajectories among triggered cases and (b) end-to-end issue solve rate versus cloud call share across 10%, 25%, and 50% routing thresholds.
+
+TABLE XI: Precision on failing trajectories among triggered cases on SWE-bench Verified across 10%, 25%, and 50% routing thresholds.
+
+Target
+Ornith 1.5 Failed / Trig.
+Qwen 3.8 Failed / Trig.
+
+Routing Threshold
+(Eligible Local: 52.3%)
+(Eligible Local: 51.4%)
+
+10%
+6 / 7 (85.7%)
+7 / 9 (77.8%)
+
+25%
+15 / 16 (93.8%)
+19 / 25 (76.0%)
+
+50%
+38 / 55 (69.1%)
+27 / 48 (56.3%)
+
+On SWE-bench Verified, after aligning features on 10 unlabeled cases, 85.7%–93.8% of triggered cases on Ornith 1.5 and 76.0%–77.8% on Qwen 3.8 are true failures at the 10%–25% routing thresholds, which is 24.6 to 41.5 percentage points (pp) higher than the failure rate when the local LLM runs alone. Specifically, among the cases that propose at least one Python edit, the local LLM fails 52.3% of the time on Ornith 1.5 and 51.4% on Qwen 3.8. By contrast, Table XI and Figure 9(a) show that our aligned predictor raises failure precision to 85.7% and 93.8% on Ornith 1.5, and 77.8% and 76.0% on Qwen 3.8. Therefore, aligning agentic features with a small amount of unlabeled data, i.e., 10 SWE-bench Verified cases, effectively migrates the knowledge learned from function-level tasks onto agentic tasks without target labels.
+
+Controlling for edit frequency, our aligned predictors still beat random edit triggering by 28.1 pp on Ornith 1.5 and 13.5 pp on Qwen 3.8 at the 25% threshold. Because failing trajectories propose roughly twice as many Python edits as passing ones on both models, triggering edits at random already hits failing trajectories more often than the raw 52.3% and 51.4% case failure rates. To test whether our predictors add signal beyond edit count, we fix each trajectory’s eligible edits on the local-only runs and randomly reassign the observed 25%-threshold triggers (26 edits on Ornith 1.5 and 31 on Qwen 3.8) across all eligible edits 10,000 times. Under this opportunity-matched random baseline, mean failure precision is 65.7% on Ornith 1.5 and 62.5% on Qwen 3.8. Our aligned predictors reach 93.8% (15/16) on Ornith 1.5 ( +28.1  pp, reached in only 6 of 10,000 random draws, p=0.0007 ) and 76.0% (19/25) on Qwen 3.8 ( +13.5  pp, reached in 514 of 10,000 draws, p=0.0515 ). When we also match the exact number of triggered cases (16 and 25), random precision averages 66.8% ( p=0.0065 ) on Ornith 1.5 and 61.7% ( p=0.0435 ) on Qwen 3.8. These results align with RQ3: Ornith 1.5 (highest function-level AUC at 0.8085 ) transfers with strong statistical evidence, while Qwen 3.8 (lowest direct-generation AUC at 0.6959 ) still shows a positive gain near the 5% boundary.
+
+TABLE XII: End-to-end SWE-bench Verified solve rates and cloud call shares across 10%, 25%, and 50% routing thresholds (cloud-only GLM-5.3 resolves 81% in 2,997 calls; call shares are relative to 2,997).
+
+Local \rightarrow
+Net Gain
+Solved
+Cloud Call
+
+Local LLM
+Thresh.
+Routed
+(pp)
+/ Lost
+Share (%)
+
+Ornith 1.5
+35B A3B
+
+10%
+44% \rightarrow 45%
++1
+1 / 0
+2.34%
+
+25%
+44% \rightarrow 45%
++1
+2 / 1
+4.47%
+
+50%
+44% \rightarrow 49%
++5
+9 / 4
+17.72%
+
+Qwen 3.8
+27B
+
+10%
+36% \rightarrow 38%
++2
+2 / 0
+3.20%
+
+25%
+36% \rightarrow 40%
++4
+5 / 1
+5.44%
+
+50%
+36% \rightarrow 42%
++6
+7 / 1
+10.61%
+
+On SWE-bench Verified, routing the riskiest edits to the cloud improves pass rates with few cloud calls, though the gains slow down when we route more edits. GLM-5.3 alone solves 81 of 100 cases in 2,997 calls (Table XII and Figure 9(b)). Routing only the riskiest 10% or 25% of edits uses just 2.34% to 5.44% of those calls and improves pass rates on both local models. Both models keep every case they solve alone at the 10% threshold and lose only one such case at 25%. At the 25% threshold, Qwen 3.8 achieves 8.9% Gap Recovery. Raising the threshold to 50% nearly doubles cloud calls (from 5.44% to 10.61%), while Gap Recovery rises only to 13.3%. At the same threshold, Ornith 1.5 achieves 13.5% Gap Recovery using 17.72% of the cloud-only calls. Because most SWE-bench Verified cases require editing only one or two places, routing has limited room to help. We next test how routing performs on longer multi-step tasks in SlopCodeBench.
+
+TABLE XIII: Long-horizon SlopCodeBench evaluation at the 25% routing threshold (1 alignment case; all 35 evaluation cases on Qwen 3.8 and 32 valid evaluation cases on Ornith 1.5, each paired against GLM-5.3 on the same case set).
+
+Qwen 3.8 27B (35 cases)
+Ornith 1.5 35B A3B (32 valid cases)
+
+Metric
+Local Only
+Routed
+GLM-5.3 Only
+Local Only
+Routed
+GLM-5.3 Only
+
+Core Pass Rate
+64.31%
+75.27%
+83.67%
+57.62%
+71.16%
+83.08%
+
+Strict Pass Rate
+67.88%
+75.75%
+79.83%
+53.95%
+67.93%
+78.71%
+
+Core Gap Recovery
+0%
+56.60%
+100%
+0%
+53.19%
+100%
+
+Strict Gap Recovery
+0%
+65.86%
+100%
+0%
+56.46%
+100%
+
+Local LLM Calls
+19,482
+16,881
+0
+22,424
+16,492
+0
+
+GLM-5.3 Calls
+0
+1,392 (13.15%)
+10,584
+0
+1,138 (11.50%)
+9,897
+
+GLM-5.3 Input Tokens
+0
+75.27M (5.74%)
+1,310.24M
+0
+82.15M (6.61%)
+1,243.22M
+
+GLM-5.3 Output Tokens
+0
+2.56M (12.96%)
+19.74M
+0
+3.47M (18.96%)
+18.32M
+
+Total Output Tokens
+6.09M
+7.57M
+19.74M
+7.70M
+9.27M
+18.32M
+
+On long-horizon SlopCodeBench tasks, routing recovers more than half of the performance gap on both local LLMs using roughly one-eighth of the cloud-only calls. While routing half of all edits on SWE-bench Verified yields 13.3%–13.5% Gap Recovery, routing efficiency is much higher on multi-step maintenance tasks at the 25% threshold (Table XIII). On Qwen 3.8 across all 35 cases, routing achieves 56.60% Core Gap Recovery and 65.86% Strict Gap Recovery with only 13.15% of the cloud calls and 5.74% of the cloud input tokens required when GLM-5.3 runs alone. Ornith 1.5 shows the same pattern across its 32 valid cases and achieves 53.19% Core Gap Recovery and 56.46% Strict Gap Recovery with only 11.50% of the cloud-only calls and 6.61% of the cloud-only input tokens. Compared with SWE-bench Verified, routing is both effective and low-cost on long-horizon tasks across both local models, because later edits build directly on earlier code and catching a risky edit early keeps errors from compounding across the trajectory.
+
+Answer to RQ4: Aligning agentic features by percentiles on a small set of unlabeled cases (10 on SWE-bench Verified and 1 on SlopCodeBench) effectively migrates predictors trained on function-level tasks to coding agents without step-level labels. On SWE-bench Verified, routing catches failing trajectories with 85.7%–93.8% precision on Ornith 1.5 and 76.0%–77.8% on Qwen 3.8 at 10%–25% thresholds, and achieves 2.7%–13.5% Gap Recovery using 2.34%–17.72% of cloud-only calls. On long-horizon SlopCodeBench tasks, routing achieves 53.19%–56.60% Core Gap Recovery and 56.46%–65.86% Strict Gap Recovery across Ornith 1.5 and Qwen 3.8 while using only 11.50%–13.15% of cloud-only calls and 5.74%–6.61% of cloud-only input tokens.
+
+V Related Work
+
+This section reviews prior work across generation-time sequence uncertainty in LLMs, multi-sample and decoding-time scaling methods, and uncertainty estimation and model routing for code generation.
+
+Generation-Time Sequence Uncertainty in LLMs.
+Malinin and Gales [7] formalized step-level uncertainty and sequence log-likelihoods for autoregressive structured prediction and showed that next-token distributions capture predictive risk during decoding. Building on neural calibration foundations [45] and LLM uncertainty surveys [8], Fadeeva et al. [46] and Vashurin et al. [9] benchmarked sequence-level estimators in LM-Polygraph and found that global token summaries vary widely in ranking quality across tasks and models. When token probabilities are unavailable, Tian et al. [47] and Xiong et al. [48] elicited verbalized confidence from instruction-tuned LLMs, though Xiong et al. showed that verbalized scores often remain overconfident. To reduce dilution from filler words in natural language, Duan et al. [12] weighted token and sentence uncertainty by semantic relevance (SAR), and Bakman et al. [13] weighted token probabilities by meaning contribution (MARS) to improve accuracy prediction in question answering. Whereas these natural-language estimators treat outputs as unstructured text, our work aggregates uncertainty within code lines via upper quantiles and organizes it along AST statement types, depth, and reverse depth.
+
+Multi-Sample Consistency and Decoding-Time Scaling.
+Another line of work estimates uncertainty or improves output quality by spending extra test-time computation. Kuhn et al. [49] and Farquhar et al. [50] clustered multiple sampled responses by semantic equivalence to compute semantic entropy and reported stronger hallucination detection than lexical sequence entropy. Similarly, Manakul et al. [51] (SelfCheckGPT) and Lin et al. [52] measured cross-sample agreement across repeated black-box generations to flag unreliable text. In code generation, Shi et al. [53] (MBR-EXEC) and Chen et al. [54] (CodeT) sampled multiple candidate programs and executed them against inputs or generated unit tests to select consensus solutions, while He et al. [11] proposed AdaDec to pause decoding at high-entropy steps and run lookahead reranking. These methods improve reliability when extra sampling, lookahead, or test execution is affordable, whereas our approach complements them by extracting a structural risk signal directly from generation-time token probabilities without running tests or altering standard decoding.
+
+Code Uncertainty Estimation and LLM Routing.
+Recent software engineering studies have examined generation-time uncertainty specifically on source code. Spiess et al. [10] evaluated confidence calibration across code benchmarks and found that rescaled token-probability summaries correlate with functional correctness. Shi et al. [14] observed that routine syntax tokens dilute global averages and proposed Top- K peak uncertainty alongside multi-sample consistency, while Hasson and Guo [55] combined token probabilities with SQL grammar and database schema features to locate faulty clauses in generated SQL. In parallel, Chen et al. [56] (FrugalGPT), Ding et al. [57] (Hybrid LLM), and Ong et al. [58] (RouteLLM) trained cascades and query routers to assign single-turn prompts between small and large LLMs to reduce cloud calls. However, prior studies of uncertainty in code either rely on unstructured peak-token summaries without program syntax or target domain-specific SQL schemas, while prompt routers decide before code is written instead of monitoring edits inside multi-step repository agents [2, 3]. Our work differs by decomposing general-purpose code uncertainty across statement types, depth, and reverse depth, which improves cross-benchmark failure prediction over Top- K baselines and decides mid-run when to route a patch in coding agents.
+
+VI Implications
+
+Our findings offer practical takeaways for researchers, developers and tool builders, and software development teams.
+
+For Researchers.
+When studying LLM uncertainty on code, researchers should break code down by structure instead of pooling all tokens together, and evaluate each LLM separately because uncertainty scales differ sharply across models (RQ1). Beyond raw values, comparing each statement against the typical level of its own structure distinguishes routine high uncertainty on comments from unusual hesitation on low-baseline logic such as conditionals, and keeps uncertainty useful on reasoning LLMs where global peak-token metrics fail (RQ2 and RQ3). Future studies on decoding-time lookahead or self-reflection can use the same idea by intervening when uncertainty is unusually high for the current statement type and nesting depth available during generation, instead of reacting to every high-uncertainty token. To support such work with minimal overhead, inference frameworks only need to return a single entropy value per token rather than the full vocabulary distribution. In addition, our unlabeled feature alignment in RQ4 gives agent researchers a simple way to transfer predictors from labeled single-step benchmarks to multi-step agent tasks that lack step-level labels. Finally, grouping uncertainty by structural units can extend beyond Python to SQL, configuration files, and formal specifications, and NLP researchers may similarly benefit from aggregating tokens into task-specific spans (such as factual claims or reasoning steps versus routine connecting words) and evaluating each category on its own scale.
+
+For Developers and Tool Builders.
+When reviewing AI-generated code without complete tests, developers can check branch conditions, function calls, main function bodies, and deeply nested logic first, where elevated uncertainty tracks program failure much more closely than on comments or imports (RQ2). IDE plugins and code-review tools can display uncertainty relative to each code structure instead of raw scores. That way, naturally high uncertainty on comments avoids unnecessary warnings, while unusual hesitation on control logic stands out right away. Automated test generators can similarly focus edge-case unit tests on branches and nested blocks with high relative uncertainty. For instance, in Figure 1(b), high relative uncertainty on the loop condition can prompt boundary tests with a single-element search range to catch the off-by-one bug. IDEs and version-control systems can also record line-level uncertainty when AI-generated code is committed, so developers have an extra clue alongside test logs and stack traces if a bug appears later during maintenance.
+
+For Development Teams.
+Many teams already have idle local GPUs that can run open-weight LLMs, yet local LLMs alone still lag behind large cloud LLMs on hard repository tasks. RQ4 demonstrates a local–cloud workflow that needs no step-level labels from the target project. Teams can run file browsing, shell commands, and low-risk edits locally, align agentic features to a function-trained predictor with just a few unlabeled cases, and tune the routing threshold to their cloud budget so only high-risk edits go to a stronger cloud LLM. Comparing SWE-bench Verified with SlopCodeBench also shows how workflow structure shapes this trade-off. For bug fixes that only change one or two places, teams can set a tight routing threshold to gain accuracy with very few cloud calls before returns level off. For long-horizon, multi-step development tasks where later edits build directly on earlier code, routing is far more efficient. Catching risky edits early can keep mistakes from building up across later steps and recovers over half of the Core Pass Rate gap to a cloud-only setup with roughly one-eighth of the cloud calls.
+
+VII Threats to Validity
+
+We discuss potential threats to the construct, internal, and external validity of our study and how we mitigate them.
+
+VII-A Construct Validity
+
+Our study measures functional correctness through benchmark unit test suites, which can miss untested edge cases [6]. To mitigate this threat, we evaluate across three Python function benchmarks with extensive test suites alongside SWE-bench Verified (with developer-validated repository tests) and SlopCodeBench (which checks core, functionality, exception-handling, and regression test suites across iterative steps). In addition, uncertainty (computed as Shannon entropy) alone can reflect harmless lexical choices such as variable naming or comment phrasing. Summarizing lines via upper quantiles and organizing them by statement type, depth, and reverse depth mitigates this threat by separating non-executable comments and routine imports from executable control-flow and assignment logic.
+
+VII-B Internal Validity
+
+Testing multiple type-and-depth cells and comparing predictors across repeated task generations can introduce statistical multiplicity and within-task correlation. We mitigate these risks by applying two-sided exact binomial sign tests across the 21 model–benchmark combinations, BH-FDR correction ( q<0.05 ) across all 1,639 cell tests in RQ2, and paired bootstrap resampling over task clusters (10,000 iterations) in RQ3. To prevent data leakage across benchmarks, every LOBO fold fits per-cell percentile distributions, imputation medians, feature scalers, and classifiers strictly on the two source benchmarks. In RQ4, we freeze the function-level predictor and align feature percentiles and set routing thresholds using only unlabeled cases that are completely disjoint from the evaluation cases (10 alignment versus 100 evaluation cases on SWE-bench Verified, and 1 alignment versus 35 evaluation cases on SlopCodeBench, with 32 valid cases on Ornith 1.5). Because running full multi-step agent trajectories across 135 evaluation cases is computationally expensive, each RQ4 routing configuration is evaluated in a single deterministic run under a fixed random seed schedule instead of repeated multi-seed trials.
+
+VII-C External Validity
+
+Our empirical evaluation focuses on Python across three function-level benchmarks, SWE-bench Verified, and SlopCodeBench. Public coding benchmarks such as BigCodeBench and CodeContests may partly overlap with LLM pre-training corpora, though LeetCodeDataset enforces a temporal post-cutoff split, and our LOBO protocol always evaluates on a held-out benchmark from a distinct problem domain. In Python, non-blank source lines align closely with individual statements and compound-statement headers. For brace-delimited languages such as Java, C++, or TypeScript, Structure-Aware Uncertainty can replace line-level aggregation with AST statement spans while keeping the same statement type, depth, and reverse depth dimensions. Because our structural representation requires a valid AST, truncated responses or outputs without parseable Python code are excluded prior to structural analysis, and in practice a fast syntax parser can filter malformed generations before uncertainty scoring.
+
+In addition, six of our seven open-weight models run in 4-bit quantized formats (AWQ INT4, MXFP4, and NVFP4) to reflect common local deployment settings, so evaluating whether full-precision weights shift per-cell entropy distributions on larger models remains an open direction. Finally, our exact Shannon entropy calculation relies on the next-token probability distribution over the full vocabulary from the inference engine, which is directly available in self-hosted open-weight deployments (such as the seven 14B–35B dense and MoE models studied here), while approximating Equation (1) from top- k token log-probabilities exposed by commercial LLM APIs remains a possible extension.
+
+VIII Conclusion
+
+When an LLM generates Python code, different code structures operate on very different baseline uncertainty levels and carry different failure signals. Comments typically have high uncertainty yet show no significant difference between passing and failing programs. Conditional statements have much lower typical uncertainty, yet their mean uncertainty rank difference between failing and passing programs is 2.73 times that of comments. Guided by these findings, we introduce Structure-Aware Uncertainty, a representation computed during code generation without running tests that summarizes upper-quantile line-level metrics across statement type, depth, and reverse depth. Across seven open-weight LLMs and 16,735 Python programs, all six core executable statement types separate failing from passing programs in at least 16 of 21 model–benchmark combinations, while uncertainty scales and structural patterns vary across models.
+
+Under Leave-One-Benchmark-Out evaluation, per-model predictors trained on our compact 29-feature representation achieve a mean ROC-AUC of 0.7065 and beat both matched Global-only classifiers (+0.0288) and Top-5 token entropy (+0.0492). The gain over Top-5 token entropy is especially clear on reasoning LLMs (+0.0711), where peak-token metrics drop near random guessing.
+
+Using lightweight unsupervised feature alignment, we further transfer these function-trained predictors to multi-step coding agents without step-level labels. On SWE-bench Verified, aligning on 10 unlabeled cases identifies failing trajectories with up to 93.8% precision on Ornith 1.5 and 77.8% on Qwen 3.8, and achieves 8.9% Gap Recovery on Qwen 3.8 at the 25% routing threshold with only 5.44% of cloud-only calls. On long-horizon SlopCodeBench tasks, routing recovers more than half of the performance gap in both Core and Strict Pass Rates across Ornith 1.5 and Qwen 3.8 (53.19%–56.60% Core and 56.46%–65.86% Strict Gap Recovery) while using only 11.50%–13.15% of cloud-only calls and 5.74%–6.61% of cloud-only input tokens. Overall, organizing uncertainty by code structure yields a transferable risk signal that helps developers flag faulty code without running tests and helps coding agents decide when to call a stronger cloud LLM.
+
+Future work will extend our representation from Python lines to AST statement spans in Java, C++, and TypeScript, combine structural uncertainty with execution feedback across agent steps, and model not only which local edits are likely to fail, but also which edits are most likely to benefit from cloud intervention.
+
+References
+
+[1]
+X. Hou, Y. Zhao, Y. Liu, Z. Yang, K. Wang, L. Li, X. Luo, D. Lo, J. Grundy, and H. Wang (2024)
+
+Large language models for software engineering: a systematic literature review.
+
+ACM Transactions on Software Engineering and Methodology 33 (8), pp. 1–79.
+
+External Links: Document,
+Link
+
+Cited by: §I.
+
+[2]
+C. E. Jimenez, J. Yang, A. Wettig, S. Yao, K. Pei, O. Press, and K. R. Narasimhan (2024)
+
+SWE-bench: can language models resolve real-world GitHub issues?.
+
+In The Twelfth International Conference on Learning Representations,
+
+External Links: Link
+
+Cited by: §I,
+§III-B,
+§V.
+
+[3]
+J. Yang, C. E. Jimenez, A. Wettig, K. Lieret, S. Yao, K. Narasimhan, and O. Press (2024)
+
+SWE-agent: agent-computer interfaces enable automated software engineering.
+
+In Advances in Neural Information Processing Systems,
+
+Vol. 37, pp. 50528–50652.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§IV-D2,
+§V.
+
+[4]
+F. Tambon, A. Moradi-Dakhel, A. Nikanjam, F. Khomh, M. C. Desmarais, and G. Antoniol (2025)
+
+Bugs in large language models generated code: an empirical study.
+
+Empirical Software Engineering 30 (3), pp. 65.
+
+External Links: Document,
+Link
+
+Cited by: §I.
+
+[5]
+K. Jesse, T. Ahmed, P. T. Devanbu, and E. Morgan (2023)
+
+Large language models and simple, stupid bugs.
+
+In 2023 IEEE/ACM 20th International Conference on Mining Software Repositories (MSR),
+
+pp. 563–575.
+
+External Links: Document,
+Link
+
+Cited by: §I.
+
+[6]
+J. Liu, C. S. Xia, Y. Wang, and L. Zhang (2023)
+
+Is your code generated by ChatGPT really correct? rigorous evaluation of large language models for code generation.
+
+In Advances in Neural Information Processing Systems,
+
+Vol. 36, pp. 21558–21572.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§VII-A.
+
+[7]
+A. Malinin and M. Gales (2021)
+
+Uncertainty estimation in autoregressive structured prediction.
+
+In International Conference on Learning Representations,
+
+External Links: Link
+
+Cited by: §I,
+§II-A,
+§II-A,
+TABLE II,
+§V.
+
+[8]
+O. Shorinwa, Z. Mei, J. Lidard, A. Z. Ren, and A. Majumdar (2025)
+
+A survey on uncertainty quantification of large language models: taxonomy, open research challenges, and future directions.
+
+ACM Computing Surveys 58 (3), pp. 1–38.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§II-A,
+§V.
+
+[9]
+R. Vashurin, E. Fadeeva, A. Vazhentsev, L. Rvanova, D. Vasilev, A. Tsvigun, S. Petrakov, R. Xing, A. Sadallah, K. Grishchenkov, A. Panchenko, T. Baldwin, P. Nakov, M. Panov, and A. Shelmanov (2025)
+
+Benchmarking uncertainty quantification methods for large language models with LM-polygraph.
+
+Transactions of the Association for Computational Linguistics 13, pp. 220–248.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§V.
+
+[10]
+C. Spiess, D. Gros, K. S. Pai, M. Pradel, M. R. I. Rabin, A. Alipour, S. Jha, P. Devanbu, and T. Ahmed (2025)
+
+Calibration and correctness of language models for code.
+
+In 2025 IEEE/ACM 47th International Conference on Software Engineering (ICSE),
+
+pp. 540–552.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§II-A,
+TABLE II,
+TABLE II,
+TABLE II,
+TABLE II,
+TABLE II,
+§V.
+
+[11]
+K. He, M. Liu, C. Wang, Z. Li, Y. Wang, X. Peng, and Z. Zheng (2026)
+
+AdaDec: a uncertainty-guided lookahead decoding framework for LLM-based code generation.
+
+Proceedings of the ACM on Software Engineering 3 (FSE), pp. 3047–3069.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§V.
+
+[12]
+J. Duan, H. Cheng, S. Wang, A. Zavalny, C. Wang, R. Xu, B. Kailkhura, and K. Xu (2024)
+
+Shifting attention to relevance: towards the predictive uncertainty quantification of free-form large language models.
+
+In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+
+pp. 5050–5063.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§V.
+
+[13]
+Y. F. Bakman, D. N. Yaldiz, B. Buyukates, C. Tao, D. Dimitriadis, and S. Avestimehr (2024)
+
+MARS: meaning-aware response scoring for uncertainty estimation in generative LLMs.
+
+In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers),
+
+pp. 7752–7767.
+
+External Links: Document,
+Link
+
+Cited by: §I,
+§V.
+
+[14]
+Y. Shi, C. Zhang, Y. Li, H. Wang, Y. Chen, N. Collier, and X. Gu (2026)
+
+Code is more than text: uncertainty estimation for code generation.
+
+External Links: 2606.09577,
+Link
+
+Cited by: §I,
+§II-A,
+TABLE II,
+TABLE II,
+§IV-C2,
+TABLE IV,
+TABLE IX,
+§V.
+
+[15]
+J. Zhang, X. Wang, H. Zhang, H. Sun, K. Wang, and X. Liu (2019)
+
+A novel neural source code representation based on abstract syntax tree.
+
+In 2019 IEEE/ACM 41st International Conference on Software Engineering (ICSE),
+
+pp. 783–794.
+
+External Links: Document,
+Link
+
+Cited by: §I.
+
+[16]
+U. Alon, M. Zilberstein, O. Levy, and E. Yahav (2019)
+
+Code2vec: learning distributed representations of code.
+
+Proceedings of the ACM on Programming Languages 3 (POPL), pp. 1–29.
+
+External Links: Document,
+Link
+
+Cited by: §I.
+
+[17]
+OpenAI (2024)
+
+Introducing SWE-bench verified.
+
+Note: https://openai.com/index/introducing-swe-bench-verified/
+
+Cited by: item 4,
+§III-B.
+
+[18]
+C. E. Shannon (1948)
+
+A mathematical theory of communication.
+
+Bell System Technical Journal 27 (3), pp. 379–423.
+
+External Links: Document,
+Link
+
+Cited by: §II-A,
+TABLE II.
+
+[19]
+Python Software Foundation (2026)
+
+The Python language reference: lexical analysis.
+
+Note: Python 3 DocumentationAccessed 2026
+
+External Links: Link
+
+Cited by: §II-B.
+
+[20]
+Python Software Foundation (2026)
+
+Ast — abstract syntax trees.
+
+Note: Python 3 DocumentationAccessed 2026
+
+External Links: Link
+
+Cited by: §II-C.
+
+[21]
+M. Abdin, S. Agarwal, A. Awadallah, V. Balachandran, H. Behl, L. Chen, G. de Rosa, S. Gunasekar, M. Javaheripi, N. Joshi, P. Kauffmann, Y. Lara, C. C. T. Mendes, A. Mitra, B. Nushi, D. Papailiopoulos, O. Saarikivi, S. Shah, V. Shrivastava, V. Vineet, Y. Wu, S. Yousefi, and G. Zheng (2025)
+
+Phi-4-reasoning technical report.
+
+External Links: 2504.21318,
+Link
+
+Cited by: §III-A,
+TABLE III.
+
+[22]
+OpenAI (2025)
+
+gpt-oss-120b & gpt-oss-20b model card.
+
+External Links: 2508.10925,
+Link
+
+Cited by: TABLE III.
+
+[23]
+A. Rastogi, A. Yang, A. Q. Jiang, A. H. Liu, A. Sablayrolles, A. Héliou, A. Martin, A. Agarwal, A. Ehrenberg, A. Lo, A. Roux, A. Darcet, A. Mensch, B. Bout, B. Rozière, B. De Monicault, C. Bamford, C. Wallenwein, C. Renaudin, C. Lanfranchi, C. Denoix, C. Barreau, D. D. D. Mizelle, D. de las Casas, E. Chane-Sane, E. Fugier, E. B. Hanna, G. Berrada, G. Delerce, G. Guinet, G. Novikov, G. Neubig, G. Lample, G. Martin, H. Jaju, J. Ludziejewski, J. Rute, J. Delignon, J. Chabran, J. Studnia, J. Barmentlo, J. Amar, J. S. Roberts, J. Denize, K. Saxena, K. Yadav, K. Khandelwal, K. R. Chandu, K. Jain, L. R. Lavaud, L. Blier, L. Zhao, L. Martin, L. Saulnier, L. Gao, M. Pellat, M. Guillaumin, M. Felardos, M. Dinot, M. Darrin, M. Augustin, M. Seznec, N. Gupta, N. Raghuraman, O. Duchenne, P. Wang, P. von Platen, P. Saffer, P. Jacob, P. Wambergue, P. Kurylowicz, P. Chagniot, P. Stock, P. Agrawal, R. Delacourt, R. Soletskyi, R. Sauvestre, S. Vaze, S. Gandhi, S. Subramanian, S. Dalal, S. Gandhi, S. Ghosh, S. Mishra, S. Aithal, S. Antoniak, T. Le Scao, T. Lavril, T. Schueller, T. Foubert, T. Robert, T. Wang, T. Lacroix, T. Bewley, V. Nemychnikova, V. Paltz, V. Richard, W. Li, W. Marshall, X. Wang, X. Zhang, Y. Wan, and Y. Tang (2025)
+
+Devstral: fine-tuning language models for coding agent applications.
+
+External Links: 2509.25193,
+Link
+
+Cited by: TABLE III.
+
+[24]
+A. Yang, A. Li, B. Yang, B. Zhang, B. Hui, B. Zheng, B. Yu, C. Gao, C. Huang, C. Lv, C. Zheng, D. Liu, F. Zhou, F. Huang, F. Hu, H. Ge, H. Wei, H. Lin, J. Tang, J. Yang, J. Tu, J. Zhang, J. Yang, J. Yang, J. Zhou, J. Zhou, J. Lin, K. Dang, K. Bao, K. Yang, L. Yu, L. Deng, M. Li, M. Xue, M. Li, P. Zhang, P. Wang, Q. Zhu, R. Men, R. Gao, S. Liu, S. Luo, T. Li, T. Tang, W. Yin, X. Ren, X. Wang, X. Zhang, X. Ren, Y. Fan, Y. Su, Y. Zhang, Y. Zhang, Y. Wan, Y. Liu, Z. Wang, Z. Cui, Z. Zhang, Z. Zhou, and Z. Qiu (2025)
+
+Qwen3 technical report.
+
+External Links: 2505.09388,
+Link
+
+Cited by: TABLE III.
+
+[25]
+IBM Granite Team (2026)
+
+Granite 4.2 30B model card.
+
+Note: https://huggingface.co/ibm-granite/granite-4.2-30b
+
+Cited by: TABLE III.
+
+[26]
+NVIDIA (2026)
+
+Nemotron 3.5 Super and Lightning: open, efficient mixture-of-experts hybrid Mamba-Transformer models for agentic AI.
+
+External Links: 2610.38095,
+Link
+
+Cited by: TABLE III.
+
+[27]
+W. Kwon, Z. Li, S. Zhuang, Y. Sheng, L. Zheng, C. H. Yu, J. Gonzalez, H. Zhang, and I. Stoica (2023)
+
+Efficient memory management for large language model serving with PagedAttention.
+
+In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP),
+
+pp. 611–626.
+
+External Links: Document
+
+Cited by: §III-A.
+
+[28]
+T. Y. Zhuo, M. C. Vu, J. Chim, H. Hu, W. Yu, R. Widyasari, I. N. B. Yusuf, H. Zhan, J. He, I. Paul, S. Brunner, C. Gong, T. Hoang, A. Zebaze, X. Hong, W. Li, J. Kaddour, M. Xu, Z. Zhang, P. Yadav, N. Jain, A. Gu, Z. Cheng, J. Liu, Q. Liu, Z. Wang, B. Hui, N. Muennighoff, D. Lo, D. Fried, X. Du, H. de Vries, and L. von Werra (2025)
+
+BigCodeBench: benchmarking code generation with diverse function calls and complex instructions.
+
+In International Conference on Learning Representations,
+
+Vol. 2025, pp. 66602–66656.
+
+External Links: Link
+
+Cited by: §III-B.
+
+[29]
+Y. Li, D. Choi, J. Chung, N. Kushman, J. Schrittwieser, R. Leblond, T. Eccles, J. Keeling, F. Gimeno, A. Dal Lago, T. Hubert, P. Choy, C. de Masson d’Autume, I. Babuschkin, X. Chen, P. Huang, J. Welbl, S. Gowal, A. Cherepanov, J. Molloy, D. J. Mankowitz, E. Sutherland Robson, P. Kohli, N. de Freitas, K. Kavukcuoglu, and O. Vinyals (2022)
+
+Competition-level code generation with AlphaCode.
+
+Science 378 (6624), pp. 1092–1097.
+
+External Links: Document,
+Link
+
+Cited by: §III-B.
+
+[30]
+Y. Xia, W. Shen, Y. Wang, J. K. Liu, H. Sun, S. Wu, J. Hu, and X. Xu (2025)
+
+LeetCodeDataset: a temporal dataset for robust evaluation and efficient training of code LLMs.
+
+External Links: 2504.14655,
+Link
+
+Cited by: §III-B.
+
+[31]
+G. Orlanski, D. Roy, A. Yun, C. Shin, A. Gu, A. Ge, D. Adila, N. Roberts, F. Sala, and A. Albarghouthi (2026)
+
+SlopCodeBench: benchmarking how coding agents degrade over long-horizon iterative tasks.
+
+External Links: 2603.24755,
+Link
+
+Cited by: §III-B,
+§IV-D2.
+
+[32]
+J. A. Hanley and B. J. McNeil (1982)
+
+The meaning and use of the area under a receiver operating characteristic (ROC) curve.
+
+Radiology 143 (1), pp. 29–36.
+
+External Links: Document,
+Link
+
+Cited by: §III-C.
+
+[33]
+T. Fawcett (2006)
+
+An introduction to ROC analysis.
+
+Pattern Recognition Letters 27 (8), pp. 861–874.
+
+External Links: Document,
+Link
+
+Cited by: §III-C.
+
+[34]
+B. L. Welch (1947)
+
+The generalization of ‘Student’s’ problem when several different population variances are involved.
+
+Biometrika 34 (1–2), pp. 28–35.
+
+External Links: Document,
+Link
+
+Cited by: §III-C.
+
+[35]
+Y. Benjamini and Y. Hochberg (1995)
+
+Controlling the false discovery rate: a practical and powerful approach to multiple testing.
+
+Journal of the Royal Statistical Society Series B: Statistical Methodology 57 (1), pp. 289–300.
+
+External Links: Document,
+Link
+
+Cited by: §III-C.
+
+[36]
+B. Efron and R. J. Tibshirani (1993)
+
+An introduction to the bootstrap.
+
+Chapman and Hall/CRC.
+
+External Links: Document,
+Link
+
+Cited by: §III-C.
+
+[37]
+C. A. Field and A. H. Welsh (2007)
+
+Bootstrapping clustered data.
+
+Journal of the Royal Statistical Society Series B: Statistical Methodology 69 (3), pp. 369–390.
+
+External Links: Document,
+Link
+
+Cited by: §III-C.
+
+[38]
+W. J. Dixon and A. M. Mood (1946)
+
+The statistical sign test.
+
+Journal of the American Statistical Association 41 (236), pp. 557–566.
+
+External Links: Document
+
+Cited by: §IV-A2.
+
+[39]
+J. Cohen (1988)
+
+Statistical power analysis for the behavioral sciences.
+
+2nd edition, Lawrence Erlbaum Associates.
+
+External Links: Document,
+Link
+
+Cited by: §IV-B2.
+
+[40]
+F. Pedregosa, G. Varoquaux, A. Gramfort, V. Michel, B. Thirion, O. Grisel, M. Blondel, P. Prettenhofer, R. Weiss, V. Dubourg, J. Vanderplas, A. Passos, D. Cournapeau, M. Brucher, M. Perrot, and É. Duchesnay (2011)
+
+Scikit-learn: machine learning in Python.
+
+Journal of Machine Learning Research 12 (85), pp. 2825–2830.
+
+External Links: Link
+
+Cited by: §IV-C2.
+
+[41]
+L. Breiman (2001)
+
+Random forests.
+
+Machine Learning 45 (1), pp. 5–32.
+
+External Links: Document,
+Link
+
+Cited by: §IV-C2.
+
+[42]
+GLM-5 Team (2026)
+
+GLM-5: from vibe coding to agentic engineering.
+
+External Links: 2602.15763,
+Link
+
+Cited by: §IV-D2.
+
+[43]
+SWE-agent Team (2025)
+
+Mini-swe-agent.
+
+Note: https://github.com/SWE-agent/mini-swe-agent
+
+Cited by: §IV-D2.
+
+[44]
+M. Zechner (2026)
+
+Pi coding agent (pi-coding-agent).
+
+External Links: Link
+
+Cited by: §IV-D2.
+
+[45]
+C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger (2017)
+
+On calibration of modern neural networks.
+
+In Proceedings of the 34th International Conference on Machine Learning,
+
+Proceedings of Machine Learning Research, Vol. 70, pp. 1321–1330.
+
+External Links: Link
+
+Cited by: §V.
+
+[46]
+E. Fadeeva, R. Vashurin, A. Tsvigun, A. Vazhentsev, S. Petrakov, K. Fedyanin, D. Vasilev, E. Goncharova, A. Panchenko, M. Panov, T. Baldwin, and A. Shelmanov (2023)
+
+LM-polygraph: uncertainty estimation for language models.
+
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing: System Demonstrations,
+
+pp. 446–461.
+
+External Links: Document,
+Link
+
+Cited by: §V.
+
+[47]
+K. Tian, E. Mitchell, A. Zhou, A. Sharma, R. Rafailov, H. Yao, C. Finn, and C. Manning (2023)
+
+Just ask for calibration: strategies for eliciting calibrated confidence scores from language models fine-tuned with human feedback.
+
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing,
+
+pp. 5433–5442.
+
+External Links: Document,
+Link
+
+Cited by: §V.
+
+[48]
+M. Xiong, Z. Hu, X. Lu, Y. Li, J. Fu, J. He, and B. Hooi (2024)
+
+Can LLMs express their uncertainty? an empirical evaluation of confidence elicitation in LLMs.
+
+In The Twelfth International Conference on Learning Representations,
+
+External Links: Link
+
+Cited by: §V.
+
+[49]
+L. Kuhn, Y. Gal, and S. Farquhar (2023)
+
+Semantic uncertainty: linguistic invariances for uncertainty estimation in natural language generation.
+
+In The Eleventh International Conference on Learning Representations,
+
+External Links: Link
+
+Cited by: §V.
+
+[50]
+S. Farquhar, J. Kossen, L. Kuhn, and Y. Gal (2024)
+
+Detecting hallucinations in large language models using semantic entropy.
+
+Nature 630 (8017), pp. 625–630.
+
+External Links: Document,
+Link
+
+Cited by: §V.
+
+[51]
+P. Manakul, A. Liusie, and M. Gales (2023)
+
+SelfCheckGPT: zero-resource black-box hallucination detection for generative large language models.
+
+In Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing,
+
+pp. 9004–9017.
+
+External Links: Document,
+Link
+
+Cited by: §V.
+
+[52]
+Z. Lin, S. Trivedi, and J. Sun (2024)
+
+Generating with confidence: uncertainty quantification for black-box large language models.
+
+Transactions on Machine Learning Research.
+
+External Links: ISSN 2835-8856,
+Link
+
+Cited by: §V.
+
+[53]
+F. Shi, D. Fried, M. Ghazvininejad, L. Zettlemoyer, and S. I. Wang (2022)
+
+Natural language to code translation with execution.
+
+In Proceedings of the 2022 Conference on Empirical Methods in Natural Language Processing,
+
+pp. 3533–3546.
+
+External Links: Document,
+Link
+
+Cited by: §V.
+
+[54]
+B. Chen, F. Zhang, A. Nguyen, D. Zan, Z. Lin, J. Lou, and W. Chen (2023)
+
+CodeT: code generation with generated tests.
+
+In The Eleventh International Conference on Learning Representations,
+
+External Links: Link
+
+Cited by: §V.
+
+[55]
+H. Hasson and R. Guo (2026)
+
+Node-level uncertainty estimation in LLM-generated SQL.
+
+In Proceedings of the Fifteenth Language Resources and Evaluation Conference,
+
+pp. 2145–2153.
+
+External Links: Document,
+Link
+
+Cited by: §V.
+
+[56]
+L. Chen, M. Zaharia, and J. Zou (2024)
+
+FrugalGPT: how to use large language models while reducing cost and improving performance.
+
+Transactions on Machine Learning Research.
+
+External Links: ISSN 2835-8856,
+Link
+
+Cited by: §V.
+
+[57]
+D. Ding, A. Mallick, C. Wang, R. Sim, S. Mukherjee, V. Rühle, L. Lakshmanan, and A. H. Awadallah (2024)
+
+Hybrid LLM: cost-efficient and quality-aware query routing.
+
+In International Conference on Learning Representations,
+
+Vol. 2024, pp. 41348–41366.
+
+External Links: Link
+
+Cited by: §V.
+
+[58]
+I. Ong, A. Almahairi, V. Wu, W. Chiang, T. Wu, J. E. Gonzalez, M. W. Kadous, and I. Stoica (2025)
+
+RouteLLM: learning to route LLMs from preference data.
+
+In International Conference on Learning Representations,
+
+Vol. 2025, pp. 34433–34448.
+
+External Links: Link
+
+Cited by: §V.
+
+Experimental support, please
+view the build logs
+for errors. Generated by
+
+L
+A
+T
+E
+
+xml
+
+.
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+
+We gratefully acknowledge support from our major funders,
+member institutions, ,
+and all contributors.
+
+About ·
+Help ·
+Contact ·
+Subscribe ·
+Copyright ·
+Privacy ·
+Accessibility ·
+Operational Status (opens in new tab)

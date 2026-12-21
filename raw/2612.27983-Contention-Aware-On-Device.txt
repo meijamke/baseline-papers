@@ -1,0 +1,3937 @@
+Skip to main content
+
+Report GitHub Issue
+
+×
+
+Title:
+
+Content selection saved. Describe the issue below:
+
+Description:
+
+Submit without GitHub
+Submit in GitHub
+
+Why HTML?
+
+Report Issue
+
+Back to Abstract
+
+Download PDF
+
+Contents
+
+Reading mode
+
+Colour theme
+
+Abstract
+
+1 Introduction
+
+2 Background and Motivation
+
+2.1 Fluctuating Multi-Dimensional Resource Contention on Embedded SoCs
+
+2.2 No Single KV Cache Policy Fits All Workloads
+
+2.3 Some Requests Should Not Be Compressed
+
+3 QCF for Runtime KV Cache Policy Selection
+
+3.1 The Necessity of Dynamic KV Cache Adaptation
+
+3.2 QCF Algorithms
+
+4 System Design of ARGUS
+
+4.1 Narrow IPC Contract
+
+4.2 Externalized Control Logic (Lua Policy)
+
+5 Evaluation
+
+5.1 Experimental Setup
+
+5.2 QCF Selection Accuracy
+
+5.3 QCF Selection Cost
+
+5.4 Gating Compression with QCF
+
+5.5 End-to-End Performance
+
+5.6 End-to-End Accuracy from Device Traces
+
+5.7 Ablation
+
+5.8 Cross-Platform Deployment
+
+6 Related Work
+
+7 Future work
+
+8 Conclusion
+
+References
+
+A Related Work (Detailed)
+
+B QCF Scoring, Selection, and Gating Algorithm
+
+C Decode Speed of the Two Engines
+
+D Experimental Specifications
+
+E BFCL Accuracy on the S25
+
+F Accuracy at Larger KV Cache Budgets
+
+G Manager Policy for the S25
+
+H Porting llama.cpp as an Engine
+
+License: CC BY 4.0
+
+arXiv:2612.27983v1 [cs.AI] 17 Dec 2026
+
+marginparsep has been altered.
+
+topmargin has been altered.
+
+marginparwidth has been altered.
+
+marginparpush has been altered.
+
+The page layout violates the ICML style.
+
+Please do not change the page layout, or include packages like geometry,
+savetrees, or fullpage, which change it for you.
+
+We’re not able to reliably undo arbitrary changes to the style. Please remove
+the offending package(s), or layout-changing commands and try again.
+
+ 
+
+Contention-Aware On-Device LLM Inference with Quality-Predicted KV Cache Compression
+
+ 
+
+Minyoung Go 1 
+Taehyeong Park 1 
+MinJae Suh 1 
+Soeun Uhm 1 
+Jinkyu Lee 1 
+Yongjun Park 1 
+
+††footnotetext: 1Yonsei University, Seoul, Republic of Korea. Correspondence to: Yongjun Park.
+
+Abstract
+
+Smartphones, laptops, and embedded GPUs run LLM inference alongside other applications, including games, cameras, and computer vision pipelines, all of which compete for compute, memory, and thermal headroom. On a Galaxy S25 running Qwen2.5-1.5B with a commercial 3D game, the game’s frame rate drops from 90 FPS to as low as 28 FPS, while LLM decode latency increases by 3.5 \times . Under severe memory pressure, the OS often terminates one of the processes. Existing LLM inference engines (e.g., llama.cpp) rely on fixed policies and are unaware of co-runners. To address this challenge, we present a general-purpose runtime framework that dynamically adjusts the LLM’s GPU and KV cache usage to mitigate this contention. To prevent context-dependent quality degradation, our framework dynamically selects a compression policy using a Quality Cost Function (QCF) that predicts the quality retained at runtime. It further employs QCF gating to refuse compression when severe quality loss is predicted even with the best policy. On the same Galaxy S25 setup running the 3D game alongside LLM inference, our framework maintains the game frame rate at 95.6% or more of its standalone level, whereas llama.cpp allows it to drop to 41.9% at an 8K context. Furthermore, under memory pressure scenarios where the OS would otherwise terminate a running process, our framework prevents such out-of-memory (OOM) terminations. With an overhead of at most 0.5% of decode time, QCF retains at least 91% of the best policy’s accuracy across all evaluated models and benchmarks, whereas a static policy retains as little as 3% in the worst case. QCF gating with a threshold of 0.20 refuses compression for 26% of requests (83% on BFCL) and further improves accuracy by 12.1 pp on average (48.1 pp on BFCL).
+
+1 Introduction
+
+Large language models (LLMs) have increasingly been deployed on local devices Yin et al. (2025); Xue et al. (2024); Xu et al. (2025); Chen et al. (2025), driven by the latency, privacy, and cost advantages of on-device inference. With the rapid emergence of local LLM agents Mei et al. (2025); Wen et al. (2024), co-executing a background LLM engine alongside resource-intensive co-runners, such as games or computer vision pipelines, is becoming a prevalent workload scenario. However, unlike server platforms, concurrent applications on a single System-on-Chip (SoC) must share tightly constrained resources, including compute cores and memory bandwidth. These constraints make severe resource contention unavoidable Jiang et al. (2025); Chen et al. (2025). Consequently, while users expect on-device LLM assistants to remain highly responsive during co-execution, existing inference engines lack contention-aware resource orchestration and often fail to guarantee Quality of Service (QoS).
+
+Figure 1: Game FPS and LLM TBT when Qwen2.5-1.5B runs with a 3D game (PUBG) on the Galaxy S25.
+
+Figure 2: Outputs of each KV cache compression policy on three records with Qwen2.5-1.5B at 25% KV.
+
+Resource contention on local platforms during co-execution degrades co-runner QoS and increases LLM inference latency. Figure 1 quantifies this contention when running a 1.5B-parameter LLM alongside a commercial 3D game on a Samsung Galaxy S25. Without explicit resource orchestration, the game’s frame rate drops by 69% from a pre-LLM average of 90 FPS down to 28 FPS, while LLM decode latency surges 3.5 \times from 107 ms/token to 373 ms/token. Reducing the LLM’s GPU occupancy can protect the co-runner’s frame rate, but it slows down LLM decoding. KV cache compression can offset this slowdown by reducing the attention computation and memory footprint. However, an inappropriately chosen compression policy can severely compromise LLM inference quality (Figure 2).
+
+The best compression policy differs across workloads. Figure 2 illustrates this on the same Qwen2.5-1.5B model. On a RULER key retrieval record, H2O loses two digits of the 7-digit key, while the other three policies reproduce it exactly. Conversely, on a LongBench multi-document QA record, only H2O answers correctly. This is not an isolated observation. On MBPP, H2O achieves the highest accuracy in five of the six models, whereas on RULER, records where only H2O fails outnumber those where only H2O succeeds. Therefore, relying on a fixed compression policy inevitably leads to severe quality degradation on certain workloads. Moreover, on some workloads, all four compression policies fail, as exemplified by BFCL in Figure 2(c). Unconditional compression cannot avoid the resulting quality collapse.
+
+Existing on-device LLM serving frameworks, such as llama.cpp Gerganov (2023) and ExecuTorch Meta AI and PyTorch Contributors (2023), assume stable inference environments without resource contention. Therefore, they lack contention-aware adaptive resource control, leading to excessive system-level resource pressure. This pressure often triggers the Linux Out-Of-Memory (OOM) Killer Gorman (2004) or the Android Low Memory Killer Daemon (LMKD) Android Open Source Project (2026), which heuristically selects and terminates a running process.
+
+Even recent studies on co-execution fail to address these challenges. While HeteroInfer Chen et al. (2025) reduces FPS drops and latency by partitioning inference across the GPU and NPU, it overlooks contention management in dynamic environments, especially with long contexts. Sereno Xin et al. (2026) preempts drafting and throttles verification in speculative decoding to ease memory bandwidth contention from an LLM on the NPU. However, it relies on an NPU and a draft model that occupies extra memory. Furthermore, on-device platforms vary in their accelerator configurations, OS memory managers (e.g., Android LMKD and the Linux OOM Killer), usage scenarios, and QoS targets. Thus, methods tied to specific hardware or scenarios are hard to port to other platforms.
+
+Therefore, an effective co-execution framework must jointly account for compute and memory constraints. It must also predict the impact of each action to adaptively select the optimal strategy. To this end, it must satisfy four key requirements: (R1) The framework must dynamically determine the optimal KV cache management policy according to fluctuating runtime contexts. (R2) It must also be able to refuse compression on requests where no policy can maintain quality. (R3) This selection must operate with minimal overhead to avoid imposing additional load on an already contested device. (R4) The framework must apply KV cache management policies independently of any specific platform and be easily portable across diverse platforms.
+
+This paper presents ARGUS, which preserves background LLM inference quality even under severe resource contention, while safeguarding co-runner QoS. Evaluated on a flagship smartphone under an 8K context, ARGUS restores the foreground 3D game’s frame rate from 37.5 FPS in llama.cpp to 89.1 FPS, while decoding faster than llama.cpp (0.56 \times llama.cpp’s TBT) without OOM. Across all evaluated models and benchmarks, whereas static policies fall to as little as 3% of the best policy’s accuracy in the worst case, QCF maintains at least 91% even in its worst case.
+
+This paper makes the following key contributions:
+
+C1.
+
+We propose the Quality Cost Function (QCF), a training-free runtime metric that predicts the quality loss of diverse KV cache compression policies.
+
+C2.
+
+We introduce QCF gating, which refuses compression when severe quality loss is predicted even under the best policy, thereby preventing quality collapse on requests sensitive to compression.
+
+C3.
+
+We design a lightweight QCF using frozen propagation on attention layers and low-rank SVD for W_{o} , minimizing overhead while preserving accuracy.
+
+C4.
+
+We decouple resource management from inference execution through a narrow Manager–Engine IPC contract, enabling seamless integration into diverse platforms.
+
+2 Background and Motivation
+
+Figure 3: Decode TBT split into KV-bound, Weight-bound, and Others for (a) S25 + Qwen2.5-1.5B and (b) Jetson AGX Xavier + Llama-3.1-8B across co-runners and contexts.
+
+2.1 Fluctuating Multi-Dimensional Resource Contention on Embedded SoCs
+
+The execution dynamics of background LLM inference on embedded SoCs differ fundamentally from those in server environments. Since system resources cannot be dedicated solely to the LLM, its decode loop must share compute units with the foreground graphics pipeline at runtime. Furthermore, as all processing clusters share a Unified Memory Architecture (UMA), any DRAM footprint occupied by the LLM engine (model weights and the KV cache) is directly allocated from the memory pool available for the co-runner’s working set. In addition, because the CPU, GPU, and memory controllers share a single thermal envelope, thermal throttling triggered by overload in any one of them can reduce the operating frequencies of the other components as well Linux Kernel Organization (2024); Lin et al. (2023), making the contention harder to predict.
+
+During background LLM inference, users rarely remain idle. Instead, they actively run multiple applications with diverse resource pressures. For instance, a 3D game imposes severe compute and thermal pressure via continuous GPU rendering, whereas a camera recording session primarily strains memory capacity through large video buffers and bursty encoding tasks. Moreover, even a single co-runner exhibits phase-dependent resource demands. A 3D game constantly transitions between idle lobby screens and intense combat sequences, causing severe fluctuations in GPU utilization, memory footprint, and temperature.
+
+Furthermore, the LLM workload itself is highly dynamic even within a single inference request. During autoregressive decoding, the KV cache grows monotonically with each generated token. Since every decode step must reference all resident KV entries, the computational cost of the attention mechanism scales proportionally with cache occupancy. Across different requests, varying prompt and response lengths further shift the performance bottleneck, dynamically altering which operator dominates the per-step execution cost. Consequently, a static control loop calibrated for a single operating point yields suboptimal resource allocation decisions as the request progresses.
+
+Figure 3 empirically demonstrates this transition. As context length increases under a fixed model and prompt, decode TBT transitions from weight-bound to KV-bound on both (a) S25 and (b) Jetson AGX Xavier. While varying the co-runner substantially alters the absolute TBT, the direction of this transition remains identical. Therefore, in long-context regimes where resource pressure intensifies, reducing the KV cache simultaneously relieves both UMA memory occupancy and attention GEMV compute load.
+
+Figure 4: Comparison of KV cache compression policies under a 25% budget (25% and 50% for BFCL).
+
+Figure 5: Overview of the QCF scoring pipeline.
+
+2.2 No Single KV Cache Policy Fits All Workloads
+
+However, reducing the KV cache typically incurs inference quality degradation. While numerous KV cache compression policies exist, our empirical measurements confirm that no single policy consistently guarantees optimal inference quality. The quality of a KV cache compression policy varies across workloads for the same model, and across models for the same workload. This imposes a practical constraint on general-purpose system designs, making it difficult to manage resources with a single KV cache compression policy while preserving inference quality.
+
+As Figure 4 illustrates, no fixed policy choice can be optimal across all workloads. All four policies fall at least 10 pp below the best policy on at least one workload. Specifically, H2O degrades substantially on RULER, a synthetic retrieval benchmark, whereas SnapKV and AdaKV suffer severe drops on BFCL, which evaluates tool calls. PyramidKV collapses on MBPP, which evaluates code generation, falling up to 34 pp below the best policy, and the best policy itself diverges between H2O and SnapKV depending on the model. Conversely, on LongBench, a collection of document understanding tasks, the accuracy gap between policies remains within 2 pp.
+
+Moreover, the runtime does not know the type of each request it receives, so the policy cannot be set per type in advance. Therefore, a system must be able to dynamically select the best KV cache compression policy to apply for each request whenever resource pressure arises.
+
+2.3 Some Requests Should Not Be Compressed
+
+In Figure 4, BFCL is particularly vulnerable to KV cache compression. At a 25% budget, even the best policy falls 42–61 pp below no compression, and doubling the budget to 50% still leaves a 20–32 pp gap. On this workload, none of the four policies can preserve inference quality. Therefore, beyond selecting which policy to apply, a system must also be able to decide whether to compress at all.
+
+3 QCF for Runtime KV Cache Policy Selection
+
+3.1 The Necessity of Dynamic KV Cache Adaptation
+
+As shown in the previous section, because no single policy consistently dominates across all models and workloads, the runtime must dynamically select the optimal policy for each request. This dynamic selection raises two key challenges. First, the quality cost of each policy must be quantified rapidly enough to avoid incurring additional inference latency. Second, a quality ranking must be established across a heterogeneous pool of KV cache policies. For instance, while H2O and SnapKV operate along the token axis, PyramidKV operates along the layer axis, and AdaKV performs eviction along the attention head axis. QCF must be able to compare compression policies operating along such disparate axes using a single score.
+
+Prior work primarily evaluates the quality of KV cache compression in terms of task accuracy. While this approach is useful for offline evaluation on benchmarks with known ground truth, accuracy itself cannot be evaluated on arbitrary inputs at runtime. Therefore, runtime evaluation must rely on proxy metrics that approximate accuracy, such as Negative Log-Likelihood (NLL) and Kullback-Leibler Divergence (KLD). However, these metrics require an additional forward pass for each policy. On devices already suffering from resource contention, this introduces further contention or substantially inflates TBT. Thus, the system needs a metric that quickly predicts quality loss rankings without a full forward pass for each policy. To this end, we propose the Quality Cost Function (QCF) to quantitatively predict the quality drop of KV cache compression policies under diverse scenarios.
+
+3.2 QCF Algorithms
+
+Figure 5 illustrates how ARGUS scores the pool of candidate policies at a decision point. The key idea is to reuse intermediate states already computed by the Engine. A model consists of L layers with hidden dimension d and head dimension d_{h} , maintaining a KV cache of length S at the decision point. When the Manager requests resource relief after the Engine processes T tokens, each layer \ell retains the KV cache along with two intermediate tensors: the RoPE-applied query rows \mathbf{Q}_{\ell}\in\mathbb{R}^{N\times d} for the latest N positions T{-}N,\dots,T{-}1 , and the forward attention output \mathbf{X}_{\ell}\in\mathbb{R}^{N\times d} (immediately preceding the output projection \mathbf{W}_{o} ). ARGUS keeps these two tensors as the attention input cache and the baseline output cache, respectively. This requires storing only 2Nd additional values per layer without any extra computation.
+
+The frozen propagation in Figure 5 measures the perturbation in each layer’s attention output caused by each KV cache compression policy. For a candidate policy c , ARGUS applies c to the KV cache to obtain [\tilde{\mathbf{K}}^{(c)}_{\ell},\tilde{\mathbf{V}}^{(c)}_{\ell}] , and recomputes attention only for the N rows:
+
+\tilde{\mathbf{X}}^{(c)}_{\ell}\;=\;\mathrm{softmax}\!\Bigl(\tfrac{\mathbf{Q}_{\ell}\,\tilde{\mathbf{K}}^{(c)\top}_{\ell}}{\sqrt{d_{h}}}+\mathbf{M}^{(c)}_{\ell}\Bigr)\,\tilde{\mathbf{V}}^{(c)}_{\ell},
+
+(1)
+
+where attention is computed per head (including GQA groups) and concatenated, and the causal mask \mathbf{M}^{(c)}_{\ell} ensures that row t attends only to retained tokens at or before its position. To freeze propagation, query rows are directly reused from the baseline rather than regenerated through perturbed preceding layers, and the FFN and LM head are not executed. Consequently, this recomputation merely executes the attention operator of each layer once over the N rows, without running additional model forward passes or waiting for future tokens.
+
+The matrix multiplication with \mathbf{W}_{o} following Eq. (1) incurs an O(Nd^{2}) cost, and since this is a fixed overhead independent of cache length, its computational cost exceeds even the O(NSd) attention term in short contexts. To reduce this computational overhead while minimizing approximation loss, ARGUS replaces \mathbf{W}_{o} in the scoring operator with a rank- r truncated SVD, \mathbf{W}_{o}\approx\mathbf{U}_{r}\boldsymbol{\Sigma}_{r}\mathbf{V}_{r}^{\top} ( r=d/256 ), and applies the low-rank factors in sequence to lower the projection cost to O(Ndr) . These factors are computed online once per model and cached, requiring no separate offline preparation and incurring no recurring overhead after the initial run. Applying this truncation identically to both the baseline output and all candidate policies ensures that output perturbations are evaluated on a consistent basis:
+
+\mathbf{O}_{\ell}=\mathbf{X}_{\ell}\mathbf{W}_{o}^{\top}\approx\mathbf{X}_{\ell}\mathbf{V}_{r}\boldsymbol{\Sigma}_{r}\mathbf{U}_{r}^{\top},\qquad\tilde{\mathbf{O}}^{(c)}_{\ell}=\tilde{\mathbf{X}}^{(c)}_{\ell}\mathbf{V}_{r}\boldsymbol{\Sigma}_{r}\mathbf{U}_{r}^{\top}.
+
+(2)
+
+The readout step measures the perturbation as a relative \ell_{2} change with respect to the baseline output. Specifically, for each layer \ell and row t , the relative error is computed as:
+
+d^{(c)}_{\ell,t}\;=\;\frac{\bigl\|\tilde{\mathbf{O}}^{(c)}_{\ell,t}-\mathbf{O}_{\ell,t}\bigr\|_{2}}{\bigl\|\mathbf{O}_{\ell,t}\bigr\|_{2}},
+
+(3)
+
+which is evaluated over the entire d -dimensional residual-stream contribution rather than per head. Because it is measured after \mathbf{W}_{o}  Feng et al. (2026b), each head is naturally weighted by its actual contribution to the residual stream, making the readout independent of whether a candidate policy evicts across tokens, layers, or heads.
+
+The aggregation step combines up to L\times N valid cells into a single scalar score:
+
+\mathrm{QCF}(c)\;=\;\sqrt{\frac{1}{L\,\lvert\mathcal{V}_{c}\rvert}\sum_{\ell=1}^{L}\sum_{t\in\mathcal{V}_{c}}\bigl(d^{(c)}_{\ell,t}\bigr)^{2}}.
+
+(4)
+
+Information loss from KV cache compression tends to concentrate in a few cells rather than being uniformly distributed. Because an arithmetic mean dilutes such spikes, ARGUS adopts the root-mean-square (RMS) to penalize cells with severe degradation more heavily.
+
+Next, the selection step picks c^{\star}=\arg\min_{c\in\mathcal{C}}\mathrm{QCF}(c) from the candidate pool evaluated at the budget ratio requested by the Manager (Appendix B). The Manager determines when and how much relief is required, whereas QCF decides which policy to apply. Specifically, QCF selects the candidate policy that achieves the requested relief with the minimal output perturbation. Finally, the QCF gating step determines whether to apply the selected policy (if a threshold \tau is set). If substantial quality degradation is expected even under the policy that QCF ranks best ( \mathrm{QCF}(c^{\star})>\tau ), ARGUS refuses compression and leaves the KV cache uncompressed.
+
+4 System Design of ARGUS
+
+As shown in Figure 6, ARGUS consists of two independent processes, the Manager and the Engine, separating resource management from inference execution. The Manager monitors shared resources such as CPU, GPU, and memory, alongside platform signals like foreground frame rates. Based on these inputs, it issues actions that adjust the LLM’s resource usage to preserve the co-runner’s QoS. The Engine executes inference and manages its low-level implementation. Under resource pressure, the Manager requests resource management actions from the Engine. For example, when asked to reduce the KV cache to a target budget, the Engine scores its available KV cache techniques using QCF and applies the one that best preserves quality in the current context. This architecture encapsulates LLM runtime specifics within the Engine and platform dependencies within the Manager.
+
+Figure 6: System Overview
+
+ARGUS’s decoupled design offers two advantages for extensibility across diverse platforms and LLM runtimes. First, the Manager and Engine communicate exclusively through a narrow IPC contract, enabling any existing LLM runtime to integrate as an Engine by implementing this interface. Second, the policy logic itself is externalized via Lua scripts, allowing the same Manager binary to be reused across different platforms and co-runner QoS targets by modifying only the script’s ruleset.
+
+We built the ARGUS Engine to ease porting KV cache compression policies and to support per-token memory management. It adopts the llama.cpp kernels, and its decode speed is comparable to that of llama.cpp (Appendix C).
+
+4.1 Narrow IPC Contract
+
+Table 1: Manager–Engine IPC messages (E = Engine, M = Manager).
+
+Message
+
+Core Fields
+
+Heartbeat
+
+(E \to M)
+
+State Info. (KV cache, TBT, prefill/decode phase)
+
+Response
+
+(E \to M)
+
+results (Ok, Partial, Rejected)
+
+Directive
+
+(M \to E)
+
+[EngineCommand]
+(e.g., kv.compress with
+target budget and \tau , gpu.yield,
+gpu.offload, decode.delay)
+
+The Manager and the Engine communicate over a bidirectional IPC channel by exchanging JSON messages. The IPC contract consists of only three message types (Table 1). The Engine sends Heartbeat and Response to the Manager, and the Manager sends Directive to the Engine. Messages are sent asynchronously over an abstracted transport such as TCP or a Unix domain socket.
+
+When the Manager sends the threshold \tau along with the budget in kv.compress, QCF gating is enabled. If the Engine refuses compression due to QCF gating, it replies with Partial, returning the KV cache ratio actually retained (1.0) along with a reason.
+
+The contract never names a KV cache technique. For the KV cache, the Manager sets only the budget and \tau , and the Engine decides which of its techniques to apply. The contract therefore stays unchanged as the Engine adds techniques. The Engine responds to any command it cannot execute with Rejected, so no separate capability exchange is needed. Beyond KV cache compression, the ruleset can also issue actions that reduce the LLM’s GPU occupancy (gpu.offload, gpu.yield) or throttle decoding under thermal pressure (decode.delay).
+
+4.2 Externalized Control Logic (Lua Policy)
+
+The Manager runs a monitor–decide loop at 1 Hz, collecting shared resource signals alongside the latest Heartbeat. Using these signals, it evaluates the policy ruleset within an embedded Lua VM. The script combines normalized signals and platform-dependent metrics (e.g., game FPS and thermal sensor readings) into pressure scalars, and decides which action is needed. We externalize this decision logic into Lua scripts because the required monitoring inputs vary across platforms, and QoS targets differ depending on the co-runner, even on the same device.
+
+While the specific scripts vary across platforms (Appendix G lists the one for the S25), they follow a common pattern. The ruleset is structured around enter and exit thresholds for each pressure. The enter threshold is set above the exit threshold to provide hysteresis against signal fluctuations. When resources have sufficient headroom, the ruleset issues no actions, allowing the model to operate in its most accurate configuration. Under pressure, the ruleset progressively applies resource management actions proportional to the highest pressure. However, memory pressure requires different treatment. Since the OOM Killer or LMKD can be triggered as the KV cache approaches the memory limit, the ruleset applies KV cache compression as soon as the memory pressure crosses the enter threshold. Detailed rules are customized for the target platform and use case. For instance, the S25 ruleset disables QCF gating by not sending \tau when memory or thermal pressure is severe.
+
+5 Evaluation
+
+Table 2: Experimental specifications.
+
+Galaxy S25
+Jetson AGX Xavier
+
+SoC
+Snapdragon 8 Elite
+NVIDIA Tegra Xavier
+
+GPU
+Adreno
+Volta
+
+Memory
+
+12 GB LPDDR5X
+
+(w/o swap)
+
+32 GB LPDDR4X
+
+Model
+Qwen2.5-1.5B (F16)
+Qwen2.5-3B (F16)
+
+Co-runner
+
+PUBG Mobile,
+
+Genshin Impact
+
+YOLOv8
+
+Table 3: Accuracy of the four compression policies and QCF selection. Bold marks the best of the five methods for each model and benchmark, and underline marks values more than 10% below it. Avg. is the mean over the four benchmarks excluding BFCL (50%).
+
+Model
+Method
+RULER
+BFCL (25%)
+BFCL (50%)
+LongBench
+MBPP
+Avg.
+
+Llama-3.2-1B
+H2O
+22.4
+6.7
+23.0
+30.2
+44.7
+26.0
+
+PyramidKV
+36.6
+1.0
+0.7
+29.2
+33.1
+25.0
+
+SnapKV
+42.6
+1.0
+4.0
+30.5
+39.3
+28.4
+
+AdaKV
+41.8
+1.7
+6.7
+30.9
+39.7
+28.5
+
+QCF
+41.2
+6.7
+22.3
+31.0
+42.4
+30.3
+
+Llama-3.2-3B
+H2O
+71.1
+18.3
+42.0
+40.6
+54.1
+46.0
+
+PyramidKV
+71.3
+5.0
+11.0
+41.1
+51.8
+42.3
+
+SnapKV
+74.4
+6.0
+24.3
+41.5
+53.3
+43.8
+
+AdaKV
+73.2
+8.7
+29.0
+41.1
+51.0
+43.5
+
+QCF
+74.4
+18.3
+45.7
+41.4
+53.3
+46.9
+
+Llama-3.1-8B
+H2O
+64.2
+19.7
+48.3
+43.4
+67.7
+48.7
+
+PyramidKV
+76.4
+11.7
+29.7
+44.4
+63.8
+49.1
+
+SnapKV
+78.7
+12.0
+34.3
+44.3
+65.4
+50.1
+
+AdaKV
+78.5
+16.3
+36.0
+44.2
+65.0
+51.0
+
+QCF
+78.7
+20.3
+53.0
+44.3
+67.3
+52.6
+
+Qwen2.5-1.5B
+H2O
+35.1
+13.0
+41.7
+35.4
+57.2
+35.2
+
+PyramidKV
+50.3
+1.7
+3.0
+34.5
+41.6
+32.0
+
+SnapKV
+55.0
+5.3
+21.3
+36.2
+55.3
+37.9
+
+AdaKV
+55.5
+4.0
+23.3
+36.1
+53.3
+37.2
+
+QCF
+56.7
+14.0
+42.7
+36.2
+53.7
+40.1
+
+Qwen2.5-3B
+H2O
+42.3
+14.7
+41.7
+38.8
+57.2
+38.3
+
+PyramidKV
+47.6
+3.3
+2.3
+38.7
+28.0
+29.4
+
+SnapKV
+53.7
+4.0
+19.0
+40.2
+61.9
+39.9
+
+AdaKV
+53.7
+4.3
+20.3
+40.5
+61.1
+39.9
+
+QCF
+54.7
+14.0
+43.7
+40.2
+61.1
+42.5
+
+Qwen2.5-7B
+H2O
+49.2
+21.7
+60.7
+43.4
+72.4
+46.7
+
+PyramidKV
+46.3
+5.0
+5.7
+42.7
+52.5
+36.6
+
+SnapKV
+64.8
+8.3
+32.3
+44.2
+66.9
+46.0
+
+AdaKV
+67.2
+10.7
+36.7
+44.4
+62.6
+46.2
+
+QCF
+61.5
+22.7
+63.0
+44.3
+68.1
+49.1
+
+5.1 Experimental Setup
+
+We evaluate resource contention under real concurrent execution on the two platforms summarized in Table 2. The Galaxy S25 represents a mobile setting where an LLM assistant runs alongside a 3D game, while the Jetson AGX Xavier represents an intelligent edge setting where object detection and LLM analysis share the same SoC. The two platforms differ in SoC vendor, GPU architecture (Adreno vs. Volta), memory (12 GB LPDDR5X with swap disabled vs. 32 GB LPDDR4X), and thermal envelope. Thus, they also serve as a testbed to verify whether ARGUS generalizes across heterogeneous platforms.
+
+On these platforms, we run four concurrent execution scenarios (Appendix D). Chrome: on the S25, the LLM coexists with Chrome while a web page is scrolled repeatedly. PUBG Mobile: on the S25, the LLM coexists with a 3D game under sustained GPU contention. Genshin Impact: on the S25, the LLM coexists with a 3D game under GPU contention combined with memory and thermal pressure. YOLOv8: on the Jetson AGX Xavier, the LLM coexists with a YOLOv8 object detection workload. We compare ARGUS against four baselines. llama.cpp Gerganov (2023) is the reference baseline that runs inference without resource management. Doppeladler Jiang et al. (2025) applies adaptive tensor parallelism between the CPU and the GPU. GPUSched Kang et al. (2026) dynamically schedules operations into the GPU idle time of the foreground application, and H2O Zhang et al. (2023) evicts KV cache tokens based on cumulative attention scores. We reimplement these three baselines on top of llama.cpp, following their original papers.
+
+We evaluate the accuracy of QCF in selecting KV cache compression policies. The candidates are four eviction policies, H2O Zhang et al. (2023), PyramidKV Cai et al. (2025), SnapKV Li et al. (2024), and AdaKV Feng et al. (2026a). Because measuring realized accuracy requires complete generation for every (model, benchmark, policy) combination, we run this evaluation on an NVIDIA RTX PRO 6000 GPU instead of the target devices. We use six instruction-tuned models from two families (Llama-3.2-1B/3B, Llama-3.1-8B, and Qwen2.5-1.5B/3B/7B), covering the 1B–8B range commonly deployed on embedded devices. We use four benchmarks that target distinct capabilities: RULER Hsieh et al. (2024) (synthetic recall over long contexts, with the 13 official tasks at 4K context), LongBench Bai et al. (2024) (long document understanding across 16 English tasks), BFCL Yan et al. (2024) (tool calling), and MBPP Austin et al. (2021) (Python code generation). This amounts to 2,482 records per model. By default, the KV cache budget is 25% of the uncompressed KV cache. When subsampling benchmarks, we use a fixed random seed (42).
+
+5.2 QCF Selection Accuracy
+
+Figure 7: Accuracy loss relative to the oracle (lower is better), averaged over the four benchmarks.
+
+Figure 8: Selection accuracy averaged over the benchmarks. N is the number of recent tokens. The circle marks ARGUS’s setting.
+
+Figure 9: Accuracy loss relative to no compression (lower is better), averaged over the benchmarks of each model.
+
+For each record, we compare the accuracy of the policy selected by QCF among the four eviction policies against an oracle that selects the best policy per record based on the ground truth. Because it requires the ground truth, the oracle is an upper bound that cannot be used in actual deployment.
+
+Figure 7 shows the accuracy loss relative to the oracle across model families and sizes. On all six models, QCF loses less accuracy than any single fixed policy. On average, QCF loses 5.1 pp relative to the oracle, whereas the best single policies, AdaKV and SnapKV, both lose 7.7 pp.
+
+As Table 3 shows, another advantage of QCF based selection is that its accuracy does not collapse in any context. AdaKV achieves at least 98% of the best fixed policy on RULER, yet on BFCL, it reaches only 49% of the accuracy of H2O. In contrast, QCF based selection stays within 10% of the best fixed policy on every model and benchmark.
+
+This consistent accuracy is possible because QCF dynamically selects a compression policy tailored to each request’s context. On BFCL, where H2O is the strongest fixed policy, QCF selects H2O for 86% of the records across all six models. On RULER, where SnapKV and AdaKV are the strongest, as well as on LongBench, QCF chooses primarily between SnapKV (51% and 55%) and AdaKV (35% and 38%). Consequently, QCF achieves the highest average accuracy on all six models. This shows that QCF finds a strong policy for each workload solely through lightweight runtime computation, without knowing which benchmark or task a request comes from.
+
+5.3 QCF Selection Cost
+
+As baselines, the dNLL and KLD probes rerun the most recent tokens through the compressed cache of each policy. The dNLL probe selects the policy that raises NLL the least. The KLD probe selects the policy whose next token distribution stays closest to that under the uncompressed cache. Each rerun token requires one additional forward pass per policy.
+
+Figure 8(a) shows the selection accuracy against the compute per decision. At a 1K context, QCF evaluates the four policies at 0.77 \times a single decode forward pass in FLOPs, taking about 75 ms (1.0 \times a decode step) for Qwen2.5-1.5B on the S25. The dNLL and KLD probes require four or more tokens to surpass the best fixed policy, and with eight tokens, they remain 1.4–1.6 pp below QCF despite using 51 \times its compute.
+
+Figure 8(b) shows how QCF reduces this compute. First, since its readout ends at the attention output, QCF recomputes only the attention blocks and skips the MLP blocks and the LM head. Even with a full-rank \mathbf{W}_{o} , it uses only 6.6% of the compute required to rerun the entire network for the four policies. Second, applying SVD to \mathbf{W}_{o} to reduce the rank to 1/256 of the hidden dimension preserves accuracy while reducing the compute to 0.98%. Finally, N=16 tokens suffice: using 4 or 8 tokens lowers accuracy by 2.5–2.8 pp, while 32 tokens double the compute without improving accuracy.
+
+Table 4: QCF overhead in the end-to-end runs.
+
+Scenario
+
+Decisions
+
+per 1K tokens
+
+Cost per
+
+decision
+
+Overhead
+
+(% of decode)
+
+Chrome (S25)
+3.98
+152 ms (1.19 \times )
+0.47
+
+PUBG (S25)
+1.95
+170 ms (1.27 \times )
+0.25
+
+Genshin (S25)
+2.55
+135 ms (0.66 \times )
+0.17
+
+YOLO (Xavier)
+0.15
+946 ms (3.88 \times )
+0.06
+
+Table 4 shows the QCF overhead in the end-to-end runs of Section 5.5. The Manager triggers 0.15–3.98 decisions per 1K tokens, so QCF takes 0.06–0.47% of the decode time.
+
+5.4 Gating Compression with QCF
+
+Figure 10: Accuracy with and without a QCF threshold \tau . Numbers: refused requests (%) at \tau=0.40 / 0.20 (top/bottom).
+
+Figure 9 shows that output distribution shift (KLD) and accuracy loss increase with QCF. Consequently, QCF can be used to identify requests that are sensitive to compression in advance. Given a threshold \tau , ARGUS refuses compression for requests whose QCF exceeds \tau . We pick two example values of \tau , 0.20 and 0.40, at the knee points observed in Figure 10(b).
+As shown in Figure 10(a), \tau=0.20 refuses 26% of requests on average across benchmarks and raises accuracy by 12.1 pp. This is 6.9 pp higher than randomly refusing the same overall fraction of requests (Random). On BFCL, where compression loss is substantial, \tau=0.20 refuses more requests (83%) and achieves a larger accuracy gain (48.1 pp). These results show that QCF gating reduces accuracy degradation from compression.
+
+5.5 End-to-End Performance
+
+Figure 11: Co-runner FPS relative to standalone execution (top) and TBT relative to llama.cpp (bottom, lower is better) on the S25 (a–d) and the Xavier (e, f). † marks our reimplementation.
+
+Figure 11 shows the co-runner’s FPS and the LLM’s TBT in the four co-runner scenarios and in an Idle run without a co-runner. Each run prefills 128 tokens and decodes 1K, 4K, 8K, or 16K tokens (up to 8K in PUBG) without QCF gating. In llama.cpp, which lacks resource control, the co-runner’s FPS drops as the context grows. At 8K, FPS falls to 41.9% in PUBG and 63.9% in Chrome, while YOLOv8 remains around 69% regardless of context length. At 16K in Genshin, the system terminates Genshin due to OOM.
+
+Existing baselines fail to protect both FPS and TBT. On the S25, GPUSched and Doppeladler preserve FPS, but at the cost of slower decoding, with TBT up to 3.49 \times and 18.7 \times that of llama.cpp. With Doppeladler, the S25 terminated Genshin due to heat at 4K and 8K. On the Xavier, both keep TBT close to llama.cpp, but their FPS drops to 78–81% due to the CPU–GPU performance gap and less effective GPU pinging under CUDA. H2O, which only compresses the KV cache, also fails to prevent FPS degradation.
+
+In contrast, ARGUS maintains at least 95.6% of the standalone FPS in all four co-runner scenarios. On the S25, it also keeps TBT shorter than llama.cpp in most cases (0.36–0.87 \times ) and avoids OOM at 16K in Genshin. On the Xavier, although its TBT increases to 1.09–1.46 \times that of llama.cpp, ARGUS is the only evaluated method that preserves FPS.
+
+Figure 12: KV cache size, MemAvailable, and co-runner FPS on the S25. No compression is the KV cache size if the KV cache is never compressed.
+
+Table 5: Simulated accuracy (%) with the trace in Figure 12.
+
+Workload
+QCF+ \tau
+QCF
+H2O
+Snap
+Pyr.
+Ada
+
+Full KV
+
+Idle
+60.3
+60.4
+59.4
+57.0
+55.9
+57.7
+61.4
+
+Chrome
+59.5
+58.8
+57.3
+54.6
+52.8
+55.3
+61.4
+
+YouTube
+60.3
+60.0
+59.1
+57.3
+56.2
+57.8
+61.4
+
+Genshin
+56.1
+49.8
+46.7
+46.9
+43.2
+46.9
+61.4
+
+5.6 End-to-End Accuracy from Device Traces
+
+To evaluate the full ARGUS system under realistic usage conditions, we ran continuous conversations on the S25 for about 12 hours. The LLM answered 300 queries sampled from RULER, BFCL, LongBench, and MBPP in 12 conversations of 25 queries, with a 5-second interval between turns. Within a conversation, prior queries and responses accumulate in the KV cache. The co-runner changed every three conversations, in the order Genshin, none (Idle), Chrome, and YouTube. The Manager monitors available memory, temperature, TBT, and co-runner FPS to request KV cache compression. It keeps 75% of the KV cache by default, and keeps 25% only when MemAvailable falls or is predicted to fall below 900 MB, the temperature reaches 52 ∘C, or TBT reaches 200 ms.
+
+Figure 12 shows the KV cache size, MemAvailable, and co-runner FPS over time. In all four workloads, ARGUS preserved available memory and co-runner FPS. For accuracy, we simulated the full benchmarks (2,482 records) on a server under the compression frequency of the measured traces (Table 5). ARGUS achieved higher accuracy than every fixed compression policy. The margin was largest in Genshin, where the co-runner load was heaviest. There, ARGUS was 9.2 pp higher than the best fixed policy and 6.3 pp higher than QCF without gating.
+
+5.7 Ablation
+
+Figure 13: Co-runner FPS and decode throughput in PUBG at 4K on the S25
+
+Figure 13 decomposes where the benefits of ARGUS in Section 5.5 come from. Without any action, the decode throughput is similar to that of ARGUS (8.5 vs. 8.2 tok/s), but the co-runner FPS drops to 53.6%. Offload shifts part of the computation to the CPU to relieve GPU contention, recovering the FPS to 99.4% while reducing the throughput to 6.0 tok/s. In contrast, applying KV cache compression alone raises the throughput to 9.9 tok/s, but restores the FPS to just 62.2%. Among the four settings, only ARGUS, which coordinates multiple actions, maintains both high FPS and throughput at the same time.
+
+5.8 Cross-Platform Deployment
+
+ARGUS can be ported in two ways: by porting the ARGUS Engine to a new platform, or by integrating the ARGUS Manager’s IPC into an existing engine such as llama.cpp. When porting the ARGUS Engine to a new platform, all code except the hardware accelerator is reused. If an existing engine already provides KV cache compression, adding the Manager’s IPC to it can be easier. For llama.cpp, we added the Manager integration together with a simple KV cache compression technique in 442 lines of code (Appendix H).
+
+6 Related Work
+
+LLM runtimes such as llama.cpp Gerganov (2023) and ExecuTorch Meta AI and PyTorch Contributors (2023) assume standalone execution on the device, so they do not reduce their compute or memory use when co-runners compete for resources. HeteroInfer Chen et al. (2025), Doppeladler Jiang et al. (2025), GPUSched Kang et al. (2026), and Sereno Xin et al. (2026) adjust when and on which processor LLM computation runs, but none reduces the KV cache. LEGO Zhao et al. (2026) skips layers to fit rendering headroom, but needs an adapter trained offline for each game and model. Libra Yin et al. (2026) compresses and swaps the KV cache kept for each application, and mzCache Yu et al. (2026) releases memory while the LLM is idle. Neither handles contention with co-runners during inference.
+
+Eviction policies such as H2O Zhang et al. (2023), SnapKV Li et al. (2024), PyramidKV Cai et al. (2025), and AdaKV Feng et al. (2026a) fix their axes and budgets before inference. KVServe Liu et al. (2026) adapts the compression of KV transfers between serving nodes to bandwidth and SLOs, but measures quality only offline. ARGUS instead predicts the quality cost of each eviction policy before applying it, and refuses compression when no policy preserves quality.
+
+7 Future work
+
+This paper focuses on a general solution to resource contention on local platforms. It therefore targets the GPU and the CPU to cover more common scenarios. We leave contention in environments with NPUs to future work.
+
+8 Conclusion
+
+ARGUS is a framework that serves on-device LLM while preserving quality under resource contention with co-runners. At runtime, QCF predicts the quality loss of KV cache compression policies. As a result, ARGUS selects a compression policy for each request and refuses compression when significant quality degradation is anticipated.
+
+References
+
+Android Open Source Project (2026)
+
+Android Open Source Project.
+
+Android low memory killer daemon (LMKD).
+
+https://source.android.com/docs/core/perf/lmkd, 2026.
+
+Accessed: 2026.
+
+Austin et al. (2021)
+
+Austin, J., Odena, A., Nye, M., Bosma, M., Michalewski, H., Dohan, D., Jiang,
+E., Cai, C., Terry, M., Le, Q., and Sutton, C.
+
+Program synthesis with large language models.
+
+arXiv preprint arXiv:2108.07732, 2021.
+
+Bai et al. (2024)
+
+Bai, Y., Lv, X., Zhang, J., Lyu, H., Tang, J., Huang, Z., Du, Z., Liu, X.,
+Zeng, A., Hou, L., Dong, Y., Tang, J., and Li, J.
+
+LongBench: A bilingual, multitask benchmark for long context
+understanding.
+
+In Ku, L.-W., Martins, A., and Srikumar, V. (eds.), Proceedings
+of the 62nd Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers), pp. 3119–3137, Bangkok, Thailand,
+August 2024. Association for Computational Linguistics.
+
+doi: 10.18653/v1/2024.acl-long.172.
+
+URL https://aclanthology.org/2024.acl-long.172/.
+
+Cai et al. (2025)
+
+Cai, Z., Zhang, Y., Gao, B., Liu, Y., Li, Y., Liu, T., Lu, K., Xiong, W., Dong,
+Y., Hu, J., and Xiao, W.
+
+PyramidKV: Dynamic KV cache compression based on pyramidal
+information funneling.
+
+In Second Conference on Language Modeling, 2025.
+
+URL https://openreview.net/forum?id=ayi7qezU87.
+
+Chen et al. (2025)
+
+Chen, L., Feng, D., Feng, E., Wang, Y., Zhao, R., Xia, Y., Xu, P., and Chen, H.
+
+Characterizing mobile soc for accelerating heterogeneous llm
+inference.
+
+In Proceedings of the ACM SIGOPS 31st Symposium on Operating
+Systems Principles, SOSP ’25, pp. 359–374, New York, NY, USA, 2025.
+Association for Computing Machinery.
+
+ISBN 9798400718700.
+
+doi: 10.1145/3731569.3764808.
+
+URL https://doi.org/10.1145/3731569.3764808.
+
+Feng et al. (2026a)
+
+Feng, Y., Lv, J., Cao, Y., Xie, X., and Zhou, S. K.
+
+Ada-kv: optimizing kv cache eviction by adaptive budget allocation
+for efficient llm inference.
+
+In Proceedings of the 39th International Conference on Neural
+Information Processing Systems, NIPS ’25, Red Hook, NY, USA,
+2026a. Curran Associates Inc.
+
+doi: 10.52202/085713-3773.
+
+URL https://doi.org/10.52202/085713-3773.
+
+Feng et al. (2026b)
+
+Feng, Y., Lv, J., Guo, H., Cao, Y., Zhou, S. K., and Xie, X.
+
+CriticalKV: Optimizing KV cache eviction from an output
+perturbation perspective.
+
+In Forty-third International Conference on Machine Learning,
+2026b.
+
+URL https://openreview.net/forum?id=vMwlcLyI4b.
+
+Gerganov (2023)
+
+Gerganov, G.
+
+llama.cpp.
+
+https://github.com/ggml-org/llama.cpp, 2023.
+
+Accessed: 2026.
+
+Gim et al. (2025)
+
+Gim, I., Ma, Z., Lee, S.-s., and Zhong, L.
+
+Pie: A programmable serving system for emerging llm applications.
+
+In Proceedings of the ACM SIGOPS 31st Symposium on Operating
+Systems Principles, SOSP ’25, pp. 415–430, New York, NY, USA, 2025.
+Association for Computing Machinery.
+
+ISBN 9798400718700.
+
+doi: 10.1145/3731569.3764814.
+
+URL https://doi.org/10.1145/3731569.3764814.
+
+Gorman (2004)
+
+Gorman, M.
+
+Understanding the Linux virtual memory manager, volume 352.
+
+Prentice Hall, Upper Saddle River, 2004.
+
+Hsieh et al. (2024)
+
+Hsieh, C.-P., Sun, S., Kriman, S., Acharya, S., Rekesh, D., Jia, F., and
+Ginsburg, B.
+
+RULER: What’s the real context size of your
+long-context language models?
+
+In First Conference on Language Modeling, 2024.
+
+URL https://openreview.net/forum?id=kIoBbc76Sy.
+
+Jiang et al. (2025)
+
+Jiang, J., Liu, X., Du, J., Huang, D., and Lu, Y.
+
+Doppeladler: Adaptive tensor parallelism for latency-critical llm
+deployment on cpu-gpu integrated end-user device.
+
+In Proceedings of the 2025 34th International Conference on
+Parallel Architectures and Compilation Techniques, PACT ’25, pp. 57–70.
+IEEE Press, 2025.
+
+doi: 10.1109/PACT65351.2025.00017.
+
+URL https://doi.org/10.1109/PACT65351.2025.00017.
+
+Kang et al. (2026)
+
+Kang, M., Jin, J., Lee, S., and Ko, J.
+
+Foreground graphics-aware runtime dnn scheduling on mobile gpus.
+
+In 2026 IEEE International Conference on Pervasive Computing
+and Communications (PerCom), pp. 1–10, 2026.
+
+doi: 10.1109/PerCom67906.2026.11524458.
+
+Kwon et al. (2023)
+
+Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu, C. H., Gonzalez, J.,
+Zhang, H., and Stoica, I.
+
+Efficient memory management for large language model serving with
+pagedattention.
+
+In Proceedings of the 29th Symposium on Operating Systems
+Principles, SOSP ’23, pp. 611–626, New York, NY, USA, 2023. Association
+for Computing Machinery.
+
+ISBN 9798400702297.
+
+doi: 10.1145/3600006.3613165.
+
+URL https://doi.org/10.1145/3600006.3613165.
+
+Li et al. (2024)
+
+Li, Y., Huang, Y., Yang, B., Venkitesh, B., Locatelli, A., Ye, H., Cai, T.,
+Lewis, P., and Chen, D.
+
+Snapkv: Llm knows what you are looking for before generation.
+
+In Proceedings of the 38th International Conference on Neural
+Information Processing Systems, NIPS ’24, Red Hook, NY, USA, 2024. Curran
+Associates Inc.
+
+ISBN 9798331314385.
+
+Lin et al. (2023)
+
+Lin, C., Wang, K., Li, Z., and Pu, Y.
+
+A workload-aware dvfs robust to concurrent tasks for mobile devices.
+
+ACM MobiCom ’23, New York, NY, USA, 2023. Association for Computing
+Machinery.
+
+ISBN 9781450399906.
+
+doi: 10.1145/3570361.3592524.
+
+URL https://doi.org/10.1145/3570361.3592524.
+
+Linux Kernel Organization (2024)
+
+Linux Kernel Organization.
+
+Linux Thermal Framework.
+
+https://docs.kernel.org/driver-api/thermal/, 2024.
+
+Accessed: 2026-05-14.
+
+Liu et al. (2026)
+
+Liu, Z., Ma, X., Luo, D., Zhao, H., Lu, B., Huang, W., Gu, Y., Liu, X., Wei,
+Z., Liu, J., Tao, D., and Tan, G.
+
+Kvserve: Service-aware kv cache compression for
+communication-efficient disaggregated llm serving.
+
+In Proceedings of the ACM SIGCOMM 2026 Conference, SIGCOMM
+’26, pp. 1–15, New York, NY, USA, 2026. Association for Computing
+Machinery.
+
+ISBN 9798400724671.
+
+doi: 10.1145/3789240.3829139.
+
+URL https://doi.org/10.1145/3789240.3829139.
+
+Mei et al. (2025)
+
+Mei, K., Zhu, X., Xu, W., Jin, M., Hua, W., Li, Z., Xu, S., Ye, R., Ge, Y., and
+Zhang, Y.
+
+AIOS: LLM agent operating system.
+
+In Second Conference on Language Modeling, 2025.
+
+URL https://openreview.net/forum?id=L4HHkCDz2x.
+
+Meta AI and PyTorch Contributors (2023)
+
+Meta AI and PyTorch Contributors.
+
+ExecuTorch: On-device ai across mobile, embedded and edge for
+PyTorch.
+
+https://github.com/pytorch/executorch, 2023.
+
+Accessed: 2026.
+
+MLC team (2023)
+
+MLC team.
+
+MLC-LLM.
+
+https://github.com/mlc-ai/mlc-llm, 2023.
+
+Accessed: 2026.
+
+Wen et al. (2024)
+
+Wen, H., Li, Y., Liu, G., Zhao, S., Yu, T., Li, T. J.-J., Jiang, S., Liu, Y.,
+Zhang, Y., and Liu, Y.
+
+Autodroid: Llm-powered task automation in android.
+
+In Proceedings of the 30th Annual International Conference on
+Mobile Computing and Networking, ACM MobiCom ’24, pp. 543–557, New York,
+NY, USA, 2024. Association for Computing Machinery.
+
+ISBN 9798400704895.
+
+doi: 10.1145/3636534.3649379.
+
+URL https://doi.org/10.1145/3636534.3649379.
+
+Xiao et al. (2024)
+
+Xiao, G., Tian, Y., Chen, B., Han, S., and Lewis, M.
+
+Efficient streaming language models with attention sinks.
+
+In The Twelfth International Conference on Learning
+Representations, 2024.
+
+Xin et al. (2026)
+
+Xin, T., Shi, X., Dong, M., and Mi, Z.
+
+Inference in the shadows: Taming memory bandwidth contention in
+mobile LLM inference with sereno.
+
+In 20th USENIX Symposium on Operating Systems Design and
+Implementation (OSDI 26), pp. 2299–2318, Seattle, WA, July 2026. USENIX
+Association.
+
+ISBN 978-1-939133-55-7.
+
+URL https://www.usenix.org/conference/osdi26/presentation/xin.
+
+Xu et al. (2025)
+
+Xu, D., Zhang, H., Yang, L., Liu, R., Huang, G., Xu, M., and Liu, X.
+
+Fast on-device llm inference with npus.
+
+In Proceedings of the 30th ACM International Conference on
+Architectural Support for Programming Languages and Operating Systems, Volume
+1, ASPLOS ’25, pp. 445–462, New York, NY, USA, 2025. Association for
+Computing Machinery.
+
+ISBN 9798400706981.
+
+doi: 10.1145/3669940.3707239.
+
+URL https://doi.org/10.1145/3669940.3707239.
+
+Xue et al. (2024)
+
+Xue, Z., Song, Y., Mi, Z., Chen, L., Xia, Y., and Chen, H.
+
+PowerInfer-2: Fast large language model inference on a smartphone.
+
+arXiv preprint arXiv:2406.06282, 2024.
+
+Yan et al. (2024)
+
+Yan, F., Mao, H., Ji, C. C.-J., Zhang, T., Patil, S. G., Stoica, I., and
+Gonzalez, J. E.
+
+Berkeley function calling leaderboard.
+
+https://gorilla.cs.berkeley.edu/blogs/8_berkeley_function_calling_leaderboard.html,
+2024.
+
+Yin et al. (2025)
+
+Yin, W., Yi, R., Xu, D., Huang, G., Xu, M., and Liu, X.
+
+Elastic on-device llm service.
+
+In Proceedings of the 31st Annual International Conference on
+Mobile Computing and Networking, ACM MOBICOM ’25, pp. 984–999, New York,
+NY, USA, 2025. Association for Computing Machinery.
+
+ISBN 9798400711299.
+
+doi: 10.1145/3680207.3765259.
+
+URL https://doi.org/10.1145/3680207.3765259.
+
+Yin et al. (2026)
+
+Yin, W., Xu, M., Li, Y., and Liu, X.
+
+An efficient context management system for on-device llmaas.
+
+In Proceedings of the 2026 ACM/IEEE International Conference on
+Embedded Artificial Intelligence and Sensing Systems, SenSys ’26, pp. 377–391, New York, NY, USA, 2026. Association for Computing Machinery.
+
+ISBN 9798400723094.
+
+doi: 10.1145/3774906.3800479.
+
+URL https://doi.org/10.1145/3774906.3800479.
+
+Yu et al. (2022)
+
+Yu, G.-I., Jeong, J. S., Kim, G.-W., Kim, S., and Chun, B.-G.
+
+Orca: A distributed serving system for Transformer-Based generative
+models.
+
+In 16th USENIX Symposium on Operating Systems Design and
+Implementation (OSDI 22), pp. 521–538, Carlsbad, CA, July 2022. USENIX
+Association.
+
+ISBN 978-1-939133-28-1.
+
+URL https://www.usenix.org/conference/osdi22/presentation/yu.
+
+Yu et al. (2026)
+
+Yu, H., Kim, M., Park, J., and Lee, K.
+
+mzcache: On-device llm memory management under multitasking.
+
+In Proceedings of the 32nd Annual International Conference on
+Mobile Computing and Networking, MobiCom ’26, pp. 1494–1508, New York,
+NY, USA, 2026. Association for Computing Machinery.
+
+ISBN 9798400725050.
+
+doi: 10.1145/3795866.3844495.
+
+URL https://doi.org/10.1145/3795866.3844495.
+
+Zhang et al. (2023)
+
+Zhang, Z., Sheng, Y., Zhou, T., Chen, T., Zheng, L., Cai, R., Song, Z., Tian,
+Y., Ré, C., Barrett, C., Wang, Z., and Chen, B.
+
+H2o: heavy-hitter oracle for efficient generative inference of large
+language models.
+
+In Proceedings of the 37th International Conference on Neural
+Information Processing Systems, NIPS ’23, Red Hook, NY, USA, 2023. Curran
+Associates Inc.
+
+Zhao et al. (2026)
+
+Zhao, H., Cui, W., Zhang, Z., Zhang, W., Li, J., Chen, Q., Pang, P., Li, Z.,
+Han, Z., Yang, Y., and Guo, M.
+
+Lego: Supporting llm-enhanced games with one gaming gpu.
+
+In 2026 IEEE International Symposium on High Performance
+Computer Architecture (HPCA), pp. 1–14, 2026.
+
+doi: 10.1109/HPCA68181.2026.11408477.
+
+AI Usage Disclosure
+
+We used Claude by Anthropic as the generative AI.
+Ideation and literature search. Generative AI assisted us in exploring prior ideas and existing research.
+Experiment design. Generative AI advised us on the experiment design and wrote the experiment scripts.
+Code generation. Generative AI advised and assisted us in the software design.
+Generative AI implemented the software and performed the unit tests.
+Writing. We used generative AI to review and translate the manuscript written by the authors.
+All outputs of generative AI were reviewed under the sole responsibility of the authors.
+
+Appendix A Related Work (Detailed)
+
+On-Device LLM Runtimes. Runtimes such as llama.cpp Gerganov (2023), ExecuTorch Meta AI and PyTorch Contributors (2023), and MLC-LLM MLC team (2023) assume standalone on-device execution without resource contention, and thus do not handle concurrent execution with co-runners. HeteroInfer Chen et al. (2025) uses tensor partitioning to run the mobile GPU and the NPU in parallel, reporting that a foreground game maintains its frame rate during inference. However, its partitioning strategy, determined by an offline profiler, struggles to resolve the contention that intensifies in long contexts. Server-side serving systems such as vLLM Kwon et al. (2023) and Orca Yu et al. (2022) target the throughput of concurrent requests, and Pie Gim et al. (2025) makes KV cache policies programmable for each application, but all of them assume server GPUs rather than contention with co-runners.
+
+KV Cache Management. H2O Zhang et al. (2023) evicts tokens based on cumulative attention scores, StreamingLLM Xiao et al. (2024) retains initial attention sinks alongside a sliding window of recent tokens, and SnapKV Li et al. (2024) compresses the prompt cache once at prefill time using an observation window. PyramidKV Cai et al. (2025) shifts the allocation axis from tokens to layers by assigning larger budgets to lower layers, while AdaKV Feng et al. (2026a) shifts the axis to attention heads, redistributing each layer’s budget across its heads according to their attention concentration. All of these policies address how to compress, fixing their respective axes and budgets prior to inference.
+
+On-Device LLM Resource Management. Doppeladler Jiang et al. (2025) detects contention based on operator execution time on devices that integrate the CPU and the GPU, and adjusts the load on each accelerator via tensor parallelism partitioning. However, its only levers are the CPU–GPU split ratio and the CPU thread count, so it has no lever left when both processors are loaded, as during gaming. In our evaluation, its TBT still increases to 1.10–1.78 \times in PUBG. GPUSched Kang et al. (2026) estimates the completion of foreground rendering via the queuing delay of zero-work OpenCL kernels and interleaves chunks of DNN operations into the resulting GPU idle intervals, but it treats DNN execution as a best-effort background workload, which in our evaluation increases LLM TBT to 2.64–3.49 \times that of llama.cpp (Section 5). Sereno Xin et al. (2026) mitigates the memory bandwidth contention that an NPU-based LLM causes for foreground applications on smartphones by preempting drafting and throttling verification in speculative decoding. It keeps the output unchanged but requires a draft model and an NPU engine. ElastiLM Yin et al. (2025) selects a sub-model according to the SLOs that applications declare but requires 68.3 GPU hours of offline elastification. LEGO Zhao et al. (2026) co-locates game rendering and LLM inference on the GPU by combining a layer skipping adapter with a headroom-aware scheduler that determines the number of layers to skip by predicting rendering headroom. However, its adapter requires offline training for each specific game and model pair, and it acts only on headroom without predicting the quality cost of its actions at runtime.
+
+Appendix B QCF Scoring, Selection, and Gating Algorithm
+
+Algorithm A1 gives the full procedure that scores the candidate policies with QCF, selects one, and gates it with a threshold \tau at a decision point (Section 3).
+
+Algorithm A1 QCF scoring, selection, and gating at a decision point
+
+0:
+
+ candidate pool \mathcal{C} at the requested budget ratio; per layer \ell : KV cache (\mathbf{K}_{\ell},\mathbf{V}_{\ell}) , cached query rows \mathbf{Q}_{\ell} , cached pre-projection output \mathbf{X}_{\ell} ; precomputed factors \mathbf{V}_{r}\boldsymbol{\Sigma}_{r} , \mathbf{U}_{r} ; optional threshold \tau
+
+0:
+
+ selected policy c^{\star} , or no compression
+
+1:
+
+ for all layer \ell do
+
+2:
+
+   \mathbf{O}_{\ell}\leftarrow\mathbf{X}_{\ell}\mathbf{V}_{r}\boldsymbol{\Sigma}_{r}\mathbf{U}_{r}^{\top} {reference from reused state}
+
+3:
+
+ end for
+
+4:
+
+ for all c\in\mathcal{C} do
+
+5:
+
+  for all layer \ell do
+
+6:
+
+    [\tilde{\mathbf{K}},\tilde{\mathbf{V}}]\leftarrow c(\mathbf{K}_{\ell},\mathbf{V}_{\ell}) {gather retained entries}
+
+7:
+
+    \tilde{\mathbf{X}}\leftarrow\mathrm{softmax}\bigl(\mathbf{Q}_{\ell}\tilde{\mathbf{K}}^{\top}/\sqrt{d_{h}}+\mathbf{M}\bigr)\,\tilde{\mathbf{V}} { N rows only, frozen propagation}
+
+8:
+
+    \tilde{\mathbf{O}}\leftarrow\tilde{\mathbf{X}}\mathbf{V}_{r}\boldsymbol{\Sigma}_{r}\mathbf{U}_{r}^{\top}
+
+9:
+
+    d_{\ell,t}\leftarrow\bigl\|\tilde{\mathbf{O}}_{t}-\mathbf{O}_{\ell,t}\bigr\|_{2}\big/\bigl\|\mathbf{O}_{\ell,t}\bigr\|_{2}  for t=1,\dots,N
+
+10:
+
+  end for
+
+11:
+
+   \mathcal{V}_{c}\leftarrow valid rows of c {rows with a retained key \leq t in every kv head}
+
+12:
+
+   \mathrm{QCF}(c)\leftarrow\sqrt{\tfrac{1}{L\lvert\mathcal{V}_{c}\rvert}\sum_{\ell}\sum_{t\in\mathcal{V}_{c}}d_{\ell,t}^{2}}
+
+13:
+
+ end for
+
+14:
+
+  c^{\star}\leftarrow\arg\min_{c\in\mathcal{C}}\mathrm{QCF}(c)
+
+15:
+
+ if \tau is given and \mathrm{QCF}(c^{\star})>\tau then
+
+16:
+
+  return no compression {QCF gating: refuse compression}
+
+17:
+
+ end if
+
+18:
+
+ return c^{\star}
+
+Appendix C Decode Speed of the Two Engines
+
+To confirm that the engine difference does not cause the TBT gaps in Figure 11, we compare the decode speed of the two engines without a co-runner (Table A1).
+
+Table A1: Decode TBT without a co-runner at a 1K context (ms/token, mean over 10 runs on the S25 and 3 runs on the Xavier).
+
+Platform
+llama.cpp
+
+ARGUS Engine
+
+(w/o Manager)
+
+Ratio
+
+S25
+70.9
+72.1
+1.02 \times
+
+Xavier
+67.6
+71.1
+1.05 \times
+
+Appendix D Experimental Specifications
+
+•
+
+Chrome. Chrome opens an offline feed page served by a host PC. The page keeps adding image and text cards drawn with a fixed seed. A script swipes up eight times at 1 s intervals, then pauses for 3 s, and repeats.
+
+•
+
+YouTube. YouTube plays a 4K nature video of about three hours from the start. YouTube sets the video quality from the network state.
+
+•
+
+Display. In both scenarios, the screen refresh rate is fixed at 60 Hz. The standalone FPS is about 60 for Chrome and 25 for YouTube, the frame rate of the video.
+
+•
+
+Compression timing in the accuracy evaluation. For Table 3 and Figures 7–10, we prefill the prompt of each record and compress the KV cache once before generation starts.
+
+Table A2: Full experimental specifications.
+
+Galaxy S25
+Jetson AGX Xavier
+
+OS / SDK
+Android 16
+JetPack 5.1.3
+
+SoC
+Snapdragon 8 Elite
+NVIDIA Tegra Xavier
+
+GPU
+Adreno
+Volta
+
+Memory
+
+12 GB LPDDR5X
+
+(w/o swap)
+
+32 GB LPDDR4X
+
+Model
+Qwen2.5-1.5B (F16)
+Qwen2.5-3B (F16)
+
+Co-runner
+
+PUBG Mobile,
+
+Genshin Impact
+
+YOLOv8
+
+llama.cpp
+983df14 (w/ flash attention)
+
+Appendix E BFCL Accuracy on the S25
+
+This section compares the accuracy of PyTorch on a server with that of the ARGUS Engine on the S25. As Figure A1 shows, the accuracy on the RTX PRO 6000 matches the accuracy on the S25 apart from floating point differences.
+
+Figure A1: BFCL accuracy on the server (f32, light) and the S25 (f16, dark).
+
+Appendix F Accuracy at Larger KV Cache Budgets
+
+Table A3 extends the comparison of Table 3 in the main paper to 50% and 75% KV cache budgets.
+
+Table A3: Accuracy of the four compression policies and QCF selection at 50% and 75% KV cache budgets.
+
+50% budget
+75% budget
+
+Model
+Method
+RULER
+BFCL
+LongBench
+MBPP
+Avg.
+RULER
+BFCL
+LongBench
+MBPP
+Avg.
+
+Llama-3.2-1B
+H2O
+37.1
+23.0
+31.0
+46.7
+34.5
+43.0
+40.3
+31.2
+46.7
+40.3
+
+PyramidKV
+41.3
+0.7
+30.6
+41.2
+28.5
+49.0
+7.0
+31.3
+46.7
+33.5
+
+SnapKV
+47.9
+4.0
+31.1
+47.1
+32.5
+48.6
+22.0
+31.3
+47.1
+37.2
+
+AdaKV
+47.4
+6.7
+31.1
+47.5
+33.2
+49.0
+20.0
+31.4
+46.7
+36.8
+
+QCF
+47.2
+22.3
+31.0
+47.1
+36.9
+49.0
+41.3
+31.3
+46.7
+42.1
+
+Llama-3.2-3B
+H2O
+81.4
+42.0
+41.4
+57.2
+55.5
+85.0
+65.3
+41.7
+57.2
+62.3
+
+PyramidKV
+74.2
+11.0
+41.5
+58.4
+46.3
+85.1
+41.3
+41.6
+57.2
+56.3
+
+SnapKV
+79.9
+24.3
+41.5
+57.6
+50.8
+86.7
+47.7
+41.7
+58.0
+58.5
+
+AdaKV
+78.6
+29.0
+41.8
+58.8
+52.0
+84.0
+51.3
+41.9
+57.6
+58.7
+
+QCF
+80.5
+45.7
+41.6
+58.4
+56.5
+85.2
+67.0
+41.7
+58.0
+63.0
+
+Qwen2.5-1.5B
+H2O
+57.2
+41.7
+36.6
+57.6
+48.2
+76.9
+61.7
+37.3
+56.4
+58.1
+
+PyramidKV
+66.0
+3.0
+36.7
+51.4
+39.3
+80.2
+32.3
+37.5
+58.0
+52.0
+
+SnapKV
+72.1
+21.3
+37.1
+57.2
+46.9
+81.5
+39.7
+37.5
+57.2
+54.0
+
+AdaKV
+72.0
+23.3
+37.2
+58.0
+47.6
+80.4
+45.0
+37.5
+57.2
+55.0
+
+QCF
+73.5
+42.7
+37.2
+58.0
+52.8
+81.3
+62.3
+37.6
+57.6
+59.7
+
+Qwen2.5-3B
+H2O
+61.0
+41.7
+40.1
+69.6
+53.1
+70.1
+62.7
+41.1
+68.1
+60.5
+
+PyramidKV
+57.8
+2.3
+40.7
+28.4
+32.3
+71.7
+29.3
+41.5
+67.3
+52.5
+
+SnapKV
+65.6
+19.0
+40.9
+69.6
+48.8
+75.5
+43.7
+41.2
+68.1
+57.1
+
+AdaKV
+69.1
+20.3
+41.0
+70.0
+50.1
+76.2
+45.3
+41.2
+69.3
+58.0
+
+QCF
+67.8
+43.7
+41.0
+70.0
+55.6
+77.6
+66.0
+41.3
+68.1
+63.2
+
+Appendix G Manager Policy for the S25
+
+This is the Lua script that the Manager ran on the S25.
+
+⬇
+
+-- s25.lua: ARGUS Manager policy for the Galaxy S25 (one LLM engine with a foreground app).
+
+-- The Manager calls decide(ctx) on every monitor signal; ctx.engine holds the last heartbeat. Actions:
+
+-- kv.compress, restore_defaults, gpu.yield or gpu.offload, and decode.delay. A budget is a share of the
+
+-- KV at the turn's first kv.compress (engine flag --kv-budget-basis turn, for conversations). One long
+
+-- request uses the default basis (all tokens so far): the turn anchor would stay at its first kv.compress.
+
+-- GPU_SHARE picks the GPU lever. "on": gpu.yield and an FPS/thermal pace. "offload": gpu.offload
+
+-- (engine flags --tensor-partition 0.75 --tp-adaptive --tp-start-off) and a decode.delay guard
+
+-- from 60 C. "off": the KV budget only.
+
+-- Set FG_PKG, GPU_SHARE, FPS_PRIOR and GATING per run. The target FPS is the app's FPS while the
+
+-- engine does no work (FPS_TARGET = "auto"); FPS_PRIOR is the target until enough such samples exist.
+
+POLICY_META = { name = "s25", version = "1.0.0" }
+
+-- KV budget: thresholds per axis and budgets (fractions of the basis above).
+
+local TEMP_LO_C, TEMP_HI_C = 41.0, 51.0
+
+local ENTER = { memory = 0.40, thermal = 0.90, fps = 0.07, tbt = 0.05 }
+
+local EXIT = { memory = 0.30, thermal = 0.80, fps = 0.02, tbt = -0.10 }
+
+local AXES = { "memory", "fps", "tbt", "thermal" }
+
+local B_NORMAL, B_CRIT = 0.75, 0.25
+
+local THERM_CRIT_C, THERM_CRIT_REARM_C = 52.0, 51.0
+
+-- The TBT and thermal axes stop when the KV capacity is CAP_MIN tokens or less.
+
+local SELF_AXES = { tbt = true, thermal = true }
+
+local CAP_MIN = 2048
+
+-- Memory. ENTER 0.40 = 1200 MB, EXIT 0.30 = 1300 MB, MEM_CRIT 0.70 = 900 MB of MemAvailable.
+
+-- KV_HEADROOM_TOK = the engine's decode headroom (-n) for the growth prediction without
+
+-- kv_grow_tokens. KV_BPT_DEFAULT = Qwen2.5-1.5B F16 KV bytes per token (28 layers x 2 KV heads x 128
+
+-- x K,V x 2 B), used only when the heartbeat has no resident tokens.
+
+local MEM_HI_MB, MEM_LO_MB = 1600.0, 600.0
+
+local MEM_CRIT = 0.70
+
+local MEM_CRIT_REARM = MEM_CRIT - 0.05
+
+local MEM_PRE_MB = MEM_HI_MB - MEM_CRIT * (MEM_HI_MB - MEM_LO_MB)
+
+local MEM_WIN_S = 6.0
+
+local KV_HEADROOM_TOK = 256
+
+local KV_BPT_DEFAULT = 28672
+
+-- TBT axis. After a kv.compress, sampling pauses until the cache changes and TBT_SETTLE_TOKENS more
+
+-- tokens pass. After a pace or delay change, the next TBT_NOOP_TOKENS tokens are skipped.
+
+local TBT_TARGET_MS, TBT_ALPHA, TBT_MIN_SAMPLES = 100.0, 0.25, 3
+
+local TBT_SETTLE_TOKENS, TBT_NOOP_TOKENS = 150, 30
+
+-- "on": a TBT of TBT_SLOW_MS or more asks for B_CRIT (with tau). "off": the TBT axis asks for B_NORMAL only.
+
+local TBT_SLOW = "on"
+
+local TBT_SLOW_MS = 200.0
+
+if TBT_SLOW ~= "on" and TBT_SLOW ~= "off" then
+
+error("TBT_SLOW must be on|off, got " .. tostring(TBT_SLOW))
+
+end
+
+-- QCF gating: TAU goes with every non-critical budget. GATING = "off" sends no tau.
+
+local TAU = 0.20
+
+local GATING = "on"
+
+if GATING ~= "on" and GATING ~= "off" then
+
+error("GATING must be on|off, got " .. tostring(GATING))
+
+end
+
+-- Foreground app, GPU lever ("on" = gpu.yield + pace, "offload" = gpu.offload + thermal guard,
+
+-- "off" = KV budget only) and the app's FPS alone.
+
+local FG_PKG = "none"
+
+local GPU_SHARE = "on"
+
+if GPU_SHARE ~= "on" and GPU_SHARE ~= "off" and GPU_SHARE ~= "offload" then
+
+error("GPU_SHARE must be on|off|offload, got " .. tostring(GPU_SHARE))
+
+end
+
+local FPS_PRIOR = 30.0
+
+local FPS_ALPHA = 0.3
+
+-- Target FPS. "auto": the median of the last FPS_REF_N FPS samples taken while the engine is neither in
+
+-- prefill nor in decode (before it starts and between turns), FPS_REF_SKIP_S after it stops. FPS_PRIOR
+
+-- until FPS_REF_MIN_N samples exist. "prior": FPS_PRIOR always.
+
+local FPS_TARGET = "auto"
+
+local FPS_REF_N, FPS_REF_MIN_N, FPS_REF_SKIP_S = 30, 5, 1.0
+
+if FPS_TARGET ~= "auto" and FPS_TARGET ~= "prior" then
+
+error("FPS_TARGET must be auto|prior, got " .. tostring(FPS_TARGET))
+
+end
+
+-- GPU ladder. FPS window for the KV fps axis; decode-only FPS window and decode-seconds timers for
+
+-- the ladder. A climb from rung FPS_EVAL_RUNG or higher needs the FPS pressure to have fallen by
+
+-- FPS_GAIN_MIN since the ladder entered; otherwise the FPS pace stops for FPS_STOP_S.
+
+-- Offload mode has one rung (gpu.offload on). It stays on until the app stops reporting FPS.
+
+local YIELD_LADDER = GPU_SHARE == "offload" and { 1 } or { 4, 3, 2, 2, 1 }
+
+local FPS_PACE = { 5, 10, 20, 40, 80 }
+
+local APP_GONE_S = 3.0
+
+local FPS_WIN_S, FPS_WIN_MIN_N = 5.0, 3
+
+local FPS_EVAL_RUNG, FPS_GAIN_MIN, FPS_STOP_S = 2, 0.05, 600.0
+
+local FPS_DEC_N, FPS_DEC_MIN_N, FPS_DEC_MAX_AGE_S = 12, 4, 300.0
+
+local DEC_HOLD_S, DEC_STEP_S, DEC_RELEASE_S = 3.0, 5.0, 30.0
+
+-- Thermal pace: ms per token per rung. PACE_ENTER 0.80 = 49 C, PACE_EXIT 0.70 = 48 C.
+
+local THERM_PACE = { 10, 20, 40, 80 }
+
+local PACE_ENTER, PACE_EXIT, PACE_STEP_S = 0.80, 0.70, 60.0
+
+-- Offload mode, thermal guard: at TP_GUARD_ENTER_C or above, decode.delay climbs DELAY_LADDER
+
+-- (ms per token) every DELAY_STEP_S; at TP_GUARD_EXIT_C or below it goes back to 0.
+
+local TP_GUARD_ENTER_C, TP_GUARD_EXIT_C = 60.0, 57.0
+
+local DELAY_LADDER, DELAY_STEP_S = { 10, 20, 40, 80, 160 }, 30.0
+
+-- State. `applied` = the KV budget last sent; relieving[axis] = true while that axis relieves.
+
+-- fps.base = the target FPS; fps.ewma is kept for the logs.
+
+local applied
+
+local relieving = {}
+
+local fps = { ewma = nil, base = nil }
+
+local mem = { win = {} }
+
+local memx = { crit_armed = true, pre_key = nil }
+
+local thx = { crit_armed = true }
+
+local tbt = { ewma = nil, samples = 0, last_p = nil, pending = nil, hold_from = nil }
+
+local gate = { latched = false, lc_seq = nil, prev_applied = nil }
+
+local req = { id = nil }
+
+local yld = { every = 0, rung = 0, since = nil, calm_since = nil, applied = 0, seen = nil,
+
+hot_since = nil, p_ref = nil, stopped_until = nil, stop_now = false }
+
+local dec = { win = {}, t = 0.0, last = nil, p = 0.0, med = nil, n = 0 }
+
+local fps_win = {}
+
+local ref = { win = {}, busy_t = nil }
+
+local last_p = nil
+
+local last_win = { p = 0.0, med = nil }
+
+local tpace = { rung = 0, since = nil }
+
+local pace = { applied = 0, last_f_rung = 0, last_t = 0 }
+
+local dly = { guard = false, rung = 0, since = nil, applied = 0 }
+
+local function clamp01(x)
+
+return math.min(math.max(x, 0.0), 1.0)
+
+end
+
+local function median(sorted)
+
+local n = #sorted
+
+return (n % 2 == 1) and sorted[(n + 1) / 2] or 0.5 * (sorted[n / 2] + sorted[n / 2 + 1])
+
+end
+
+local function temp_of(ctx)
+
+return ctx.signal and ctx.signal.thermal and ctx.signal.thermal.temp_c
+
+end
+
+-- The Manager's Lua sandbox has no `os`, but it has `io`.
+
+local function uptime_s()
+
+local f = io.open("/proc/uptime", "r")
+
+if not f then return nil end
+
+local up = f:read("n")
+
+f:close()
+
+return up
+
+end
+
+-- Read the foreground FPS once per call.
+
+local function fps_read()
+
+if not FG_PKG or FG_PKG == "none" or not (sys and sys.foreground_fps) then return nil end
+
+local ok, v = pcall(sys.foreground_fps, FG_PKG)
+
+if not ok or v == nil then return nil end
+
+fps.ewma = fps.ewma and (FPS_ALPHA * v + (1.0 - FPS_ALPHA) * fps.ewma) or v
+
+return v
+
+end
+
+-- Update the target FPS (fps.base) from the FPS read in this call.
+
+local function target_update(ctx, now, v)
+
+local ph = ctx.engine and ctx.engine.phase
+
+if ph == "prefill" or ph == "decode" then
+
+ref.busy_t = now
+
+elseif FPS_TARGET == "auto" and v ~= nil and now
+
+and (ref.busy_t == nil or now - ref.busy_t >= FPS_REF_SKIP_S) then
+
+ref.win[#ref.win + 1] = v
+
+if #ref.win > FPS_REF_N then table.remove(ref.win, 1) end
+
+end
+
+if v == nil then return end
+
+if #ref.win >= FPS_REF_MIN_N then
+
+local s = { table.unpack(ref.win) }
+
+table.sort(s)
+
+fps.base = median(s)
+
+else
+
+fps.base = FPS_PRIOR
+
+end
+
+end
+
+-- Median FPS over the last FPS_WIN_S seconds; nil until FPS_WIN_MIN_N samples.
+
+local function fps_window_median(now, v)
+
+if v ~= nil then fps_win[#fps_win + 1] = { t = now, v = v } end
+
+local kept, vals = {}, {}
+
+for _, s in ipairs(fps_win) do
+
+if now - s.t <= FPS_WIN_S then
+
+kept[#kept + 1] = s
+
+vals[#vals + 1] = s.v
+
+end
+
+end
+
+fps_win = kept
+
+local n = #vals
+
+if n < FPS_WIN_MIN_N then return nil, n end
+
+table.sort(vals)
+
+return median(vals), n
+
+end
+
+-- Memory pressure from headroom: the largest MemAvailable of the last MEM_WIN_S seconds.
+
+local function mem_pressure(ctx, now)
+
+local m = ctx.signal and ctx.signal.memory
+
+local avail = m and m.available
+
+if not avail or avail <= 0 or not (m.total and m.total > 0) then return 0.0, nil end
+
+local mb = avail / 1048576.0
+
+if now then
+
+mem.win[#mem.win + 1] = { t = now, mb = mb }
+
+local kept = {}
+
+for _, s in ipairs(mem.win) do
+
+if now - s.t <= MEM_WIN_S then kept[#kept + 1] = s end
+
+end
+
+mem.win = kept
+
+for _, s in ipairs(kept) do mb = math.max(mb, s.mb) end
+
+end
+
+return clamp01((MEM_HI_MB - mb) / (MEM_HI_MB - MEM_LO_MB)), mb
+
+end
+
+-- TBT pressure on the TBT minus the pause in force (the pace, or the thermal guard in offload mode).
+
+local function tbt_pressure(ctx)
+
+local e = ctx.engine
+
+local tok = e.kv_cache_tokens
+
+local settled = true
+
+if tbt.pending and tok then
+
+local pd = tbt.pending
+
+if not pd.landed_at and (tok < pd.sent_at or tok >= pd.sent_at + TBT_NOOP_TOKENS) then
+
+pd.landed_at = tok
+
+end
+
+if pd.landed_at and tok - pd.landed_at >= TBT_SETTLE_TOKENS then
+
+tbt.pending = nil
+
+tbt.ewma, tbt.samples = nil, 0
+
+else
+
+settled = false
+
+end
+
+end
+
+if tbt.hold_from and tok then
+
+if tok < tbt.hold_from then tbt.hold_from = tok end -- compressed meanwhile
+
+if tok - tbt.hold_from < TBT_NOOP_TOKENS then settled = false else tbt.hold_from = nil end
+
+end
+
+if settled and e.phase == "decode" and e.tbt_ms and e.tbt_ms > 0 then
+
+local v = math.max(e.tbt_ms - (pace.applied or 0) - (dly.applied or 0), 1.0)
+
+tbt.ewma = tbt.ewma and (TBT_ALPHA * v + (1.0 - TBT_ALPHA) * tbt.ewma) or v
+
+tbt.samples = tbt.samples + 1
+
+end
+
+if not tbt.ewma or tbt.samples < TBT_MIN_SAMPLES then return tbt.last_p or -1.0 end
+
+tbt.last_p = (tbt.ewma - TBT_TARGET_MS) / TBT_TARGET_MS
+
+return tbt.last_p
+
+end
+
+-- The four pressures, plus MemAvailable in MB for the logs and the growth prediction.
+
+local function normalize(ctx, p_fps, now)
+
+local temp_c = temp_of(ctx)
+
+local thermal = ctx.pressure.thermal
+
+if temp_c then thermal = clamp01((temp_c - TEMP_LO_C) / (TEMP_HI_C - TEMP_LO_C)) end
+
+local p_mem, mem_mb = mem_pressure(ctx, now)
+
+return { memory = p_mem, thermal = thermal, fps = p_fps, tbt = tbt_pressure(ctx), mem_mb = mem_mb }
+
+end
+
+-- Budget the TBT axis asks for, once its samples are settled.
+
+local function tbt_budget(p_tbt)
+
+if p_tbt <= ENTER.tbt or tbt.pending or tbt.samples < TBT_MIN_SAMPLES then return nil end
+
+if TBT_SLOW == "on" and tbt.ewma >= TBT_SLOW_MS then return B_CRIT end
+
+return B_NORMAL
+
+end
+
+local function axis_off(axis, cap_tok)
+
+return SELF_AXES[axis] == true and (cap_tok == nil or cap_tok <= CAP_MIN)
+
+end
+
+-- Read the engine's answers to kv.compress. A QCF refusal latches: no gated budget until the next
+
+-- request, and `applied` goes back to the budget in force before the refused one.
+
+local function gate_check(e)
+
+if e.phase == "prefill" and gate.latched then
+
+gate.latched = false
+
+print("[s25][GATED] latch cleared: new request")
+
+end
+
+local answers = e.compress_answers
+
+if not answers then answers = e.last_compress and { e.last_compress } or {} end
+
+for _, lc in ipairs(answers) do
+
+if lc.seq_id ~= gate.lc_seq then
+
+gate.lc_seq = lc.seq_id
+
+if lc.tau and lc.status == "partial" and lc.reason and lc.reason:find("QCF gating", 1, true) then
+
+gate.latched = true
+
+if applied and math.abs(applied - lc.budget) < 1e-4 then applied = gate.prev_applied end
+
+tbt.pending = nil
+
+print(string.format(
+
+"[s25][GATED] refused budget=%.2f tau=%.2f achieved=%.3f applied=%.2f tok=%d reason=%s",
+
+lc.budget, lc.tau, lc.achieved or -1, applied or -1, e.kv_cache_tokens or -1, lc.reason))
+
+end
+
+end
+
+end
+
+end
+
+-- A new engine request clears the KV-side state. The GPU ladder, the pace and the guard keep theirs.
+
+local function request_check(e)
+
+local id = e.request_id
+
+if id == nil or id == req.id then return end
+
+if req.id ~= nil then
+
+print(string.format(
+
+"[s25][REQ] request %d -> %d: KV state cleared (applied=%.2f) tok=%d phase=%s",
+
+req.id, id, applied or -1, e.kv_cache_tokens or -1, tostring(e.phase)))
+
+applied = nil
+
+for axis in pairs(relieving) do relieving[axis] = nil end
+
+tbt.ewma, tbt.samples, tbt.last_p, tbt.pending, tbt.hold_from = nil, 0, nil, nil, nil
+
+gate.latched, gate.prev_applied = false, nil
+
+memx.crit_armed = true
+
+thx.crit_armed = true
+
+end
+
+req.id = id
+
+end
+
+-- The KV growth of the next prefill, in slots per layer, and the bytes per slot. nil when the engine
+
+-- reports no pending prefill.
+
+local function predicted_growth(e)
+
+local pend = e.pending_prefill_tokens
+
+if not pend or pend <= 0 then return nil end
+
+local tok = e.kv_cache_tokens
+
+local bpt = (tok and tok > 0 and e.kv_cache_bytes and e.kv_cache_bytes > 0)
+
+and (e.kv_cache_bytes / tok) or KV_BPT_DEFAULT
+
+local grow = e.kv_grow_tokens
+
+if grow == nil then
+
+-- Engine without kv_grow_tokens: resident + prompt + headroom against the capacity.
+
+local fill = (e.kv_fill and e.kv_fill > 0 and e.kv_fill <= 1.0) and e.kv_fill or nil
+
+local cap = (fill and tok and tok > 0) and (tok / fill) or nil
+
+if not cap then return nil end
+
+grow = math.max(0, math.ceil((tok or 0) + pend + KV_HEADROOM_TOK - cap))
+
+end
+
+return grow, bpt, pend
+
+end
+
+-- Pre-emptive compression: while the engine waits between turns with the next prompt known, a
+
+-- predicted MemAvailable under MEM_PRE_MB sends B_CRIT, ungated, once per pending prompt.
+
+local function pregrow(ctx, p)
+
+local e = ctx.engine
+
+if e.phase ~= "idle" or not p.mem_mb then return nil end
+
+local grow, bpt, pend = predicted_growth(e)
+
+if not grow or grow <= 0 then return nil end
+
+local key = tostring(e.request_id) .. ":" .. tostring(pend)
+
+if memx.pre_key == key then return nil end
+
+local grow_mb = grow * bpt / 1048576.0
+
+local after = p.mem_mb - grow_mb
+
+if after >= MEM_PRE_MB then return nil end
+
+memx.pre_key = key
+
+local p_pred = clamp01((MEM_HI_MB - after) / (MEM_HI_MB - MEM_LO_MB))
+
+local budget = B_CRIT
+
+-- While the memory axis relieves anyway, the budget counts as sent. Otherwise `applied` stays: a
+
+-- relieving flag with p_mem under EXIT would only be cleared next call and send restore_defaults.
+
+if relieving.memory then
+
+gate.prev_applied = applied
+
+applied = math.min(applied or budget, budget)
+
+end
+
+print(string.format(
+
+"[s25][FIRING] kv.compress budget=%.2f axis=%s p_mem=%.3f p_therm=%.3f p_fps=%.3f fps=%.1f/%.1f p_tbt=%.3f tbt=%.1f fill=%.2f tok=%d temp_c=%.1f tau=%s mem_mb=%.0f why=pregrow pending=%d grow_tok=%d grow_mb=%.0f mem_after=%.0f p_pred=%.3f",
+
+budget, "memory", p.memory, p.thermal, p.fps, fps.ewma or -1, fps.base or -1, p.tbt, tbt.ewma or -1,
+
+e.kv_fill or -1, e.kv_cache_tokens or -1, temp_of(ctx) or -1, "none", p.mem_mb, pend, grow, grow_mb,
+
+after, p_pred))
+
+return { type = "kv.compress", budget = budget, tau = nil }
+
+end
+
+-- Part 1: KV budget. Returns kv.compress, restore_defaults or nil.
+
+local function kv_decide(ctx, p_fps, now)
+
+local e = ctx.engine
+
+if not e.seen then return nil end
+
+request_check(e)
+
+gate_check(e)
+
+local p = normalize(ctx, p_fps, now)
+
+last_p = p
+
+local fill = (e.kv_fill and e.kv_fill > 0 and e.kv_fill <= 1.0) and e.kv_fill or nil
+
+local cap_tok = (fill and e.kv_cache_tokens and e.kv_cache_tokens > 0)
+
+and (e.kv_cache_tokens / fill) or nil
+
+-- Leave axes under EXIT. The fps axis leaves only when the request ends (request_check).
+
+local still_relieving = false
+
+for _, axis in ipairs(AXES) do
+
+if relieving[axis] then
+
+if axis ~= "fps" and (p[axis] < EXIT[axis] or axis_off(axis, cap_tok)) then
+
+relieving[axis] = nil
+
+else
+
+still_relieving = true
+
+end
+
+end
+
+end
+
+if applied and not still_relieving then
+
+-- restore_defaults also clears the engine's yield, offload and pause: the ladders resend theirs.
+
+applied, yld.applied, pace.applied, dly.applied = nil, nil, nil, nil
+
+print(string.format(
+
+"[s25][RESTORE] p_mem=%.3f p_therm=%.3f p_fps=%.3f fps=%.1f/%.1f p_tbt=%.3f tbt=%.1f mem_mb=%.0f",
+
+p.memory, p.thermal, p.fps, fps.ewma or -1, fps.base or -1, p.tbt, tbt.ewma or -1, p.mem_mb or -1))
+
+return { type = "restore_defaults" }
+
+end
+
+-- The lowest budget any relieving axis asks for. The fps axis enters only while the engine works:
+
+-- low FPS in the gap between turns is not the engine's.
+
+local budget, a = nil, nil
+
+for _, axis in ipairs(AXES) do
+
+local idle = axis == "fps" and e.phase ~= "prefill" and e.phase ~= "decode"
+
+if not axis_off(axis, cap_tok) and (relieving[axis] or (p[axis] >= ENTER[axis] and not idle)) then
+
+relieving[axis] = true
+
+local b = B_NORMAL
+
+if axis == "tbt" then b = tbt_budget(p.tbt) end
+
+if b and (not budget or b < budget) then budget, a = b, axis end
+
+end
+
+end
+
+-- Memory critical: B_CRIT once per crossing (re-armed under MEM_CRIT_REARM or by a new request).
+
+if p.memory < MEM_CRIT_REARM then memx.crit_armed = true end
+
+local why = nil
+
+if p.memory >= MEM_CRIT and memx.crit_armed and relieving.memory then
+
+memx.crit_armed = false
+
+if not applied or applied > B_CRIT + 1e-6 then budget, a, why = B_CRIT, "memory", "crit" end
+
+end
+
+-- Thermal critical: B_CRIT once per crossing (re-armed under THERM_CRIT_REARM_C or by a new request).
+
+local temp_now = temp_of(ctx)
+
+if temp_now and temp_now < THERM_CRIT_REARM_C then thx.crit_armed = true end
+
+if not why and temp_now and temp_now >= THERM_CRIT_C and thx.crit_armed then
+
+thx.crit_armed = false
+
+if not applied or applied > B_CRIT + 1e-6 then budget, a, why = B_CRIT, "thermal", "crit" end
+
+end
+
+if not why then
+
+local pre = pregrow(ctx, p)
+
+if pre then return pre end
+
+end
+
+-- Send only a budget lower than the one in force.
+
+if not why and (not budget or (applied and budget >= applied - 1e-6)) then
+
+return nil
+
+end
+
+-- No tau on a critical budget or while memory is critical; after a refusal only ungated budgets go out.
+
+local critical = why ~= nil or (relieving.memory and p.memory >= MEM_CRIT)
+
+local tau = (GATING == "on" and not critical) and TAU or nil
+
+if tau and gate.latched then return nil end
+
+gate.prev_applied = applied
+
+applied = budget
+
+if e.kv_cache_tokens then tbt.pending = { sent_at = e.kv_cache_tokens, landed_at = nil } end
+
+if not why and a == "tbt" and budget == B_CRIT then why = "tbt_slow" end
+
+print(string.format(
+
+"[s25][FIRING] kv.compress budget=%.2f axis=%s p_mem=%.3f p_therm=%.3f p_fps=%.3f fps=%.1f/%.1f p_tbt=%.3f tbt=%.1f fill=%.2f tok=%d temp_c=%.1f tau=%s mem_mb=%.0f",
+
+budget, a, p.memory, p.thermal, p.fps, fps.ewma or -1, fps.base or -1, p.tbt, tbt.ewma or -1,
+
+e.kv_fill or -1, e.kv_cache_tokens or -1, temp_of(ctx) or -1, tau and string.format("%.2f", tau) or "none",
+
+p.mem_mb or -1) .. (why and (" why=" .. why) or ""))
+
+return { type = "kv.compress", budget = budget, tau = tau }
+
+end
+
+-- Part 2: GPU ladder on the decode FPS, timed in decode seconds (a turn decodes for 1-10 s only).
+
+-- Offload mode sends gpu.offload in place of gpu.yield and does not step down on calm FPS.
+
+local function yield_decide(ctx, now, fg_v)
+
+local why = nil
+
+local ph = ctx.engine.phase
+
+local decoding = ph == "decode"
+
+if decoding then
+
+if dec.last then dec.t = dec.t + math.min(math.max(now - dec.last, 0.0), 2.0) end
+
+dec.last = now
+
+if fg_v ~= nil then
+
+dec.win[#dec.win + 1] = { t = now, v = fg_v }
+
+if #dec.win > FPS_DEC_N then table.remove(dec.win, 1) end
+
+end
+
+else
+
+dec.last = nil
+
+end
+
+local kept, vals = {}, {}
+
+for _, x in ipairs(dec.win) do
+
+if now - x.t <= FPS_DEC_MAX_AGE_S then kept[#kept + 1] = x; vals[#vals + 1] = x.v end
+
+end
+
+dec.win = kept
+
+table.sort(vals)
+
+local n = #vals
+
+dec.n = n
+
+dec.med = n >= FPS_DEC_MIN_N and median(vals) or nil
+
+dec.p = dec.med and clamp01(1.0 - dec.med / (fps.base or FPS_PRIOR)) or 0.0
+
+local p_dec = dec.p
+
+if decoding then
+
+yld.hot_since = (dec.med and p_dec >= ENTER.fps) and (yld.hot_since or dec.t) or nil
+
+yld.calm_since = (dec.med and p_dec < EXIT.fps) and (yld.calm_since or dec.t) or nil
+
+end
+
+local held = yld.hot_since ~= nil and dec.t - yld.hot_since >= DEC_HOLD_S
+
+if fg_v ~= nil then
+
+yld.seen = now
+
+print(string.format("[s25][FPS] up=%.1f v=%.1f med=%.1f n=%d p_win=%.3f held=%s phase=%s dec_med=%.1f dec_n=%d p_dec=%.3f",
+
+now, fg_v, last_win.med or -1, last_win.n or 0, last_win.p, tostring(held), tostring(ph), dec.med or -1, n, p_dec))
+
+end
+
+local retry = false
+
+if yld.stopped_until and now >= yld.stopped_until then yld.stopped_until, retry = nil, true end
+
+if yld.seen == nil or now - yld.seen > APP_GONE_S then
+
+-- The app stopped reporting FPS: drop the ladder.
+
+if yld.rung > 0 then why = "gone" end
+
+yld.rung, yld.since, yld.calm_since, yld.hot_since = 0, nil, nil, nil
+
+yld.p_ref, yld.stopped_until = nil, nil
+
+fps_win = {}
+
+dec.win = {}
+
+elseif last_p and decoding then
+
+if GPU_SHARE ~= "offload" and yld.rung > 0 and yld.calm_since and dec.t - yld.calm_since >= DEC_RELEASE_S then
+
+yld.rung, yld.since, why = yld.rung - 1, dec.t, "calm"
+
+yld.calm_since = dec.t
+
+if yld.rung == 0 then yld.stopped_until, yld.p_ref = nil, nil end
+
+elseif yld.rung == 0 and held then
+
+yld.rung, yld.since, why = 1, dec.t, "enter"
+
+yld.p_ref = p_dec
+
+elseif retry and held and yld.rung > 0 and yld.rung < #YIELD_LADDER then
+
+-- FPS_STOP_S after a stop, try the next rung once more from a new reference.
+
+yld.rung, yld.since, why, yld.p_ref = yld.rung + 1, dec.t, "retry", p_dec
+
+elseif yld.rung > 0 and yld.rung < #YIELD_LADDER and dec.t - yld.since >= DEC_STEP_S
+
+and held and not yld.stopped_until then
+
+if yld.rung >= FPS_EVAL_RUNG and yld.p_ref and p_dec > yld.p_ref - FPS_GAIN_MIN then
+
+yld.stopped_until, yld.stop_now, why = now + FPS_STOP_S, true, "stop"
+
+print(string.format(
+
+"[s25][FPSSTOP] rung=%d p_ref=%.3f p_win=%.3f gain=%.3f min=%.3f up=%.1f phase=%s",
+
+yld.rung, yld.p_ref, p_dec, yld.p_ref - p_dec, FPS_GAIN_MIN, now, tostring(ph)))
+
+else
+
+yld.rung, yld.since, why = yld.rung + 1, dec.t, "step"
+
+end
+
+end
+
+if yld.rung == 0 then yld.p_ref = nil end
+
+end
+
+yld.why = why or yld.why
+
+if why == "stop" then
+
+-- The rung (gpu.yield) is kept; only the FPS pace goes (pace_decide).
+
+return nil
+
+end
+
+-- Send a command only when the rung changed (after restore_defaults the engine is at 0).
+
+yld.every = yld.rung > 0 and YIELD_LADDER[yld.rung] or 0
+
+if yld.every == (yld.applied or 0) then
+
+yld.applied = yld.every
+
+return nil
+
+end
+
+why = why or "restore"
+
+yld.applied = yld.every
+
+local p = last_p
+
+if GPU_SHARE == "offload" then
+
+print(string.format(
+
+"[s25][OFFLOAD] %s why=%s p_win=%.3f med=%.1f p_fps=%.3f p_tbt=%.3f kv=%.2f up=%.1f tok=%d phase=%s",
+
+yld.every > 0 and "on" or "off", why, dec.p, dec.med or -1, p and p.fps or -1, p and p.tbt or -1,
+
+applied or -1, now, ctx.engine.kv_cache_tokens or -1, tostring(ph)))
+
+return { type = "gpu.offload", on = yld.every > 0 }
+
+end
+
+print(string.format(
+
+"[s25][YIELD] every=%d rung=%d why=%s p_win=%.3f med=%.1f p_fps=%.3f p_tbt=%.3f kv=%.2f up=%.1f tok=%d phase=%s src=decode",
+
+yld.every, yld.rung, why, dec.p, dec.med or -1, p and p.fps or -1, p and p.tbt or -1, applied or -1, now,
+
+ctx.engine.kv_cache_tokens or -1, tostring(ph)))
+
+return { type = "gpu.yield", every = yld.every }
+
+end
+
+-- Part 3: the pace. The pause sent is the larger of the thermal rung and the FPS rung's FPS_PACE
+
+-- (the FPS pace only while the engine decodes).
+
+local function pace_decide(ctx, now)
+
+local th = last_p and last_p.thermal
+
+local twhy = nil
+
+if th then
+
+if th >= PACE_ENTER then
+
+if tpace.rung == 0 then
+
+tpace.rung, tpace.since, twhy = 1, now, "enter"
+
+elseif tpace.rung < #THERM_PACE and now - tpace.since >= PACE_STEP_S then
+
+tpace.rung, tpace.since, twhy = tpace.rung + 1, now, "step"
+
+end
+
+elseif th < PACE_EXIT and tpace.rung > 0 then
+
+if now - tpace.since >= PACE_STEP_S then
+
+tpace.rung, tpace.since, twhy = tpace.rung - 1, now, "calm"
+
+end
+
+else
+
+-- Between EXIT and ENTER: hold the rung, and restart the climb/descent clock.
+
+if tpace.rung > 0 then tpace.since = now end
+
+end
+
+end
+
+local t_ms = tpace.rung > 0 and THERM_PACE[tpace.rung] or 0
+
+local f_rung = (yld.rung > 0 and not yld.stopped_until) and FPS_PACE[yld.rung] or 0
+
+local f_ms = ctx.engine.phase == "decode" and f_rung or 0
+
+local ms = math.max(t_ms, f_ms)
+
+if ms == (pace.applied or 0) then
+
+pace.applied = ms
+
+yld.stop_now = false
+
+pace.last_f_rung = f_rung
+
+return nil
+
+end
+
+-- A change with the same FPS rung and the same thermal value is a phase switch.
+
+local phase_switch = (not yld.stop_now) and f_rung > 0 and f_rung == pace.last_f_rung
+
+and t_ms == (pace.last_t or 0) and twhy == nil
+
+pace.last_f_rung, pace.last_t = f_rung, t_ms
+
+local axis = (t_ms >= f_ms and t_ms > 0) and "thermal" or ((f_ms > 0) and "fps" or "none")
+
+local why
+
+if yld.stop_now then
+
+yld.stop_now = false
+
+axis, why = (t_ms > 0) and "thermal" or "fps", "fps_stop"
+
+elseif phase_switch then
+
+axis, why = "fps", "fps_" .. tostring(ctx.engine.phase)
+
+elseif axis == "thermal" then
+
+why = "therm_" .. (twhy or "hold")
+
+elseif axis == "fps" then
+
+why = "fps_" .. (yld.why or "hold")
+
+else
+
+why = "release"
+
+end
+
+local prev = pace.applied
+
+pace.applied = ms
+
+-- The engine's TBT is an EWMA over tokens and still carries the old pace for a while: restart the
+
+-- TBT samples and skip the next TBT_NOOP_TOKENS tokens. Not for a phase switch (the pace rises at
+
+-- decode start, so TBT is read low for a few tokens, never high).
+
+if not phase_switch then
+
+tbt.ewma, tbt.samples = nil, 0
+
+tbt.hold_from = ctx.engine.kv_cache_tokens
+
+end
+
+print(string.format(
+
+"[s25][DELAY] ms=%d why=%s temp_c=%.1f up=%.1f tok=%d axis=%s prev=%d p_therm=%.3f therm_rung=%d fps_rung=%d p_win=%.3f phase=%s",
+
+ms, why, temp_of(ctx) or -1, now, ctx.engine.kv_cache_tokens or -1, axis, prev or -1, th or -1, tpace.rung,
+
+yld.rung, dec.p, tostring(ctx.engine.phase)))
+
+return { type = "decode.delay", ms = ms }
+
+end
+
+-- Part 3 in offload mode: the thermal guard. decode.delay climbs DELAY_LADDER while hot.
+
+local function delay_decide(ctx, now)
+
+local temp_c = temp_of(ctx)
+
+local why = nil
+
+if temp_c and not dly.guard and temp_c >= TP_GUARD_ENTER_C then
+
+dly.guard, dly.rung, dly.since, why = true, 1, now, "enter"
+
+elseif temp_c and dly.guard and temp_c <= TP_GUARD_EXIT_C then
+
+dly.guard, dly.rung, dly.since, why = false, 0, nil, "release"
+
+elseif temp_c and dly.guard and temp_c >= TP_GUARD_ENTER_C and dly.rung < #DELAY_LADDER
+
+and now - dly.since >= DELAY_STEP_S then
+
+dly.rung, dly.since, why = dly.rung + 1, now, "step"
+
+end
+
+if why == "enter" or why == "release" then
+
+print(string.format("[s25][TPGUARD] %s temp_c=%.1f up=%.1f tok=%d",
+
+dly.guard and "on" or "off", temp_c, now, ctx.engine.kv_cache_tokens or -1))
+
+end
+
+local ms = dly.rung > 0 and DELAY_LADDER[dly.rung] or 0
+
+if ms == (dly.applied or 0) then
+
+dly.applied = ms
+
+return nil
+
+end
+
+why = why or "restore"
+
+local prev = dly.applied
+
+dly.applied = ms
+
+-- As for the pace: restart the TBT samples and skip the next TBT_NOOP_TOKENS tokens.
+
+tbt.ewma, tbt.samples = nil, 0
+
+tbt.hold_from = ctx.engine.kv_cache_tokens
+
+print(string.format("[s25][DELAY] ms=%d why=%s temp_c=%.1f up=%.1f tok=%d axis=thermal prev=%d phase=%s",
+
+ms, why, temp_c or -1, now, ctx.engine.kv_cache_tokens or -1, prev or -1, tostring(ctx.engine.phase)))
+
+return { type = "decode.delay", ms = ms }
+
+end
+
+-- Entry point. One /proc/uptime read and one FPS read per call. Return the actions as a list when
+
+-- there are two or more, or when decode.delay is among them; otherwise the one action or nil.
+
+function decide(ctx)
+
+local now = uptime_s()
+
+local fg_v = fps_read()
+
+target_update(ctx, now, fg_v)
+
+local p_fps = 0.0
+
+if now then
+
+local med, n = fps_window_median(now, fg_v)
+
+last_win.med, last_win.n = med, n
+
+last_win.p = med and clamp01(1.0 - med / (fps.base or FPS_PRIOR)) or 0.0
+
+p_fps = last_win.p
+
+end
+
+local kv = kv_decide(ctx, p_fps, now)
+
+local y, d = nil, nil
+
+if now and ctx.engine.seen and GPU_SHARE ~= "off" then
+
+y = yield_decide(ctx, now, fg_v)
+
+if GPU_SHARE == "offload" then
+
+d = delay_decide(ctx, now)
+
+else
+
+d = pace_decide(ctx, now)
+
+end
+
+end
+
+local acts = {}
+
+acts[#acts + 1] = kv
+
+acts[#acts + 1] = y
+
+acts[#acts + 1] = d
+
+if d or #acts == 2 then return acts end
+
+return acts[1]
+
+end
+
+Appendix H Porting llama.cpp as an Engine
+
+This patch ports to llama.cpp the minimum functionality needed to communicate with the ARGUS Manager. It implements compression only as the simplest sliding window and does not include the other compression policies.
+
+Table A4: What changes in the two ways of porting ARGUS.
+
+IPC
+
+contract
+
+Accelerator
+
+backend
+
+Lua
+
+policy
+
+ARGUS Engine
+
+on a new platform
+
+No change
+Added or modified
+Modified
+
+Existing engine
+
+(e.g., llama.cpp)
+
+Added
+Little or none
+Modified
+
+⬇
+
+diff --git a/tools/completion/CMakeLists.txt b/tools/completion/CMakeLists.txt
+
+--- a/tools/completion/CMakeLists.txt
+
++++ b/tools/completion/CMakeLists.txt
+
+@@ -1,5 +1,5 @@
+
+set(TARGET llama-completion)
+
+-add_executable(${TARGET} completion.cpp)
+
++add_executable(${TARGET} completion.cpp argus-ipc.cpp)
+
+target_link_libraries(${TARGET} PRIVATE common llama ${CMAKE_THREAD_LIBS_INIT})
+
+target_compile_features(${TARGET} PRIVATE cxx_std_17)
+
+diff --git a/tools/completion/argus-ipc.cpp b/tools/completion/argus-ipc.cpp
+
+new file mode 100644
+
+--- /dev/null
+
++++ b/tools/completion/argus-ipc.cpp
+
+@@ -0,0 +1,396 @@
+
++#include "argus-ipc.h"
+
++
+
++#include "log.h"
+
++
+
++#include <nlohmann/json.hpp>
+
++
+
++#include <algorithm>
+
++#include <atomic>
+
++#include <chrono>
+
++#include <cmath>
+
++#include <cstdint>
+
++#include <cstdlib>
+
++#include <cstring>
+
++#include <deque>
+
++#include <mutex>
+
++#include <string>
+
++#include <thread>
+
++#include <vector>
+
++
+
++#ifndef _WIN32
+
++#include <netdb.h>
+
++#include <netinet/in.h>
+
++#include <netinet/tcp.h>
+
++#include <sys/socket.h>
+
++#include <sys/un.h>
+
++#include <unistd.h>
+
++#endif
+
++
+
++using json = nlohmann::ordered_json;
+
++
+
++#ifndef MSG_NOSIGNAL
+
++#define MSG_NOSIGNAL 0
+
++#endif
+
++
+
++// The Manager refuses larger frames, so the engine does too.
+
++static constexpr uint32_t ARGUS_MAX_FRAME = 64 * 1024;
+
++static constexpr int ARGUS_HEARTBEAT_MS = 1000;
+
++// StreamingLLM keeps four attention sinks; n_keep raises this when the prompt asks for more.
+
++static constexpr int ARGUS_MIN_SINK = 4;
+
++
+
++struct argus_link {
+
++ llama_context * ctx = nullptr;
+
++ int fd = -1;
+
++
+
++ uint64_t bytes_per_token = 0;
+
++ uint64_t n_ctx = 0;
+
++
+
++ // written by the decoding thread, read by the heartbeat thread
+
++ std::atomic<int> n_resident{0};
+
++ std::atomic<float> tbt_ms{0.0f};
+
++ std::atomic<int> phase{ARGUS_PHASE_IDLE};
+
++ std::atomic<bool> suspended{false};
+
++ std::atomic<bool> stop{false};
+
++
+
++ // decoding thread only
+
++ int n_evicted = 0; // tokens removed by kv.compress, so n_past + n_evicted is the uncompressed length
+
++ int delay_ms = 0;
+
++ bool have_last = false;
+
++ std::chrono::steady_clock::time_point t_last;
+
++
+
++ std::mutex write_mtx;
+
++ std::mutex inbox_mtx;
+
++ std::deque<json> inbox;
+
++ std::thread reader;
+
++ std::thread heartbeat;
+
++};
+
++
+
++#ifndef _WIN32
+
++
+
++static bool argus_read_all(int fd, void * buf, size_t n) {
+
++ auto * p = static_cast<uint8_t *>(buf);
+
++ while (n > 0) {
+
++ const ssize_t r = ::read(fd, p, n);
+
++ if (r <= 0) {
+
++ return false;
+
++ }
+
++ p += r;
+
++ n -= (size_t) r;
+
++ }
+
++ return true;
+
++}
+
++
+
++static bool argus_send(argus_link * link, const json & msg) {
+
++ const std::string body = msg.dump();
+
++ const uint32_t len = (uint32_t) body.size();
+
++ const uint8_t hdr[4] = { (uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t) len };
+
++
+
++ std::lock_guard<std::mutex> lock(link->write_mtx);
+
++ std::string frame((const char *) hdr, 4);
+
++ frame += body;
+
++ const char * p = frame.data();
+
++ size_t n = frame.size();
+
++ while (n > 0) {
+
++ const ssize_t w = ::send(link->fd, p, n, MSG_NOSIGNAL);
+
++ if (w <= 0) {
+
++ return false;
+
++ }
+
++ p += w;
+
++ n -= (size_t) w;
+
++ }
+
++ return true;
+
++}
+
++
+
++static int argus_connect(const std::string & addr) {
+
++ if (addr.rfind("unix:", 0) == 0) {
+
++ const std::string path = addr.substr(5);
+
++ sockaddr_un sa = {};
+
++ if (path.size() >= sizeof(sa.sun_path)) {
+
++ return -1;
+
++ }
+
++ sa.sun_family = AF_UNIX;
+
++ std::strncpy(sa.sun_path, path.c_str(), sizeof(sa.sun_path) - 1);
+
++ const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+
++ if (fd >= 0 && ::connect(fd, (sockaddr *) &sa, sizeof(sa)) == 0) {
+
++ return fd;
+
++ }
+
++ if (fd >= 0) {
+
++ ::close(fd);
+
++ }
+
++ return -1;
+
++ }
+
++ if (addr.rfind("tcp:", 0) == 0) {
+
++ const std::string hp = addr.substr(4);
+
++ const size_t colon = hp.rfind(':');
+
++ if (colon == std::string::npos) {
+
++ return -1;
+
++ }
+
++ const std::string host = hp.substr(0, colon);
+
++ const std::string port = hp.substr(colon + 1);
+
++ addrinfo hints = {};
+
++ hints.ai_family = AF_UNSPEC;
+
++ hints.ai_socktype = SOCK_STREAM;
+
++ addrinfo * res = nullptr;
+
++ if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0) {
+
++ return -1;
+
++ }
+
++ int fd = -1;
+
++ for (addrinfo * ai = res; ai; ai = ai->ai_next) {
+
++ fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+
++ if (fd >= 0 && ::connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) {
+
++ break;
+
++ }
+
++ if (fd >= 0) {
+
++ ::close(fd);
+
++ }
+
++ fd = -1;
+
++ }
+
++ ::freeaddrinfo(res);
+
++ if (fd >= 0) {
+
++ const int one = 1;
+
++ ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+
++ }
+
++ return fd;
+
++ }
+
++ return -1;
+
++}
+
++
+
++// A directive is accepted whole or dropped whole, as the Manager's own decoder does: a command
+
++// it cannot parse means the frame is unusable, and no response is sent for it.
+
++static bool argus_valid_directive(const json & msg) {
+
++ if (!msg.is_object() || msg.value("type", "") != "directive" ||
+
++ !msg.contains("seq_id") || !msg["seq_id"].is_number_unsigned() ||
+
++ !msg.contains("commands") || !msg["commands"].is_array()) {
+
++ return false;
+
++ }
+
++ for (const auto & c : msg["commands"]) {
+
++ if (!c.is_object() || !c.contains("type") || !c["type"].is_string()) {
+
++ return false;
+
++ }
+
++ const std::string t = c["type"];
+
++ if (t == "kv.compress") {
+
++ if (!c.contains("budget") || !c["budget"].is_number()) {
+
++ return false;
+
++ }
+
++ const double b = c["budget"];
+
++ if (!std::isfinite(b) || !(b > 0.0 && b <= 1.0)) {
+
++ return false;
+
++ }
+
++ } else if (t == "decode.delay") {
+
++ if (!c.contains("ms") || !c["ms"].is_number_unsigned() || c["ms"].get<uint64_t>() > 1000) {
+
++ return false;
+
++ }
+
++ } else if (t == "gpu.yield") {
+
++ if (!c.contains("every") || !c["every"].is_number_unsigned() || c["every"].get<uint64_t>() > 64) {
+
++ return false;
+
++ }
+
++ } else if (t == "gpu.offload") {
+
++ if (!c.contains("on") || !c["on"].is_boolean()) {
+
++ return false;
+
++ }
+
++ } else if (t != "restore_defaults" && t != "suspend" && t != "resume") {
+
++ return false;
+
++ }
+
++ }
+
++ return true;
+
++}
+
++
+
++static void argus_reader_main(argus_link * link) {
+
++ while (!link->stop) {
+
++ uint8_t hdr[4];
+
++ if (!argus_read_all(link->fd, hdr, 4)) {
+
++ break;
+
++ }
+
++ const uint32_t len = ((uint32_t) hdr[0] << 24) | ((uint32_t) hdr[1] << 16) | ((uint32_t) hdr[2] << 8) | hdr[3];
+
++ if (len > ARGUS_MAX_FRAME) {
+
++ LOG_ERR("argus: frame of %u bytes exceeds the 64 KB cap, closing the link\n", len);
+
++ break;
+
++ }
+
++ std::string body(len, '\0');
+
++ if (!argus_read_all(link->fd, body.data(), len)) {
+
++ break;
+
++ }
+
++ json msg = json::parse(body, nullptr, false);
+
++ if (!argus_valid_directive(msg)) {
+
++ LOG_WRN("argus: dropping an unusable frame: %s\n", body.c_str());
+
++ continue;
+
++ }
+
++ std::lock_guard<std::mutex> lock(link->inbox_mtx);
+
++ link->inbox.push_back(std::move(msg));
+
++ }
+
++ if (!link->stop) {
+
++ LOG_WRN("argus: the Manager closed the link; inference continues without it\n");
+
++ }
+
++}
+
++
+
++static void argus_heartbeat_main(argus_link * link) {
+
++ while (!link->stop) {
+
++ const uint64_t n = (uint64_t) link->n_resident.load();
+
++ const int ph = link->phase.load();
+
++ const bool susp = link->suspended.load();
+
++ json hb = {
+
++ {"type", "heartbeat"},
+
++ {"kv_cache_bytes", n * link->bytes_per_token},
+
++ {"kv_cache_budget_bytes", link->n_ctx * link->bytes_per_token},
+
++ {"kv_cache_tokens", n},
+
++ {"tbt_ms", link->tbt_ms.load()},
+
++ {"phase", ph == ARGUS_PHASE_PREFILL ? "prefill" : ph == ARGUS_PHASE_DECODE ? "decode" : "idle"},
+
++ {"state", susp ? "suspended" : ph == ARGUS_PHASE_IDLE ? "idle" : "running"},
+
++ };
+
++ if (!argus_send(link, hb)) {
+
++ break;
+
++ }
+
++ for (int i = 0; i < ARGUS_HEARTBEAT_MS / 10 && !link->stop; i++) {
+
++ std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
++ }
+
++ }
+
++}
+
++
+
++argus_link * argus_link_init(llama_context * ctx, ggml_type type_k, ggml_type type_v) {
+
++ const char * addr = std::getenv("ARGUS_MANAGER");
+
++ if (addr == nullptr || *addr == '\0') {
+
++ return nullptr;
+
++ }
+
++ const int fd = argus_connect(addr);
+
++ if (fd < 0) {
+
++ LOG_ERR("argus: cannot connect to the Manager at %s\n", addr);
+
++ return nullptr;
+
++ }
+
++
+
++ const llama_model * model = llama_get_model(ctx);
+
++ const int64_t n_head = llama_model_n_head(model);
+
++ const int64_t n_head_kv = llama_model_n_head_kv(model);
+
++ const int64_t n_embd_kv = n_head > 0 ? llama_model_n_embd(model) / n_head * n_head_kv : 0;
+
++
+
++ auto * link = new argus_link;
+
++ link->ctx = ctx;
+
++ link->fd = fd;
+
++ // follows the cache dtype, so a quantized cache reports fewer bytes at equal length
+
++ link->bytes_per_token = (uint64_t) llama_model_n_layer(model) *
+
++ (ggml_row_size(type_k, n_embd_kv) + ggml_row_size(type_v, n_embd_kv));
+
++ link->n_ctx = llama_n_ctx(ctx);
+
++
+
++ link->reader = std::thread(argus_reader_main, link);
+
++ link->heartbeat = std::thread(argus_heartbeat_main, link);
+
++ LOG_INF("argus: connected to the Manager at %s (%llu bytes per token)\n", addr, (unsigned long long) link->bytes_per_token);
+
++ return link;
+
++}
+
++
+
++void argus_link_free(argus_link * link) {
+
++ if (link == nullptr) {
+
++ return;
+
++ }
+
++ link->phase = ARGUS_PHASE_IDLE;
+
++ link->stop = true;
+
++ ::shutdown(link->fd, SHUT_RDWR);
+
++ link->reader.join();
+
++ link->heartbeat.join();
+
++ ::close(link->fd);
+
++ delete link;
+
++}
+
++
+
++// Shrink sequence 0 to budget * (uncompressed length), keeping the sinks and the newest tokens.
+
++static json argus_kv_compress(argus_link * link, double budget, int & n_past, int n_keep) {
+
++ llama_memory_t mem = llama_get_memory(link->ctx);
+
++ if (!llama_memory_can_shift(mem)) {
+
++ return {{"status", "rejected"}, {"reason", "this model's memory cannot shift positions"}};
+
++ }
+
++ const int logical = n_past + link->n_evicted;
+
++ const int target = std::max((int) (logical * budget), 1);
+
++ if (target >= n_past) {
+
++ return {{"status", "ok"}};
+
++ }
+
++ const int sink = std::min(std::max(n_keep, ARGUS_MIN_SINK), n_past);
+
++ const int keep = std::max(target, sink);
+
++ const int n_discard = n_past - keep;
+
++ if (n_discard > 0) {
+
++ llama_memory_seq_rm (mem, 0, sink, sink + n_discard);
+
++ llama_memory_seq_add(mem, 0, sink + n_discard, n_past, -n_discard);
+
++ LOG_INF("argus: kv.compress %.3f: %d -> %d tokens (uncompressed %d)\n", budget, n_past, n_past - n_discard, logical);
+
++ n_past -= n_discard;
+
++ link->n_evicted += n_discard;
+
++ }
+
++ if (n_past > target) {
+
++ return {{"status", "partial"}, {"achieved", (double) n_past / logical},
+
++ {"reason", "the first " + std::to_string(sink) + " tokens are kept"}};
+
++ }
+
++ return {{"status", "ok"}};
+
++}
+
++
+
++int argus_link_poll(argus_link * link, int & n_past, int n_keep, argus_phase phase) {
+
++ if (link == nullptr) {
+
++ return 0;
+
++ }
+
++ link->phase = phase;
+
++ const int n_past_before = n_past;
+
++ do {
+
++ std::deque<json> batch;
+
++ {
+
++ std::lock_guard<std::mutex> lock(link->inbox_mtx);
+
++ batch.swap(link->inbox);
+
++ }
+
++ for (const json & dir : batch) {
+
++ json results = json::array();
+
++ for (const json & c : dir["commands"]) {
+
++ const std::string t = c["type"];
+
++ if (t == "kv.compress") {
+
++ results.push_back(argus_kv_compress(link, c["budget"].get<double>(), n_past, n_keep));
+
++ } else if (t == "decode.delay") {
+
++ LOG_INF("argus: decode delay %d -> %d ms\n", link->delay_ms, c["ms"].get<int>());
+
++ link->delay_ms = c["ms"].get<int>();
+
++ results.push_back({{"status", "ok"}});
+
++ } else if (t == "suspend") {
+
++ link->suspended = true;
+
++ results.push_back({{"status", "ok"}});
+
++ } else if (t == "resume") {
+
++ link->suspended = false;
+
++ results.push_back({{"status", "ok"}});
+
++ } else if (t == "restore_defaults") {
+
++ // evicted tokens cannot come back; restoring stops further pacing only
+
++ link->delay_ms = 0;
+
++ results.push_back({{"status", "ok"}});
+
++ } else {
+
++ results.push_back({{"status", "rejected"}, {"reason", "unsupported by llama.cpp: " + t}});
+
++ }
+
++ }
+
++ argus_send(link, {{"type", "response"}, {"seq_id", dir["seq_id"]}, {"results", results}});
+
++ }
+
++ link->n_resident = n_past;
+
++ if (link->suspended) {
+
++ link->have_last = false; // the pause is not time between tokens
+
++ std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
++ }
+
++ } while (link->suspended && !link->stop);
+
++ return n_past_before - n_past;
+
++}
+
++
+
++void argus_link_on_token(argus_link * link) {
+
++ if (link == nullptr) {
+
++ return;
+
++ }
+
++ if (link->delay_ms > 0) {
+
++ std::this_thread::sleep_for(std::chrono::milliseconds(link->delay_ms));
+
++ }
+
++ const auto now = std::chrono::steady_clock::now();
+
++ if (link->have_last) {
+
++ const float dt = std::chrono::duration<float, std::milli>(now - link->t_last).count();
+
++ const float prev = link->tbt_ms.load();
+
++ link->tbt_ms = prev == 0.0f ? dt : 0.8f * prev + 0.2f * dt;
+
++ }
+
++ link->t_last = now;
+
++ link->have_last = true;
+
++}
+
++
+
++#else
+
++
+
++argus_link * argus_link_init(llama_context *, ggml_type, ggml_type) {
+
++ if (std::getenv("ARGUS_MANAGER") != nullptr) {
+
++ LOG_ERR("argus: the Manager link is not supported on Windows\n");
+
++ }
+
++ return nullptr;
+
++}
+
++void argus_link_free(argus_link *) {}
+
++int argus_link_poll(argus_link *, int &, int, argus_phase) { return 0; }
+
++void argus_link_on_token(argus_link *) {}
+
++
+
++#endif
+
+diff --git a/tools/completion/argus-ipc.h b/tools/completion/argus-ipc.h
+
+new file mode 100644
+
+--- /dev/null
+
++++ b/tools/completion/argus-ipc.h
+
+@@ -0,0 +1,34 @@
+
++#pragma once
+
++
+
++// Optional link to an ARGUS Manager over its Manager--Engine IPC contract.
+
++//
+
++// Set ARGUS_MANAGER=tcp:<host>:<port> or unix:<path> to enable it. When the variable is unset the
+
++// link is never created and llama-completion behaves exactly as before.
+
++//
+
++// Wire format: a 4-byte big-endian length followed by a UTF-8 JSON message. The engine sends a
+
++// heartbeat every second and one response per directive. Supported commands are kv.compress
+
++// (StreamingLLM-style sliding window that keeps the first n_keep tokens), decode.delay, suspend,
+
++// resume and restore_defaults. gpu.yield and gpu.offload are answered "rejected".
+
++
+
++#include "ggml.h"
+
++#include "llama.h"
+
++
+
++struct argus_link;
+
++
+
++enum argus_phase {
+
++ ARGUS_PHASE_IDLE,
+
++ ARGUS_PHASE_PREFILL,
+
++ ARGUS_PHASE_DECODE,
+
++};
+
++
+
++// Returns nullptr when ARGUS_MANAGER is unset or the Manager cannot be reached.
+
++argus_link * argus_link_init(llama_context * ctx, ggml_type type_k, ggml_type type_v);
+
++void argus_link_free(argus_link * link);
+
++
+
++// Call once per loop iteration, on the thread that decodes, before the next llama_decode.
+
++// Applies the directives received since the last call and blocks while suspended.
+
++// Returns the number of tokens evicted from sequence 0; n_past is lowered by that amount.
+
++int argus_link_poll(argus_link * link, int & n_past, int n_keep, argus_phase phase);
+
++
+
++// Call after each sampled token. Updates the time between tokens and applies decode.delay.
+
++void argus_link_on_token(argus_link * link);
+
+diff --git a/tools/completion/completion.cpp b/tools/completion/completion.cpp
+
+--- a/tools/completion/completion.cpp
+
++++ b/tools/completion/completion.cpp
+
+@@ -5,6 +5,7 @@
+
+#include "sampling.h"
+
+#include "llama.h"
+
+#include "chat.h"
+
++#include "argus-ipc.h"
+
+#include <clocale>
+
+#include <cstdio>
+
+@@ -590,7 +591,14 @@ int main(int argc, char ** argv) {
+
+embd_inp.push_back(decoder_start_token_id);
+
+}
+
++ argus_link * argus = argus_link_init(ctx, params.cache_type_k, params.cache_type_v);
+
++
+
+while ((n_remain != 0 && !is_antiprompt) || params.interactive) {
+
++ const bool argus_prefill = embd.size() > 1 || n_consumed < (int) embd_inp.size();
+
++ if (argus_link_poll(argus, n_past, params.n_keep, argus_prefill ? ARGUS_PHASE_PREFILL : ARGUS_PHASE_DECODE) > 0) {
+
++ path_session.clear();
+
++ }
+
++
+
+// predict
+
+if (!embd.empty()) {
+
+// Note: (n_ctx - 4) here is to match the logic for commandline prompt handling via
+
+@@ -718,6 +726,7 @@ int main(int argc, char ** argv) {
+
+// LOG_DBG("last: %s\n", string_from(ctx, smpl->prev.to_vector()).c_str());
+
+embd.push_back(id);
+
++ argus_link_on_token(argus);
+
+if (params.conversation_mode && !waiting_for_first_input && !llama_vocab_is_eog(vocab, id)) {
+
+assistant_ss << common_token_to_piece(ctx, id, false);
+
+@@ -990,6 +999,8 @@ int main(int argc, char ** argv) {
+
+llama_state_save_file(ctx, path_session.c_str(), session_tokens.data(), session_tokens.size());
+
+}
+
++ argus_link_free(argus);
+
++
+
+LOG("\n\n");
+
+common_perf_print(ctx, smpl);
+
+Experimental support, please
+view the build logs
+for errors. Generated by
+
+L
+A
+T
+E
+
+xml
+
+.
+
+Instructions for reporting errors
+
+We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+methods listed below:
+
+Click the "Report Issue" () button, located in the page header.
+
+Tip: You can select the relevant text first, to include it in your report.
+
+Our team has already identified the following issues. We appreciate your time reviewing and reporting rendering errors we
+may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+all.
+
+Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a list of packages that need conversion, and welcome developer contributions.
+
+We gratefully acknowledge support from our major funders,
+member institutions, ,
+and all contributors.
+
+About ·
+Help ·
+Contact ·
+Subscribe ·
+Copyright ·
+Privacy ·
+Accessibility ·
+Operational Status (opens in new tab)

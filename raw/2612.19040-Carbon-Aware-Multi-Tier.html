@@ -1,0 +1,1494 @@
+<!DOCTYPE html><html lang="en">
+<head>
+<meta http-equiv="content-type" content="text/html; charset=UTF-8">
+<title>Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres</title>
+<!--Generated on Thu Jul 23 13:53:26 2026 by LaTeXML (version 0.8.8) http://dlmf.nist.gov/LaTeXML/.-->
+<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+<link rel="stylesheet" href="/static/browse/0.3.4/css/arxiv-html-papers-20260131.css" type="text/css">
+<script src="/static/browse/0.3.4/js/arxiv-html-papers-20260131.js"></script>
+<script>
+  // Restore the saved color scheme preference, or
+  // enact the browser preference if "automatic", 
+  // without expecting DOM load to have completed.
+  //
+  // Also restore any saved readingmode and ToC display preferences.
+  function initializeReadingPreferences() {
+    let saved_theme = localStorage.getItem("ar5iv_theme") || "automatic";
+    if (saved_theme === "automatic") {
+      if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        saved_theme = "dark";
+      }
+    }
+    if (saved_theme == "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.setAttribute("data-theme", "light");
+    }
+
+    const tocDisplay = localStorage.getItem('arxiv_html_paper_toc_display');
+    if (tocDisplay) {
+      document.documentElement.setAttribute("data-toc-display", tocDisplay);
+    }
+    const readingMode = localStorage.getItem('arxiv_html_paper_reading_mode');
+    if (readingMode) {
+      document.documentElement.setAttribute("data-reading-mode", readingMode);
+    }
+  }
+  // Run as soon as JS starts, to minimize repainting
+  initializeReadingPreferences();
+</script>
+<link rel="apple-touch-icon" sizes="180x180"
+  href="/static/browse/0.3.4/images/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32"
+  href="/static/browse/0.3.4/images/icons/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16"
+  href="/static/browse/0.3.4/images/icons/favicon-16x16.png">
+<link rel="manifest" href="/static/browse/0.3.4/images/icons/site.webmanifest">
+<link rel="mask-icon" href="/static/browse/0.3.4/images/icons/safari-pinned-tab.svg" color="#5bbad5">
+<link rel="stylesheet" type="text/css" media="screen" href="https://use.typekit.net/utz6mli.css"><link rel="stylesheet" href="https://static.arxiv.org/static/design-system/latest/design-system-components.css">
+<link rel="stylesheet" href="https://static.arxiv.org/static/design-system/latest/fonts.css"><style>
+  /* Reading mode hides the chrome and the empty .arxiv-html-header marker: the pinned JS reads
+     the marker's display to know which way to toggle. The marker draws no box. */
+  .arxiv-html-header { display: contents; }
+  html[data-reading-mode="enabled"] :is(.arxiv-html-site-chrome, .arxiv-html-header, .ds-site-footer) { display: none; }
+  /* The paper controls' icons are blocks, so they sit centred (the pinned JS shows the theme
+     icon by making its span a block). */
+  .arxiv-html-site-chrome .ds-site-header-tools svg { display: block; width: 18px; height: 18px; flex-shrink: 0; fill: currentColor; }
+  /* ar5iv dims every image in dark mode and puts it on a white wash, for paper figures;
+     arXiv's own render as they are (the logo on the bar, the funder logos on their white
+     chips). Important: ar5iv's dark rules are unlayered, as specific as
+     :root:not([data-theme]) img:not(.ltx_no_dark_filter). */
+  :is(.ds-site-header, .ds-site-footer) img { filter: none !important; }
+  .ds-site-header img { background-color: transparent !important; }
+
+  /* Wide (the theme's 1280px): the theme lays the body out as a grid whose full-width top rows
+     were the band's and its sticky reader bar's. The band takes the first and scrolls away; the
+     header, the paper's bar (no site navigation, the paper's controls), takes the second and
+     stays in view, the one sticky bar, with the anchor clearance that requires (DESIGN-POLICIES).
+     The controls show their names. */
+  @media (min-width: 1280px) {
+    html { scroll-padding-top: 80px; }
+    .arxiv-html-site-chrome { display: contents; }
+    .arxiv-html-site-chrome > #ds-announcement { grid-area: announce; }
+    .arxiv-html-site-chrome > .ds-site-header { grid-area: header; position: sticky; top: 0; z-index: 3; }
+    .arxiv-html-site-chrome .tool-icon { display: none; }
+  }
+  /* Narrow: the header scrolls away, and the controls show icons (names kept for screen
+     readers; Why HTML? goes). The theme's contents panel is fixed below where its old sticky
+     bar was, and hidden only once the reader has closed it, so until then it is an invisible box
+     over the header and the paper: it shows only while open, under the chrome, in its place in
+     the page. The paper's footer (build logs, reporting instructions) keeps the text's side
+     inset; the theme gives it none, so it met the screen edges. */
+  @media (max-width: 1279px) {
+    .arxiv-html-site-chrome .tool-wide { display: none; }
+    .arxiv-html-site-chrome .tool-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    html:not([data-toc-display="block"]) .ltx_page_navbar { display: none; }
+    .ltx_page_navbar { position: absolute; top: auto; }
+    .arxiv-html-footer { padding-inline: 1rem; }
+  }
+</style></head>
+<body>
+<a href="#infobox" class="ds-skip-link">Skip to main content</a>
+<dialog id="modal-form" aria-labelledby="modal-title" closedby="any">
+  <form id="modal-form-content" method="dialog" enctype="multipart/form-data">
+    <header class="modal-header">
+      <h5 id="modal-title" class="modal-title">Report GitHub Issue</h5>
+      <button type="submit" formnovalidate class="modal-close" aria-label="Close">×</button>
+    </header>
+
+    <div class="modal-body">
+      <label for="form_title">Title:</label>
+      <input class="form-control" id="form_title" name="form_title" required placeholder="Enter title">
+
+      <p id="selectedTextModalDescription" hidden>Content selection saved. Describe the issue below:</p>
+
+      <label for="description">Description:</label>
+      <textarea class="form-control" id="description" name="description" required maxlength="500"
+        placeholder="500 characters maximum"></textarea>
+    </div>
+
+    <footer class="modal-footer">
+      <button type="submit" value="internal-report" class="sr-only modal-submit">Submit without GitHub</button>
+      <button type="submit" value="github-report" class="modal-submit">Submit in GitHub</button>
+    </footer>
+  </form>
+</dialog><div class="arxiv-html-site-chrome">
+<div id="ds-announcement"></div>
+<script src="https://static.arxiv.org/static/design-system/latest/chrome/banner.js" defer></script>
+<script src="https://static.arxiv.org/static/design-system/latest/chrome/header.js" defer></script>
+<header class="ds-site-header ">
+  <a aria-hidden="true" tabindex="-1" href="https://arxiv.org/IgnoreMe" class="is-sr-only"></a>
+  <a href="https://arxiv.org/" class="ds-site-header-logo" aria-label="archive home">
+    <img src="https://static.arxiv.org/static/design-system/latest/logos/arxiv-logo.svg" alt="archive">
+  </a>
+  <button type="button" id="ds-nav-toggle" class="ds-site-header-nav-toggle"
+    aria-label="Open menu" aria-controls="ds-site-header-nav" aria-expanded="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+      <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+    </svg>
+  </button>
+<div class="ds-site-header-tools">    <a class="tool-wide" href="https://info.arxiv.org/about/accessible_HTML.html" target="_blank" rel="noopener">Why HTML?</a>
+    <button type="button" onclick="showModalForm();" title="Report an issue">
+      <svg class="tool-icon" aria-hidden="true" focusable="false" viewBox="0 0 640 640"><path d="M224 160C224 107 267 64 320 64C373 64 416 107 416 160L416 163.6C416 179.3 403.3 192 387.6 192L252.5 192C236.8 192 224.1 179.3 224.1 163.6L224.1 160zM569.6 172.8C580.2 186.9 577.3 207 563.2 217.6L465.4 290.9C470.7 299.8 474.7 309.6 477.2 320L576 320C593.7 320 608 334.3 608 352C608 369.7 593.7 384 576 384L480 384L480 416C480 418.6 479.9 421.3 479.8 423.9L563.2 486.4C577.3 497 580.2 517.1 569.6 531.2C559 545.3 538.9 548.2 524.8 537.6L461.7 490.3C438.5 534.5 395.2 566.5 344 574.2L344 344C344 330.7 333.3 320 320 320C306.7 320 296 330.7 296 344L296 574.2C244.8 566.5 201.5 534.5 178.3 490.3L115.2 537.6C101.1 548.2 81 545.3 70.4 531.2C59.8 517.1 62.7 497 76.8 486.4L160.2 423.9C160.1 421.3 160 418.7 160 416L160 384L64 384C46.3 384 32 369.7 32 352C32 334.3 46.3 320 64 320L162.8 320C165.3 309.6 169.3 299.8 174.6 290.9L76.8 217.6C62.7 207 59.8 186.9 70.4 172.8C81 158.7 101.1 155.8 115.2 166.4L224 248C236.3 242.9 249.8 240 264 240L376 240C390.2 240 403.7 242.8 416 248L524.8 166.4C538.9 155.8 559 158.7 569.6 172.8z" /></svg><span class="tool-label">Report Issue</span>
+    </button>    <a href="/abs/2612.19040v1" title="Back to abstract page">
+      <svg class="tool-icon" aria-hidden="true" focusable="false" viewBox="0 0 512 512"><path d="M502.6 278.6c12.5-12.5 12.5-32.8 0-45.3l-128-128c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L402.7 224 192 224c-17.7 0-32 14.3-32 32s14.3 32 32 32l210.7 0-73.4 73.4c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0l128-128zM160 96c17.7 0 32-14.3 32-32s-14.3-32-32-32L96 32C43 32 0 75 0 128L0 384c0 53 43 96 96 96l64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0c-17.7 0-32-14.3-32-32l0-256c0-17.7 14.3-32 32-32l64 0z"></path></svg><span class="tool-label">Back to Abstract</span>
+    </a>
+    <a href="/pdf/2612.19040v1" target="_blank" title="Download PDF">
+      <svg class="tool-icon" aria-hidden="true" focusable="false" viewBox="0 0 576 542"><path d="M208 48L96 48c-8.8 0-16 7.2-16 16l0 384c0 8.8 7.2 16 16 16l80 0 0 48-80 0c-35.3 0-64-28.7-64-64L32 64C32 28.7 60.7 0 96 0L229.5 0c17 0 33.3 6.7 45.3 18.7L397.3 141.3c12 12 18.7 28.3 18.7 45.3l0 149.5-48 0 0-128-88 0c-39.8 0-72-32.2-72-72l0-88zM348.1 160L256 67.9 256 136c0 13.3 10.7 24 24 24l68.1 0zM240 380l32 0c33.1 0 60 26.9 60 60s-26.9 60-60 60l-12 0 0 28c0 11-9 20-20 20s-20-9-20-20l0-128c0-11 9-20 20-20zm32 80c11 0 20-9 20-20s-9-20-20-20l-12 0 0 40 12 0zm96-80l32 0c28.7 0 52 23.3 52 52l0 64c0 28.7-23.3 52-52 52l-32 0c-11 0-20-9-20-20l0-128c0-11 9-20 20-20zm32 128c6.6 0 12-5.4 12-12l0-64c0-6.6-5.4-12-12-12l-12 0 0 88 12 0zm76-108c0-11 9-20 20-20l48 0c11 0 20 9 20 20s-9 20-20 20l-28 0 0 24 28 0c11 0 20 9 20 20s-9 20-20 20l-28 0 0 44c0 11-9 20-20 20s-20-9-20-20l0-128z" /></svg><span class="tool-label">Download PDF</span>
+    </a>    <button type="button" onclick="toggleNavTOC();" title="Toggle navigation">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 512 512"><path d="M40 48C26.7 48 16 58.7 16 72v48c0 13.3 10.7 24 24 24H88c13.3 0 24-10.7 24-24V72c0-13.3-10.7-24-24-24H40zM192 64c-17.7 0-32 14.3-32 32s14.3 32 32 32H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H192zm0 160c-17.7 0-32 14.3-32 32s14.3 32 32 32H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H192zm0 160c-17.7 0-32 14.3-32 32s14.3 32 32 32H480c17.7 0 32-14.3 32-32s-14.3-32-32-32H192zM16 232v48c0 13.3 10.7 24 24 24H88c13.3 0 24-10.7 24-24V232c0-13.3-10.7-24-24-24H40c-13.3 0-24 10.7-24 24zM40 368c-13.3 0-24 10.7-24 24v48c0 13.3 10.7 24 24 24H88c13.3 0 24-10.7 24-24V392c0-13.3-10.7-24-24-24H40z"></path></svg><span class="is-sr-only">Contents</span>
+    </button>
+    <button type="button" onclick="toggleReadingMode();" title="Hide the header and footer">
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 448 512"><path d="M32 32C14.3 32 0 46.3 0 64l0 96c0 17.7 14.3 32 32 32s32-14.3 32-32l0-64 64 0c17.7 0 32-14.3 32-32s-14.3-32-32-32L32 32zM64 352c0-17.7-14.3-32-32-32S0 334.3 0 352l0 96c0 17.7 14.3 32 32 32l96 0c17.7 0 32-14.3 32-32s-14.3-32-32-32l-64 0 0-64zM320 32c-17.7 0-32 14.3-32 32s14.3 32 32 32l64 0 0 64c0 17.7 14.3 32 32 32s32-14.3 32-32l0-96c0-17.7-14.3-32-32-32l-96 0zM448 352c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 64-64 0c-17.7 0-32 14.3-32 32s14.3 32 32 32l96 0c17.7 0 32-14.3 32-32l0-96z" /></svg><span class="is-sr-only">Reading mode</span>
+    </button>
+    <button type="button" class="color-tog" onclick="toggleColorScheme();" title="Toggle dark/light mode">
+      <span class="automatic-tog"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9h-1.9M20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12 20 8.69m-9.15 3.96h2.3L12 9l-1.15 3.65Z"></path></svg></span><span class="light-tog"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12 20 8.69Z"></path></svg></span><span class="dark-tog"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12c0-2.42-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12 20 8.69Z"></path></svg></span><span class="is-sr-only">Colour theme</span>
+    </button></div></header>
+<span class="arxiv-html-header"></span>
+</div><nav class="ltx_page_navbar">
+<nav class="ltx_TOC">
+<ol class="ltx_toclist">
+<li class="ltx_tocentry ltx_tocentry_abstract"><a href="#abstract1" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title">Abstract</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_section"><a href="#S1" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">1 </span>Introduction</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_section"><a href="#S2" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">2 </span>Related Work</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_section">
+<a href="#S3" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3 </span>Methodology</span></a>
+<ol class="ltx_toclist ltx_toclist_section">
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S3.SS1" title="In 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.1 </span>Quality of Responses (QoR)</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S3.SS2" title="In 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.2 </span>Carbon Emission Model</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S3.SS3" title="In 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.3 </span>Optimization Problem</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection">
+<a href="#S3.SS4" title="In 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.4 </span>Experimental Setup</span></a>
+<ol class="ltx_toclist ltx_toclist_subsection">
+<li class="ltx_tocentry ltx_tocentry_subsubsection"><a href="#S3.SS4.SSS1" title="In 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.4.1 </span>System Setting</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsubsection"><a href="#S3.SS4.SSS2" title="In 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.4.2 </span>Workload and Carbon Intensity Traces</span></a></li>
+</ol>
+</li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S3.SS5" title="In 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">3.5 </span>MILP Solution Approach</span></a></li>
+</ol>
+</li>
+<li class="ltx_tocentry ltx_tocentry_section">
+<a href="#S4" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">4 </span>Results</span></a>
+<ol class="ltx_toclist ltx_toclist_section">
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S4.SS1" title="In 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">4.1 </span>Impact of Infrastructure Heterogeneity on Carbon Savings</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S4.SS2" title="In 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">4.2 </span>Temporal Emission Profiles Across Regions</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S4.SS3" title="In 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">4.3 </span>Regional Variations in the Emissions-QoR Trade-off</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S4.SS4" title="In 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">4.4 </span>Sensitivity Analysis of Resource Utilization</span></a></li>
+</ol>
+</li>
+<li class="ltx_tocentry ltx_tocentry_section">
+<a href="#S5" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">5 </span>Discussion</span></a>
+<ol class="ltx_toclist ltx_toclist_section">
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S5.SS1" title="In 5 Discussion ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">5.1 </span>Regional Elasticity of Quality</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S5.SS2" title="In 5 Discussion ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">5.2 </span>Hardware Specialization via Multi-Tier Routing</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_subsection"><a href="#S5.SS3" title="In 5 Discussion ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">5.3 </span>Hardware Crossover Thresholds</span></a></li>
+</ol>
+</li>
+<li class="ltx_tocentry ltx_tocentry_section"><a href="#S6" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">6 </span>Threats to Validity</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_section"><a href="#S7" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title"><span class="ltx_tag ltx_tag_ref">7 </span>Conclusions</span></a></li>
+<li class="ltx_tocentry ltx_tocentry_bibliography"><a href="#bib" title="In Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_title">References</span></a></li>
+</ol></nav>
+</nav>
+<div class="ltx_page_main">
+<div id="infobox" class="infobox">
+  <a id="license-tr" href="https://info.arxiv.org/help/license/index.html#licenses-available">
+    License: CC BY 4.0
+  </a>
+  <div id="watermark-tr">
+arXiv:2612.19040v1 [cs.NI] 23 Jul 2026</div>
+</div><div class="ltx_page_content">
+<article class="ltx_document ltx_authors_1line">
+<h1 class="ltx_title ltx_title_document">Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres</h1>
+<div class="ltx_authors">
+<span class="ltx_creator ltx_role_author">
+<span class="ltx_personname">Kouider Chadli
+</span><span class="ltx_author_notes">
+<span class="ltx_contact ltx_role_affiliation">Lero – The Research Ireland Centre for Software
+</span>
+<span class="ltx_contact ltx_role_affiliation">University of Galway
+<br class="ltx_break"><span id="id1.1.id1" class="ltx_text ltx_font_typewriter">k.chadli1@universityofgalway.ie</span>, <span id="id2.2.id2" class="ltx_text ltx_font_typewriter">takfarinas.saber@universityofgalway.ie</span>
+</span></span></span>
+<span class="ltx_creator ltx_role_author">
+<span class="ltx_personname">Goetz Botterweck
+</span><span class="ltx_author_notes">
+<span class="ltx_contact ltx_role_affiliation">Lero – The Research Ireland Centre for Software
+</span>
+<span class="ltx_contact ltx_role_affiliation">Trinity College Dublin
+<br class="ltx_break"><span id="id3.1.id1" class="ltx_text ltx_font_typewriter">goetz.botterweck@tcd.ie</span>
+</span></span></span>
+<span class="ltx_creator ltx_role_author">
+<span class="ltx_personname">Takfarinas Saber
+</span><span class="ltx_author_notes">
+<span class="ltx_contact ltx_role_affiliation">Lero – The Research Ireland Centre for Software
+</span>
+<span class="ltx_contact ltx_role_affiliation">University of Galway
+<br class="ltx_break"><span id="id4.1.id1" class="ltx_text ltx_font_typewriter">k.chadli1@universityofgalway.ie</span>, <span id="id5.2.id2" class="ltx_text ltx_font_typewriter">takfarinas.saber@universityofgalway.ie</span>
+</span></span></span>
+</div>
+
+<div id="abstract1" class="ltx_abstract">
+<h6 class="ltx_title ltx_title_abstract">Abstract</h6>
+<p class="ltx_p">The energy demand of modern cloud services, particularly those involving generative AI, continues to escalate rapidly, contributing significantly to the carbon footprint of computing infrastructure. Strategies for carbon-aware computing must address services constrained to specific locations due to latency, privacy, or hardware limitations, where traditional batch scheduling or geographical load balancing are infeasible. We propose incorporating multiple service quality tiers and heterogeneous hardware configurations to minimize emissions while meeting quality of responses (QoR) constraints. We formalize the optimization problem as a mixed-integer linear program (MILP) that determines optimal resource provisioning and request allocation across tiers and instance types, explicitly accounting for temporal variations in grid carbon intensity. The MILP reduces emissions by exploiting temporal fluctuations in grid carbon intensity and hardware heterogeneity across instance types. Through simulations of a large-scale LLM inference service using diverse request traces and carbon intensity data from multiple regions, we demonstrate that this framework yields up to 25% additional emissions savings than an equivalent deployment restricted to homogeneous hardware.</p>
+</div>
+<div id="p1" class="ltx_para ltx_noindent">
+<p id="p1.1" class="ltx_p"><span id="p1.1.1" class="ltx_text ltx_font_bold">Keywords:</span> Sustainable computing, LLM inference, carbon emissions, multi-tier services, quality adaptation</p>
+</div>
+<section id="S1" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">1 </span>Introduction</h2>
+
+<div id="S1.p1" class="ltx_para">
+<p id="S1.p1.1" class="ltx_p">Modern cloud platforms are a growing source of emissions in the computing sector <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib4" title="2024 trends in datacenter services &amp; infrastructure" class="ltx_ref">30</a>]</cite>. While traditional workloads remain significant, generative AI is now a primary driver of data center expansion <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib9" title="The climate and sustainability implications of generative ai" class="ltx_ref">5</a>, <a href="#bib.bib10" title="Beyond efficiency: scaling ai sustainably" class="ltx_ref">40</a>]</cite>. Large language models (LLMs) are increasingly deployed across domains such as e-commerce, finance, and healthcare, with services like ChatGPT reaching around 200 million monthly users <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib1" title="CASPER: carbon-aware scheduling and provisioning for distributed web services" class="ltx_ref">31</a>, <a href="#bib.bib5" title="Preventing the immense increase in the life-cycle energy and carbon footprints of llm-powered intelligent chatbots" class="ltx_ref">17</a>]</cite>. This demand is reflected in rapidly rising energy consumption, growing at 25–33% annually <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib13" title="The unseen ai disruptions for power grids: llm-induced transients" class="ltx_ref">20</a>]</cite>, alongside increasing emissions reported by major cloud providers <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib6" title="2024 environmental report" class="ltx_ref">10</a>, <a href="#bib.bib7" title="2023 sustainability report" class="ltx_ref">23</a>, <a href="#bib.bib8" title="2024 environmental sustainability report" class="ltx_ref">25</a>]</cite>. Global data center energy use is projected to reach 945 TWh by 2030, with AI contributing <math id="S1.p1.1.m1" class="ltx_Math" alttext="\sim" display="inline" intent=":literal"><semantics><mo>∼</mo><annotation encoding="application/x-tex">\sim</annotation></semantics></math>35–50% <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib2" title="Energy and ai — energy demand from ai" class="ltx_ref">16</a>, <a href="#bib.bib3" title="Data centre energy use: critical review of models and results" class="ltx_ref">19</a>]</cite>.</p>
+</div>
+<div id="S1.p2" class="ltx_para">
+<p id="S1.p2.3" class="ltx_p">Two factors intensify this challenge. First, inference dominates operational impact, requiring up to 25<math id="S1.p2.1.m1" class="ltx_Math" alttext="\times" display="inline" intent=":literal"><semantics><mo>×</mo><annotation encoding="application/x-tex">\times</annotation></semantics></math> more compute annually than training and, in some cases, producing up to 1,400<math id="S1.p2.2.m2" class="ltx_Math" alttext="\times" display="inline" intent=":literal"><semantics><mo>×</mo><annotation encoding="application/x-tex">\times</annotation></semantics></math> higher emissions <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib12" title="Toward a systematic survey for carbon neutral data centers" class="ltx_ref">6</a>, <a href="#bib.bib11" title="Reducing the carbon impact of generative ai inference (today and in 2035)" class="ltx_ref">7</a>]</cite>. Second, LLM workloads significantly increase resource demand, with cloud operations already contributing about 0.6% of global <math id="S1.p2.3.m3" class="ltx_Math" alttext="\text{CO}_{2}" display="inline" intent=":literal"><semantics><msub><mtext>CO</mtext><mn>2</mn></msub><annotation encoding="application/x-tex">\text{CO}_{2}</annotation></semantics></math> emissions <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib12" title="Toward a systematic survey for carbon neutral data centers" class="ltx_ref">6</a>]</cite>. These trends highlight the need to consider not only how much computation is performed, but also when and where it runs. Carbon-aware computing exploits temporal and geographical variations in grid carbon intensity to reduce emissions <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib19" title="Exploring the potential of carbon-aware execution for scientific workflows" class="ltx_ref">37</a>, <a href="#bib.bib18" title="Carbon-aware computing for data centers with probabilistic performance guarantees" class="ltx_ref">13</a>]</cite>, with prior work showing benefits from aligning workloads with low-intensity periods <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib20" title="Let’s wait awhile: how temporal workload shifting can reduce carbon emissions in the cloud" class="ltx_ref">38</a>, <a href="#bib.bib21" title="Carbonscaler: leveraging cloud workload elasticity for optimizing carbon-efficiency" class="ltx_ref">15</a>]</cite>.</p>
+</div>
+<div id="S1.p3" class="ltx_para">
+<p id="S1.p3.1" class="ltx_p">We study how temporal variations in carbon intensity can guide LLM inference decisions, adapting service performance to reduce energy use and emissions. We model this via quality of responses (QoR), capturing how requests are distributed across performance tiers. The cost of LLM inference depends on model selection <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib22" title="Power hungry processing: watts driving the cost of ai deployment?" class="ltx_ref">21</a>]</cite>, compression <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib15" title="GPTQ: accurate post-training quantization for generative pre-trained transformers" class="ltx_ref">9</a>, <a href="#bib.bib14" title="Deep compression: compressing deep neural networks with pruning, trained quantization and huffman coding" class="ltx_ref">14</a>]</cite>, and output length <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib16" title="Demystifying cost-efficiency in llm serving over heterogeneous gpus" class="ltx_ref">18</a>, <a href="#bib.bib17" title="Taming the titans: a survey of efficient llm inference serving" class="ltx_ref">42</a>]</cite>. Accordingly, we address:</p>
+</div>
+<div id="S1.p4" class="ltx_para">
+<ul id="S1.I1" class="ltx_itemize">
+<li id="S1.I1.i1" class="ltx_item" style="list-style-type:none;">
+<span class="ltx_tag ltx_tag_item">•</span> 
+<div id="S1.I1.i1.p1" class="ltx_para">
+<p id="S1.I1.i1.p1.1" class="ltx_p"><span id="S1.I1.i1.p1.1.1" class="ltx_text ltx_font_bold">RQ1:</span> How can LLM routing be modeled to minimize carbon emissions across multiple quality tiers and heterogeneous infrastructure?</p>
+</div>
+</li>
+<li id="S1.I1.i2" class="ltx_item" style="list-style-type:none;">
+<span class="ltx_tag ltx_tag_item">•</span> 
+<div id="S1.I1.i2.p1" class="ltx_para">
+<p id="S1.I1.i2.p1.1" class="ltx_p"><span id="S1.I1.i2.p1.1.1" class="ltx_text ltx_font_bold">RQ2:</span> How can routing strategies leverage hardware heterogeneity while adapting to temporal carbon variations and QoR constraints?</p>
+</div>
+</li>
+</ul>
+</div>
+<div id="S1.p5" class="ltx_para">
+<p id="S1.p5.1" class="ltx_p">Our contributions are as follows:</p>
+</div>
+<div id="S1.p6" class="ltx_para">
+<ol id="S1.I2" class="ltx_enumerate">
+<li id="S1.I2.i1" class="ltx_item" style="list-style-type:none;">
+<span class="ltx_tag ltx_tag_item">1.</span> 
+<div id="S1.I2.i1.p1" class="ltx_para">
+<p id="S1.I2.i1.p1.1" class="ltx_p">We propose the first Mixed-Integer Linear Programming (MILP) formulation for the LLM routing problem that minimizes carbon emissions subject to QoR constraints across multiple service tiers and heterogeneous hardware.</p>
+</div>
+</li>
+<li id="S1.I2.i2" class="ltx_item" style="list-style-type:none;">
+<span class="ltx_tag ltx_tag_item">2.</span> 
+<div id="S1.I2.i2.p1" class="ltx_para">
+<p id="S1.I2.i2.p1.1" class="ltx_p">We develop optimization strategies that efficiently balance workloads across service tiers and hardware types.</p>
+</div>
+</li>
+</ol>
+</div>
+<div id="S1.p7" class="ltx_para">
+<p id="S1.p7.1" class="ltx_p">The remainder of this paper is organized as follows: Section <a href="#S2" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">2</span></a> reviews related work, Section <a href="#S3" title="3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">3</span></a> presents the methodology, Section <a href="#S4" title="4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">4</span></a> analyzes results and <a href="#S7" title="7 Conclusions ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">7</span></a> conclude the paper.</p>
+</div>
+</section>
+<section id="S2" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">2 </span>Related Work</h2>
+
+<div id="S2.p1" class="ltx_para">
+<p id="S2.p1.1" class="ltx_p">Service differentiation is widely used in distributed systems for resource arbitration and overload mitigation <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib24" title="TopFull: an adaptive top-down overload control for slo-oriented microservices" class="ltx_ref">28</a>, <a href="#bib.bib23" title="Defcon: preventing overload with graceful feature degradation" class="ltx_ref">24</a>]</cite>, and has recently been extended to support carbon reduction <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib25" title="Towards greener applications: enabling sustainable cloud native applications design" class="ltx_ref">35</a>]</cite>. Carbon-aware systems typically rely on Average Carbon Intensity due to its availability <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib29" title="Carbon-aware computing for datacenters" class="ltx_ref">29</a>, <a href="#bib.bib27" title="Caribou: fine-grained geospatial shifting of serverless applications for sustainability" class="ltx_ref">12</a>]</cite>, although Marginal Carbon Intensity provides finer granularity when accessible <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib30" title="On the limitations of carbon-aware temporal and spatial workload shifting in the cloud" class="ltx_ref">32</a>, <a href="#bib.bib31" title="Electricityemissions. jl: a framework for the comparison of carbon intensity signals" class="ltx_ref">11</a>]</cite>; our approach is agnostic to the signal used.</p>
+</div>
+<div id="S2.p2" class="ltx_para">
+<p id="S2.p2.1" class="ltx_p">Existing orchestration techniques, including spatio-temporal scheduling <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib32" title="Carbon-aware spatio-temporal workload shifting in edge–cloud environments: a review and novel algorithm" class="ltx_ref">4</a>]</cite> and DRL-based methods such as CARBON-DQN <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib33" title="Carbon-aware, energy-efficient, and sla-compliant virtual machine placement in cloud data centers using deep q-networks and agglomerative clustering" class="ltx_ref">1</a>]</cite>, optimize <span id="S2.p2.1.1" class="ltx_text ltx_font_italic">where</span> and <span id="S2.p2.1.2" class="ltx_text ltx_font_italic">when</span> workloads run. In contrast, we focus on <span id="S2.p2.1.3" class="ltx_text ltx_font_italic">what</span> is computed through fidelity adaptation, enabling emission reductions when migration is limited. Prior frameworks often assume binary service models <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib34" title="Carbon-aware quality adaptation for energy-intensive services" class="ltx_ref">39</a>]</cite> or homogeneous hardware <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib26" title="Enriching cloud-native applications with sustainability features" class="ltx_ref">34</a>]</cite>, which do not capture the complexity of LLM inference. We address this gap with multi-tier differentiation over heterogeneous hardware.</p>
+</div>
+</section>
+<section id="S3" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">3 </span>Methodology</h2>
+
+<div id="S3.p1" class="ltx_para">
+<p id="S3.p1.4" class="ltx_p">We study a <span id="S3.p1.4.1" class="ltx_text ltx_font_italic">multi-tier carbon-aware quality adaptation framework</span> in which services are delivered at <math id="S3.p1.1.m1" class="ltx_Math" alttext="K\geq 2" display="inline" intent=":literal"><semantics><mrow><mi>K</mi><mo>≥</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">K\geq 2</annotation></semantics></math> distinct quality levels <math id="S3.p1.2.m2" class="ltx_Math" alttext="Q=\{q_{1},q_{2},\ldots,q_{K}\}" display="inline" intent=":literal"><semantics><mrow><mi>Q</mi><mo>=</mo><mrow><mo stretchy="false">{</mo><msub><mi>q</mi><mn>1</mn></msub><mo>,</mo><msub><mi>q</mi><mn>2</mn></msub><mo>,</mo><mi mathvariant="normal">…</mi><mo>,</mo><msub><mi>q</mi><mi>K</mi></msub><mo stretchy="false">}</mo></mrow></mrow><annotation encoding="application/x-tex">Q=\{q_{1},q_{2},\ldots,q_{K}\}</annotation></semantics></math>, each representing a trade-off between service quality, computational cost, and carbon footprint (e.g., for LLM inference, <math id="S3.p1.3.m3" class="ltx_Math" alttext="q_{1}" display="inline" intent=":literal"><semantics><msub><mi>q</mi><mn>1</mn></msub><annotation encoding="application/x-tex">q_{1}</annotation></semantics></math> may be a lightweight distilled model and <math id="S3.p1.4.m4" class="ltx_Math" alttext="q_{K}" display="inline" intent=":literal"><semantics><msub><mi>q</mi><mi>K</mi></msub><annotation encoding="application/x-tex">q_{K}</annotation></semantics></math> the largest, most resource-intensive one). Figure <a href="#S3.F1" title="Figure 1 ‣ 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">1</span></a> provides a schematic overview of how grid carbon intensity, user demand, and infrastructure profiles inform the optimization engine’s deployment and routing decisions.</p>
+</div>
+<div id="S3.p2" class="ltx_para">
+<p id="S3.p2.11" class="ltx_p">The optimization horizon <math id="S3.p2.1.m1" class="ltx_Math" alttext="[0,T]" display="inline" intent=":literal"><semantics><mrow><mo stretchy="false">[</mo><mn>0</mn><mo>,</mo><mi>T</mi><mo stretchy="false">]</mo></mrow><annotation encoding="application/x-tex">[0,T]</annotation></semantics></math> is discretized into <math id="S3.p2.2.m2" class="ltx_Math" alttext="I=T/\Delta" display="inline" intent=":literal"><semantics><mrow><mi>I</mi><mo>=</mo><mrow><mi>T</mi><mo>/</mo><mi mathvariant="normal">Δ</mi></mrow></mrow><annotation encoding="application/x-tex">I=T/\Delta</annotation></semantics></math> equal intervals (<math id="S3.p2.3.m3" class="ltx_Math" alttext="T{=}1" display="inline" intent=":literal"><semantics><mrow><mi>T</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">T{=}1</annotation></semantics></math> year, <math id="S3.p2.4.m4" class="ltx_Math" alttext="\Delta{=}1" display="inline" intent=":literal"><semantics><mrow><mi mathvariant="normal">Δ</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">\Delta{=}1</annotation></semantics></math> h by default). In each interval <math id="S3.p2.5.m5" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math>, heterogeneous user groups <math id="S3.p2.6.m6" class="ltx_Math" alttext="\mathcal{U}" display="inline" intent=":literal"><semantics><mi class="ltx_font_mathcaligraphic">𝒰</mi><annotation encoding="application/x-tex">\mathcal{U}</annotation></semantics></math> (e.g., premium vs. standard) generate service requests that can be provisioned on instance types <math id="S3.p2.7.m7" class="ltx_Math" alttext="\mathcal{M}" display="inline" intent=":literal"><semantics><mi class="ltx_font_mathcaligraphic">ℳ</mi><annotation encoding="application/x-tex">\mathcal{M}</annotation></semantics></math>, which differ in processing capacity and energy efficiency. A request from group <math id="S3.p2.8.m8" class="ltx_Math" alttext="u" display="inline" intent=":literal"><semantics><mi>u</mi><annotation encoding="application/x-tex">u</annotation></semantics></math> at interval <math id="S3.p2.9.m9" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math> may be assigned to machine <math id="S3.p2.10.m10" class="ltx_Math" alttext="m\!\in\!\mathcal{M}" display="inline" intent=":literal"><semantics><mrow><mi>m</mi><mo lspace="0.108em" rspace="0.108em">∈</mo><mi class="ltx_font_mathcaligraphic">ℳ</mi></mrow><annotation encoding="application/x-tex">m\!\in\!\mathcal{M}</annotation></semantics></math> and executed at quality level <math id="S3.p2.11.m11" class="ltx_Math" alttext="q\!\in\!Q" display="inline" intent=":literal"><semantics><mrow><mi>q</mi><mo lspace="0.108em" rspace="0.108em">∈</mo><mi>Q</mi></mrow><annotation encoding="application/x-tex">q\!\in\!Q</annotation></semantics></math>.</p>
+</div>
+<div id="S3.p3" class="ltx_para">
+<p id="S3.p3.8" class="ltx_p">Each interval <math id="S3.p3.1.m1" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math> is characterized by a carbon intensity <math id="S3.p3.2.m2" class="ltx_Math" alttext="C^{i}" display="inline" intent=":literal"><semantics><msup><mi>C</mi><mi>i</mi></msup><annotation encoding="application/x-tex">C^{i}</annotation></semantics></math> and a demand profile <math id="S3.p3.3.m3" class="ltx_Math" alttext="R^{i}" display="inline" intent=":literal"><semantics><msup><mi>R</mi><mi>i</mi></msup><annotation encoding="application/x-tex">R^{i}</annotation></semantics></math> across user groups; machine throughput and power draw <math id="S3.p3.4.m4" class="ltx_Math" alttext="P^{i}" display="inline" intent=":literal"><semantics><msup><mi>P</mi><mi>i</mi></msup><annotation encoding="application/x-tex">P^{i}</annotation></semantics></math> depend on the quality level <math id="S3.p3.5.m5" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math>. The operator’s deployment decision <math id="S3.p3.6.m6" class="ltx_Math" alttext="x^{i}" display="inline" intent=":literal"><semantics><msup><mi>x</mi><mi>i</mi></msup><annotation encoding="application/x-tex">x^{i}</annotation></semantics></math> specifies the number of active machines per tier, while the allocation decision <math id="S3.p3.7.m7" class="ltx_Math" alttext="y^{i}" display="inline" intent=":literal"><semantics><msup><mi>y</mi><mi>i</mi></msup><annotation encoding="application/x-tex">y^{i}</annotation></semantics></math> assigns requests to tiers. The objective is to find <math id="S3.p3.8.m8" class="ltx_Math" alttext="\{X^{i},Y^{i}\}_{i=1}^{I}" display="inline" intent=":literal"><semantics><msubsup><mrow><mo stretchy="false">{</mo><msup><mi>X</mi><mi>i</mi></msup><mo>,</mo><msup><mi>Y</mi><mi>i</mi></msup><mo stretchy="false">}</mo></mrow><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>I</mi></msubsup><annotation encoding="application/x-tex">\{X^{i},Y^{i}\}_{i=1}^{I}</annotation></semantics></math> that jointly minimize carbon footprint and energy cost subject to service-level requirements. A summary of all parameters and decision variables is given in Table <a href="#S3.T1" title="Table 1 ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">1</span></a>.</p>
+</div>
+<figure id="S3.T1" class="ltx_table">
+<figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_table">Table 1: </span>Description of Symbols</figcaption>
+<table id="S3.T1.34" class="ltx_tabular ltx_centering ltx_guessed_headers ltx_align_middle">
+<tbody class="ltx_tbody">
+<tr id="S3.T1.34.35.1" class="ltx_tr">
+<th id="S3.T1.34.35.1.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_tt" style="padding:-0.2pt 4.0pt;"><span id="S3.T1.34.35.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Sym.</span></th>
+<td id="S3.T1.34.35.1.2" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top ltx_border_tt" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.34.35.1.2.1" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.34.35.1.2.1.1" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.34.35.1.2.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Description</span></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.34.36.2" class="ltx_tr">
+<th id="S3.T1.34.36.2.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_t" style="padding:-0.2pt 4.0pt;" colspan="2"><span id="S3.T1.34.36.2.1.1" class="ltx_text ltx_font_italic" style="font-size:80%;">Sets</span></th>
+</tr>
+<tr id="S3.T1.2.2" class="ltx_tr">
+<th id="S3.T1.1.1.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.1.1.1.m1" class="ltx_Math" alttext="\mathcal{U}" display="inline" intent=":literal"><semantics><mi class="ltx_font_mathcaligraphic" mathsize="0.800em">𝒰</mi><annotation encoding="application/x-tex">\mathcal{U}</annotation></semantics></math></th>
+<td id="S3.T1.2.2.2" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.2.2.2.1" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.2.2.2.1.1" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.2.2.2.1.1.1" class="ltx_text" style="font-size:80%;">User groups </span><math id="S3.T1.2.2.2.1.1.m1" class="ltx_Math" alttext="u" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">u</mi><annotation encoding="application/x-tex">u</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.4.4" class="ltx_tr">
+<th id="S3.T1.3.3.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.3.3.1.m1" class="ltx_Math" alttext="\mathcal{M}" display="inline" intent=":literal"><semantics><mi class="ltx_font_mathcaligraphic" mathsize="0.800em">ℳ</mi><annotation encoding="application/x-tex">\mathcal{M}</annotation></semantics></math></th>
+<td id="S3.T1.4.4.2" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.4.4.2.1" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.4.4.2.1.1" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.4.4.2.1.1.1" class="ltx_text" style="font-size:80%;">Instance types </span><math id="S3.T1.4.4.2.1.1.m1" class="ltx_Math" alttext="m" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.6.6" class="ltx_tr">
+<th id="S3.T1.5.5.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding-bottom:3.0pt;padding:-0.2pt 4.0pt;"><math id="S3.T1.5.5.1.m1" class="ltx_Math" alttext="Q" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">Q</mi><annotation encoding="application/x-tex">Q</annotation></semantics></math></th>
+<td id="S3.T1.6.6.2" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding-bottom:3.0pt;padding:-0.2pt 4.0pt;">
+<span id="S3.T1.6.6.2.1" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.6.6.2.1.1" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.6.6.2.1.1.1" class="ltx_text" style="font-size:80%;">Service-quality tiers </span><math id="S3.T1.6.6.2.1.1.m1" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.34.37.3" class="ltx_tr">
+<th id="S3.T1.34.37.3.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;" colspan="2"><span id="S3.T1.34.37.3.1.1" class="ltx_text ltx_font_italic" style="font-size:80%;">Parameters</span></th>
+</tr>
+<tr id="S3.T1.10.10" class="ltx_tr">
+<th id="S3.T1.7.7.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.7.7.1.m1" class="ltx_Math" alttext="R^{i}" display="inline" intent=":literal"><semantics><msup><mi mathsize="0.800em">R</mi><mi mathsize="0.800em">i</mi></msup><annotation encoding="application/x-tex">R^{i}</annotation></semantics></math></th>
+<td id="S3.T1.10.10.4" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.10.10.4.3" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.10.10.4.3.3" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.10.10.4.3.3.1" class="ltx_text" style="font-size:80%;">Requests </span><math id="S3.T1.8.8.2.1.1.m1" class="ltx_Math" alttext="R_{u}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">R</mi><mi mathsize="0.800em">u</mi></msub><annotation encoding="application/x-tex">R_{u}</annotation></semantics></math><span id="S3.T1.10.10.4.3.3.2" class="ltx_text" style="font-size:80%;"> for user group </span><math id="S3.T1.9.9.3.2.2.m2" class="ltx_Math" alttext="u" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">u</mi><annotation encoding="application/x-tex">u</annotation></semantics></math><span id="S3.T1.10.10.4.3.3.3" class="ltx_text" style="font-size:80%;"> during interval </span><math id="S3.T1.10.10.4.3.3.m3" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.12.12" class="ltx_tr">
+<th id="S3.T1.11.11.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.11.11.1.m1" class="ltx_Math" alttext="C^{i}" display="inline" intent=":literal"><semantics><msup><mi mathsize="0.800em">C</mi><mi mathsize="0.800em">i</mi></msup><annotation encoding="application/x-tex">C^{i}</annotation></semantics></math></th>
+<td id="S3.T1.12.12.2" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.12.12.2.1" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.12.12.2.1.1" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.12.12.2.1.1.1" class="ltx_text" style="font-size:80%;">Carbon intensity during interval </span><math id="S3.T1.12.12.2.1.1.m1" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.17.17" class="ltx_tr">
+<th id="S3.T1.13.13.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.13.13.1.m1" class="ltx_Math" alttext="P^{i}" display="inline" intent=":literal"><semantics><msup><mi mathsize="0.800em">P</mi><mi mathsize="0.800em">i</mi></msup><annotation encoding="application/x-tex">P^{i}</annotation></semantics></math></th>
+<td id="S3.T1.17.17.5" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.17.17.5.4" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.17.17.5.4.4" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.17.17.5.4.4.1" class="ltx_text" style="font-size:80%;">Power </span><math id="S3.T1.14.14.2.1.1.m1" class="ltx_Math" alttext="p^{i}_{m,q}" display="inline" intent=":literal"><semantics><msubsup><mi mathsize="0.800em">p</mi><mrow><mi mathsize="0.800em">m</mi><mo mathsize="0.800em">,</mo><mi mathsize="0.800em">q</mi></mrow><mi mathsize="0.800em">i</mi></msubsup><annotation encoding="application/x-tex">p^{i}_{m,q}</annotation></semantics></math><span id="S3.T1.17.17.5.4.4.2" class="ltx_text" style="font-size:80%;"> of machine </span><math id="S3.T1.15.15.3.2.2.m2" class="ltx_Math" alttext="m" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math><span id="S3.T1.17.17.5.4.4.3" class="ltx_text" style="font-size:80%;"> serving quality </span><math id="S3.T1.16.16.4.3.3.m3" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math><span id="S3.T1.17.17.5.4.4.4" class="ltx_text" style="font-size:80%;"> during </span><math id="S3.T1.17.17.5.4.4.m4" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.21.21" class="ltx_tr">
+<th id="S3.T1.18.18.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.18.18.1.m1" class="ltx_Math" alttext="\Theta" display="inline" intent=":literal"><semantics><mi mathsize="0.800em" mathvariant="normal">Θ</mi><annotation encoding="application/x-tex">\Theta</annotation></semantics></math></th>
+<td id="S3.T1.21.21.4" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.21.21.4.3" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.21.21.4.3.3" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.21.21.4.3.3.1" class="ltx_text" style="font-size:80%;">Requests per interval </span><math id="S3.T1.19.19.2.1.1.m1" class="ltx_Math" alttext="\theta_{m,q}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">θ</mi><mrow><mi mathsize="0.800em">m</mi><mo mathsize="0.800em">,</mo><mi mathsize="0.800em">q</mi></mrow></msub><annotation encoding="application/x-tex">\theta_{m,q}</annotation></semantics></math><span id="S3.T1.21.21.4.3.3.2" class="ltx_text" style="font-size:80%;"> that machine </span><math id="S3.T1.20.20.3.2.2.m2" class="ltx_Math" alttext="m" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math><span id="S3.T1.21.21.4.3.3.3" class="ltx_text" style="font-size:80%;"> can serve at quality </span><math id="S3.T1.21.21.4.3.3.m3" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.24.24" class="ltx_tr">
+<th id="S3.T1.22.22.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding-bottom:3.0pt;padding:-0.2pt 4.0pt;"><math id="S3.T1.22.22.1.m1" class="ltx_Math" alttext="C^{\mathrm{emb}}_{m}" display="inline" intent=":literal"><semantics><msubsup><mi mathsize="0.800em">C</mi><mi mathsize="0.800em">m</mi><mi mathsize="0.800em">emb</mi></msubsup><annotation encoding="application/x-tex">C^{\mathrm{emb}}_{m}</annotation></semantics></math></th>
+<td id="S3.T1.24.24.3" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding-bottom:3.0pt;padding:-0.2pt 4.0pt;">
+<span id="S3.T1.24.24.3.2" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.24.24.3.2.2" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.24.24.3.2.2.1" class="ltx_text" style="font-size:80%;">Embodied emissions attributed to running machine </span><math id="S3.T1.23.23.2.1.1.m1" class="ltx_Math" alttext="m" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math><span id="S3.T1.24.24.3.2.2.2" class="ltx_text" style="font-size:80%;"> for duration </span><math id="S3.T1.24.24.3.2.2.m2" class="ltx_Math" alttext="\Delta" display="inline" intent=":literal"><semantics><mi mathsize="0.800em" mathvariant="normal">Δ</mi><annotation encoding="application/x-tex">\Delta</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.34.38.4" class="ltx_tr">
+<th id="S3.T1.34.38.4.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;" colspan="2"><span id="S3.T1.34.38.4.1.1" class="ltx_text ltx_font_italic" style="font-size:80%;">Decision variables</span></th>
+</tr>
+<tr id="S3.T1.29.29" class="ltx_tr">
+<th id="S3.T1.25.25.1" class="ltx_td ltx_align_left ltx_th ltx_th_row" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.25.25.1.m1" class="ltx_Math" alttext="X^{i}" display="inline" intent=":literal"><semantics><msup><mi mathsize="0.800em">X</mi><mi mathsize="0.800em">i</mi></msup><annotation encoding="application/x-tex">X^{i}</annotation></semantics></math></th>
+<td id="S3.T1.29.29.5" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.29.29.5.4" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.29.29.5.4.4" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.29.29.5.4.4.1" class="ltx_text" style="font-size:80%;">Number of machines </span><math id="S3.T1.26.26.2.1.1.m1" class="ltx_Math" alttext="m" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math><span id="S3.T1.29.29.5.4.4.2" class="ltx_text" style="font-size:80%;"> running quality </span><math id="S3.T1.27.27.3.2.2.m2" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math><span id="S3.T1.29.29.5.4.4.3" class="ltx_text" style="font-size:80%;"> during </span><math id="S3.T1.28.28.4.3.3.m3" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math><span id="S3.T1.29.29.5.4.4.4" class="ltx_text" style="font-size:80%;"> (</span><math id="S3.T1.29.29.5.4.4.m4" class="ltx_Math" alttext="x^{i}_{m,q}\in\mathbb{N}" display="inline" intent=":literal"><semantics><mrow><msubsup><mi mathsize="0.800em">x</mi><mrow><mi mathsize="0.800em">m</mi><mo mathsize="0.800em">,</mo><mi mathsize="0.800em">q</mi></mrow><mi mathsize="0.800em">i</mi></msubsup><mo mathsize="0.800em">∈</mo><mi mathsize="0.800em">ℕ</mi></mrow><annotation encoding="application/x-tex">x^{i}_{m,q}\in\mathbb{N}</annotation></semantics></math><span id="S3.T1.29.29.5.4.4.5" class="ltx_text" style="font-size:80%;">)</span></span>
+</span>
+</td>
+</tr>
+<tr id="S3.T1.34.34" class="ltx_tr">
+<th id="S3.T1.30.30.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_bb" style="padding:-0.2pt 4.0pt;"><math id="S3.T1.30.30.1.m1" class="ltx_Math" alttext="Y^{i}" display="inline" intent=":literal"><semantics><msup><mi mathsize="0.800em">Y</mi><mi mathsize="0.800em">i</mi></msup><annotation encoding="application/x-tex">Y^{i}</annotation></semantics></math></th>
+<td id="S3.T1.34.34.5" class="ltx_td ltx_nopad_r ltx_align_justify ltx_align_top ltx_border_bb" style="padding:-0.2pt 4.0pt;">
+<span id="S3.T1.34.34.5.4" class="ltx_inline-block ltx_align_top">
+<span id="S3.T1.34.34.5.4.4" class="ltx_p" style="width:124.2pt;"><span id="S3.T1.34.34.5.4.4.1" class="ltx_text" style="font-size:80%;">Requests </span><math id="S3.T1.31.31.2.1.1.m1" class="ltx_Math" alttext="y^{i}_{u,q}" display="inline" intent=":literal"><semantics><msubsup><mi mathsize="0.800em">y</mi><mrow><mi mathsize="0.800em">u</mi><mo mathsize="0.800em">,</mo><mi mathsize="0.800em">q</mi></mrow><mi mathsize="0.800em">i</mi></msubsup><annotation encoding="application/x-tex">y^{i}_{u,q}</annotation></semantics></math><span id="S3.T1.34.34.5.4.4.2" class="ltx_text" style="font-size:80%;"> served at quality </span><math id="S3.T1.32.32.3.2.2.m2" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math><span id="S3.T1.34.34.5.4.4.3" class="ltx_text" style="font-size:80%;"> for user group </span><math id="S3.T1.33.33.4.3.3.m3" class="ltx_Math" alttext="u" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">u</mi><annotation encoding="application/x-tex">u</annotation></semantics></math><span id="S3.T1.34.34.5.4.4.4" class="ltx_text" style="font-size:80%;"> during </span><math id="S3.T1.34.34.5.4.4.m4" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi mathsize="0.800em">i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math></span>
+</span>
+</td>
+</tr>
+</tbody>
+</table>
+</figure>
+<section id="S3.SS1" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">3.1 </span>Quality of Responses (QoR)</h3>
+
+<div id="S3.SS1.p1" class="ltx_para">
+<p id="S3.SS1.p1.10" class="ltx_p">QoR is a normalized metric quantifying the alignment between service level indicators (SLIs) and objectives (SLOs) for request allocations across user groups and tiers <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib34" title="Carbon-aware quality adaptation for energy-intensive services" class="ltx_ref">39</a>]</cite>. For each user group <math id="S3.SS1.p1.1.m1" class="ltx_Math" alttext="u\in\mathcal{U}" display="inline" intent=":literal"><semantics><mrow><mi>u</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">𝒰</mi></mrow><annotation encoding="application/x-tex">u\in\mathcal{U}</annotation></semantics></math> and tier <math id="S3.SS1.p1.2.m2" class="ltx_Math" alttext="q\in\mathcal{Q}" display="inline" intent=":literal"><semantics><mrow><mi>q</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">𝒬</mi></mrow><annotation encoding="application/x-tex">q\in\mathcal{Q}</annotation></semantics></math>, an SLO range <math id="S3.SS1.p1.3.m3" class="ltx_Math" alttext="[l_{u,q},h_{u,q}]" display="inline" intent=":literal"><semantics><mrow><mo stretchy="false">[</mo><msub><mi>l</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><mo>,</mo><msub><mi>h</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><mo stretchy="false">]</mo></mrow><annotation encoding="application/x-tex">[l_{u,q},h_{u,q}]</annotation></semantics></math> specifies the acceptable request proportion allocated to tier <math id="S3.SS1.p1.4.m4" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math>, with width <math id="S3.SS1.p1.5.m5" class="ltx_Math" alttext="D_{u,q}=h_{u,q}-l_{u,q}" display="inline" intent=":literal"><semantics><mrow><msub><mi>D</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><mo>=</mo><mrow><msub><mi>h</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><mo>−</mo><msub><mi>l</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow></mrow><annotation encoding="application/x-tex">D_{u,q}=h_{u,q}-l_{u,q}</annotation></semantics></math>. Given <math id="S3.SS1.p1.6.m6" class="ltx_Math" alttext="a_{u,q,i}" display="inline" intent=":literal"><semantics><msub><mi>a</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi><mo>,</mo><mi>i</mi></mrow></msub><annotation encoding="application/x-tex">a_{u,q,i}</annotation></semantics></math> requests from group <math id="S3.SS1.p1.7.m7" class="ltx_Math" alttext="u" display="inline" intent=":literal"><semantics><mi>u</mi><annotation encoding="application/x-tex">u</annotation></semantics></math> allocated to tier <math id="S3.SS1.p1.8.m8" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math> in interval <math id="S3.SS1.p1.9.m9" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math> and total requests <math id="S3.SS1.p1.10.m10" class="ltx_Math" alttext="R_{i}^{u}" display="inline" intent=":literal"><semantics><msubsup><mi>R</mi><mi>i</mi><mi>u</mi></msubsup><annotation encoding="application/x-tex">R_{i}^{u}</annotation></semantics></math>, the deviation bounds are:</p>
+<table id="S3.E1" class="ltx_equation ltx_eqn_table">
+
+<tbody><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_eqn_cell ltx_align_center"><math id="S3.E1.m1" class="ltx_Math" alttext="\bigl\lvert\,a_{u,q,i}-h_{u,q}\,R_{i}^{u}\bigr\rvert\;\leq\;(1-\text{QoR})\,D_{u,q}\,R_{i}^{u},\quad\forall\,u,q,i" display="block" intent=":literal"><semantics><mrow><mrow><mo maxsize="1.200em" minsize="1.200em" rspace="0.170em" stretchy="true">|</mo><mrow><msub><mi>a</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>−</mo><mrow><msub><mi>h</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><mo lspace="0em" rspace="0em">​</mo><msubsup><mi>R</mi><mi>i</mi><mi>u</mi></msubsup></mrow></mrow><mo maxsize="1.200em" minsize="1.200em" rspace="0.280em" stretchy="true">|</mo></mrow><mo rspace="0.558em">≤</mo><mrow><mrow><mrow><mo stretchy="false">(</mo><mrow><mn>1</mn><mo>−</mo><mtext>QoR</mtext></mrow><mo stretchy="false">)</mo></mrow><mo lspace="0.170em" rspace="0em">​</mo><msub><mi>D</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><mo lspace="0em" rspace="0em">​</mo><msubsup><mi>R</mi><mi>i</mi><mi>u</mi></msubsup></mrow><mo rspace="1.167em">,</mo><mrow><mo rspace="0.337em">∀</mo><mi>u</mi></mrow><mo>,</mo><mi>q</mi><mo>,</mo><mi>i</mi></mrow></mrow><annotation encoding="application/x-tex">\bigl\lvert\,a_{u,q,i}-h_{u,q}\,R_{i}^{u}\bigr\rvert\;\leq\;(1-\text{QoR})\,D_{u,q}\,R_{i}^{u},\quad\forall\,u,q,i</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(1)</span></td>
+</tr></tbody>
+</table>
+<p id="S3.SS1.p1.11" class="ltx_p">These ranges can be customized per user group and tier for differentiated service agreements (e.g., mandating <math id="S3.SS1.p1.11.m1" class="ltx_Math" alttext="40\%" display="inline" intent=":literal"><semantics><mrow><mn>40</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">40\%</annotation></semantics></math> Tier 3 usage for premium SLAs vs. relaxed constraints for best-effort traffic).</p>
+</div>
+</section>
+<section id="S3.SS2" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">3.2 </span>Carbon Emission Model</h3>
+
+<div id="S3.SS2.p1" class="ltx_para">
+<p id="S3.SS2.p1.11" class="ltx_p">We model energy consumption per interval <math id="S3.SS2.p1.1.m1" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math> using a linear function of load.
+For machine type <math id="S3.SS2.p1.2.m2" class="ltx_Math" alttext="m" display="inline" intent=":literal"><semantics><mi>m</mi><annotation encoding="application/x-tex">m</annotation></semantics></math> running service tier <math id="S3.SS2.p1.3.m3" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math>, let
+<math id="S3.SS2.p1.4.m4" class="ltx_Math" alttext="p^{\text{idle}}_{m,q}" display="inline" intent=":literal"><semantics><msubsup><mi>p</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mtext>idle</mtext></msubsup><annotation encoding="application/x-tex">p^{\text{idle}}_{m,q}</annotation></semantics></math>, <math id="S3.SS2.p1.5.m5" class="ltx_Math" alttext="p^{\text{peak}}_{m,q}" display="inline" intent=":literal"><semantics><msubsup><mi>p</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mtext>peak</mtext></msubsup><annotation encoding="application/x-tex">p^{\text{peak}}_{m,q}</annotation></semantics></math> (kW) denote the idle and peak
+power, <math id="S3.SS2.p1.6.m6" class="ltx_Math" alttext="\theta_{m,q}" display="inline" intent=":literal"><semantics><msub><mi>θ</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub><annotation encoding="application/x-tex">\theta_{m,q}</annotation></semantics></math> the capacity, and
+<math id="S3.SS2.p1.7.m7" class="ltx_Math" alttext="\beta_{m,q}=(p^{\text{peak}}_{m,q}-p^{\text{idle}}_{m,q})/\theta_{m,q}" display="inline" intent=":literal"><semantics><mrow><msub><mi>β</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub><mo>=</mo><mrow><mrow><mo stretchy="false">(</mo><mrow><msubsup><mi>p</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mtext>peak</mtext></msubsup><mo>−</mo><msubsup><mi>p</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mtext>idle</mtext></msubsup></mrow><mo stretchy="false">)</mo></mrow><mo>/</mo><msub><mi>θ</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow></mrow><annotation encoding="application/x-tex">\beta_{m,q}=(p^{\text{peak}}_{m,q}-p^{\text{idle}}_{m,q})/\theta_{m,q}</annotation></semantics></math>
+the marginal power per unit load (kW/req) <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib35" title="Carbon and reliability-aware computing for heterogeneous data centers" class="ltx_ref">41</a>]</cite>.
+Including <math id="S3.SS2.p1.8.m8" class="ltx_Math" alttext="\bar{C}_{m}^{\text{emb}}" display="inline" intent=":literal"><semantics><msubsup><mover accent="true"><mi>C</mi><mo>¯</mo></mover><mi>m</mi><mtext>emb</mtext></msubsup><annotation encoding="application/x-tex">\bar{C}_{m}^{\text{emb}}</annotation></semantics></math>, the amortized embodied emissions per active
+machine per interval (gCO<sub id="S3.SS2.p1.11.1" class="ltx_sub">2</sub>) <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib38" title="Quantifying the energy consumption and carbon emissions of llm inference via simulations" class="ltx_ref">27</a>, <a href="#bib.bib39" title="Carbon footprint of ai data centers: a life cycle approach" class="ltx_ref">8</a>]</cite>,
+the total carbon emissions <math id="S3.SS2.p1.10.m10" class="ltx_Math" alttext="E^{i}" display="inline" intent=":literal"><semantics><msup><mi>E</mi><mi>i</mi></msup><annotation encoding="application/x-tex">E^{i}</annotation></semantics></math> during interval <math id="S3.SS2.p1.11.m11" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math> are:</p>
+</div>
+<div id="S3.SS2.p2" class="ltx_para">
+<table id="S3.E2" class="ltx_equation ltx_eqn_table">
+
+<tbody><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_eqn_cell ltx_align_center"><math id="S3.E2.m1" class="ltx_Math" alttext="\begin{split}E^{i}&amp;=\sum_{m\in\mathcal{M}}\sum_{q\in Q}\Bigg[\Delta t^{i}\,C^{i}\Big(p^{\text{idle}}_{m,q}\,x_{m,q}^{i}\\
+&amp;\quad+\beta_{m,q}\sum_{u\in\mathcal{U}}y_{u,m,q}^{i}\Big)+\bar{C}_{m}^{\text{emb}}\,x_{m,q}^{i}\Bigg]\end{split}" display="block" intent=":literal"><semantics><mtable columnspacing="0pt" displaystyle="true" rowspacing="0pt"><mtr><mtd class="ltx_align_right" columnalign="right"><msup><mi>E</mi><mi>i</mi></msup></mtd><mtd class="ltx_align_left" columnalign="left"><mrow><mo rspace="0.111em">=</mo><munder><mo movablelimits="false" rspace="0em">∑</mo><mrow><mi>m</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">ℳ</mi></mrow></munder><munder><mo movablelimits="false" rspace="0em">∑</mo><mrow><mi>q</mi><mo>∈</mo><mi>Q</mi></mrow></munder><mrow><mo maxsize="2.600em" minsize="2.600em">[</mo><mi mathvariant="normal">Δ</mi><msup><mi>t</mi><mi>i</mi></msup><msup><mi>C</mi><mi>i</mi></msup><mrow><mo maxsize="1.600em" minsize="1.600em">(</mo><msubsup><mi>p</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mtext>idle</mtext></msubsup><msubsup><mi>x</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mi>i</mi></msubsup></mrow></mrow></mrow></mtd></mtr><mtr><mtd></mtd><mtd class="ltx_align_left" columnalign="left"><mrow><mrow><mo>+</mo><msub><mi>β</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub><munder><mo movablelimits="false">∑</mo><mrow><mi>u</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">𝒰</mi></mrow></munder><msubsup><mi>y</mi><mrow><mi>u</mi><mo>,</mo><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mi>i</mi></msubsup><mo maxsize="1.600em" minsize="1.600em">)</mo></mrow><mo>+</mo><msubsup><mover accent="true"><mi>C</mi><mo>¯</mo></mover><mi>m</mi><mtext>emb</mtext></msubsup><msubsup><mi>x</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mi>i</mi></msubsup><mo maxsize="2.600em" minsize="2.600em">]</mo></mrow></mtd></mtr></mtable><annotation encoding="application/x-tex">\begin{split}E^{i}&amp;=\sum_{m\in\mathcal{M}}\sum_{q\in Q}\Bigg[\Delta t^{i}\,C^{i}\Big(p^{\text{idle}}_{m,q}\,x_{m,q}^{i}\\
+&amp;\quad+\beta_{m,q}\sum_{u\in\mathcal{U}}y_{u,m,q}^{i}\Big)+\bar{C}_{m}^{\text{emb}}\,x_{m,q}^{i}\Bigg]\end{split}</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(2)</span></td>
+</tr></tbody>
+</table>
+</div>
+</section>
+<section id="S3.SS3" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">3.3 </span>Optimization Problem</h3>
+
+<div id="S3.SS3.p1" class="ltx_para">
+<p id="S3.SS3.p1.2" class="ltx_p">We minimize carbon emissions subject to demand satisfaction,
+capacity, and quality-of-result (QoR) constraints:
+</p>
+<table id="Sx1.EGx1" class="ltx_equationgroup ltx_eqn_align ltx_eqn_table">
+
+<tbody id="S3.E3"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_eqn_cell"></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E3.m1" class="ltx_Math" alttext="\displaystyle\min\quad E" display="inline" intent=":literal"><semantics><mrow><mi>min</mi><mspace style="width:1.167em;" width="1.167em"></mspace><mi>E</mi></mrow><annotation encoding="application/x-tex">\displaystyle\min\quad E</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright" colspan="2"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(3)</span></td>
+</tr></tbody>
+<tbody id="S3.E4"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_align_right ltx_eqn_cell"><span id="S3.E4.3.1.1.1" class="ltx_text ltx_markedasmath">s.t.</span></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E4.m2" class="ltx_Math" alttext="\displaystyle\textstyle\sum_{m\in\mathcal{M}}\sum_{q\in Q}y_{u,m,q}=R_{u}," display="inline" intent=":literal"><semantics><mrow><mrow><mrow><msub><mo>∑</mo><mrow><mi>m</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">ℳ</mi></mrow></msub><mrow><msub><mo lspace="0.167em">∑</mo><mrow><mi>q</mi><mo>∈</mo><mi>Q</mi></mrow></msub><msub><mi>y</mi><mrow><mi>u</mi><mo>,</mo><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow></mrow><mo>=</mo><msub><mi>R</mi><mi>u</mi></msub></mrow><mo>,</mo></mrow><annotation encoding="application/x-tex">\displaystyle\textstyle\sum_{m\in\mathcal{M}}\sum_{q\in Q}y_{u,m,q}=R_{u},</annotation></semantics></math></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E4.m3" class="ltx_Math" alttext="\displaystyle\forall\,u" display="inline" intent=":literal"><semantics><mrow><mo rspace="0.337em">∀</mo><mi>u</mi></mrow><annotation encoding="application/x-tex">\displaystyle\forall\,u</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(4)</span></td>
+</tr></tbody>
+<tbody id="S3.E5"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_eqn_cell"></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E5.m1" class="ltx_Math" alttext="\displaystyle\textstyle\sum_{u\in\mathcal{U}}y_{u,m,q}\leq\theta_{m,q}\,x_{m,q}," display="inline" intent=":literal"><semantics><mrow><mrow><mrow><msub><mo>∑</mo><mrow><mi>u</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">𝒰</mi></mrow></msub><msub><mi>y</mi><mrow><mi>u</mi><mo>,</mo><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow><mo>≤</mo><mrow><msub><mi>θ</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub><mo lspace="0em" rspace="0em">​</mo><msub><mi>x</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow></mrow><mo>,</mo></mrow><annotation encoding="application/x-tex">\displaystyle\textstyle\sum_{u\in\mathcal{U}}y_{u,m,q}\leq\theta_{m,q}\,x_{m,q},</annotation></semantics></math></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E5.m2" class="ltx_Math" alttext="\displaystyle\forall\,m,\,q" display="inline" intent=":literal"><semantics><mrow><mrow><mo rspace="0.337em">∀</mo><mi>m</mi></mrow><mo rspace="0.337em">,</mo><mi>q</mi></mrow><annotation encoding="application/x-tex">\displaystyle\forall\,m,\,q</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(5)</span></td>
+</tr></tbody>
+<tbody id="S3.E6"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_eqn_cell"></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E6.m1" class="ltx_Math" alttext="\displaystyle\left\lvert\tfrac{a_{u,q}}{R_{u}}-h_{u,q}\right\rvert\leq(1-\mathit{QoR}_{\text{target}})\,D_{u,q}," display="inline" intent=":literal"><semantics><mrow><mrow><mrow><mo>|</mo><mrow><mfrac><msub><mi>a</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub><msub><mi>R</mi><mi>u</mi></msub></mfrac><mo>−</mo><msub><mi>h</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow><mo>|</mo></mrow><mo>≤</mo><mrow><mrow><mo stretchy="false">(</mo><mrow><mn>1</mn><mo>−</mo><msub><mi>𝑄𝑜𝑅</mi><mtext>target</mtext></msub></mrow><mo stretchy="false">)</mo></mrow><mo lspace="0.170em" rspace="0em">​</mo><msub><mi>D</mi><mrow><mi>u</mi><mo>,</mo><mi>q</mi></mrow></msub></mrow></mrow><mo>,</mo></mrow><annotation encoding="application/x-tex">\displaystyle\left\lvert\tfrac{a_{u,q}}{R_{u}}-h_{u,q}\right\rvert\leq(1-\mathit{QoR}_{\text{target}})\,D_{u,q},</annotation></semantics></math></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E6.m2" class="ltx_Math" alttext="\displaystyle\forall\,u,\,q" display="inline" intent=":literal"><semantics><mrow><mrow><mo rspace="0.337em">∀</mo><mi>u</mi></mrow><mo rspace="0.337em">,</mo><mi>q</mi></mrow><annotation encoding="application/x-tex">\displaystyle\forall\,u,\,q</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(6)</span></td>
+</tr></tbody>
+<tbody id="S3.E7"><tr class="ltx_equation ltx_eqn_row ltx_align_baseline">
+<td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_td ltx_eqn_cell"></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E7.m1" class="ltx_Math" alttext="\displaystyle x_{m,q}\in\mathbb{N},\;\;y_{u,m,q}\geq 0," display="inline" intent=":literal"><semantics><mrow><mrow><mrow><msub><mi>x</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub><mo>∈</mo><mi>ℕ</mi></mrow><mo rspace="0.727em">,</mo><mrow><msub><mi>y</mi><mrow><mi>u</mi><mo>,</mo><mi>m</mi><mo>,</mo><mi>q</mi></mrow></msub><mo>≥</mo><mn>0</mn></mrow></mrow><mo>,</mo></mrow><annotation encoding="application/x-tex">\displaystyle x_{m,q}\in\mathbb{N},\;\;y_{u,m,q}\geq 0,</annotation></semantics></math></td>
+<td class="ltx_td ltx_align_left ltx_eqn_cell"><math id="S3.E7.m2" class="ltx_Math" alttext="\displaystyle\forall\,u,\,m,\,q" display="inline" intent=":literal"><semantics><mrow><mrow><mo rspace="0.337em">∀</mo><mi>u</mi></mrow><mo rspace="0.337em">,</mo><mi>m</mi><mo rspace="0.337em">,</mo><mi>q</mi></mrow><annotation encoding="application/x-tex">\displaystyle\forall\,u,\,m,\,q</annotation></semantics></math></td>
+<td class="ltx_eqn_cell ltx_eqn_center_padright"></td>
+<td rowspan="1" class="ltx_eqn_cell ltx_eqn_eqno ltx_align_middle ltx_align_right"><span class="ltx_tag ltx_tag_equation ltx_align_right">(7)</span></td>
+</tr></tbody>
+</table>
+<p id="S3.SS3.p1.1" class="ltx_p">Constraint (<a href="#S3.E4" title="In 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">4</span></a>) ensures full allocation of each user
+group’s requests. Constraint (<a href="#S3.E5" title="In 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">5</span></a>) enforces capacity
+limits on activated machines. Constraint (<a href="#S3.E6" title="In 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">6</span></a>) requires the
+request-weighted average quality to meet the target <math id="S3.SS3.p1.1.m1" class="ltx_Math" alttext="\mathit{QoR}_{\text{target}}" display="inline" intent=":literal"><semantics><msub><mi>𝑄𝑜𝑅</mi><mtext>target</mtext></msub><annotation encoding="application/x-tex">\mathit{QoR}_{\text{target}}</annotation></semantics></math>.</p>
+</div>
+<figure id="S3.F1" class="ltx_figure"><img src="2612.19040v1/Figures/Slide2.png" id="S3.F1.g1" class="ltx_graphics ltx_centering ltx_img_landscape" width="598" height="315" alt="Refer to caption">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 1: </span>Framework for Carbon-Aware multi-tier LLM routing over a heterogeneous Infrastructure.</figcaption>
+</figure>
+</section>
+<section id="S3.SS4" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">3.4 </span>Experimental Setup</h3>
+
+<section id="S3.SS4.SSS1" class="ltx_subsubsection">
+<h4 class="ltx_title ltx_title_subsubsection">
+<span class="ltx_tag ltx_tag_subsubsection">3.4.1 </span>System Setting</h4>
+
+<div id="S3.SS4.SSS1.p1" class="ltx_para">
+<p id="S3.SS4.SSS1.p1.1" class="ltx_p">We consider a multi-tenant LLM inference setting served via vLLM, using representative open-source models (e.g., LLaMA, GPT-OSS). Service quality is tiered: requests may be routed to smaller models, larger models, or proportionally across several, with QoR parameterized in <math id="S3.SS4.SSS1.p1.1.m1" class="ltx_Math" alttext="0\leq\text{QoR}\leq 1" display="inline" intent=":literal"><semantics><mrow><mn>0</mn><mo>≤</mo><mtext>QoR</mtext><mo>≤</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">0\leq\text{QoR}\leq 1</annotation></semantics></math>.</p>
+</div>
+<div id="S3.SS4.SSS1.p2" class="ltx_para">
+<p id="S3.SS4.SSS1.p2.1" class="ltx_p">As public performance data is unavailable for some instance types considered, we estimate their parameters from baseline measurements and vendor-reported GPU power envelopes, including published specifications for NVIDIA H100 <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib40" title="NVIDIA h100 power consumption guide" class="ltx_ref">26</a>]</cite> and Blackwell B200 GPUs <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib41" title="NVIDIA’s full-spec blackwell b200 ai gpu uses 1200w of power" class="ltx_ref">33</a>]</cite>, and AWS hardware configurations for p5/p6 instances <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib42" title="Amazon ec2 p5 instances powered by nvidia h100 tensor core gpus" class="ltx_ref">2</a>, <a href="#bib.bib43" title="Amazon ec2 p6 instances powered by nvidia blackwell gpus" class="ltx_ref">3</a>]</cite>.</p>
+</div>
+<div id="S3.SS4.SSS1.p3" class="ltx_para">
+<p id="S3.SS4.SSS1.p3.4" class="ltx_p">For each <math id="S3.SS4.SSS1.p3.1.m1" class="ltx_Math" alttext="m\in\mathcal{M}" display="inline" intent=":literal"><semantics><mrow><mi>m</mi><mo>∈</mo><mi class="ltx_font_mathcaligraphic">ℳ</mi></mrow><annotation encoding="application/x-tex">m\in\mathcal{M}</annotation></semantics></math>, we denote the attributable power draw as <math id="S3.SS4.SSS1.p3.2.m2" class="ltx_Math" alttext="p_{m}^{\text{attr}}" display="inline" intent=":literal"><semantics><msubsup><mi>p</mi><mi>m</mi><mtext>attr</mtext></msubsup><annotation encoding="application/x-tex">p_{m}^{\text{attr}}</annotation></semantics></math> and embodied carbon cost as <math id="S3.SS4.SSS1.p3.3.m3" class="ltx_Math" alttext="C_{m}^{\text{emb}}" display="inline" intent=":literal"><semantics><msubsup><mi>C</mi><mi>m</mi><mtext>emb</mtext></msubsup><annotation encoding="application/x-tex">C_{m}^{\text{emb}}</annotation></semantics></math>. Throughput <math id="S3.SS4.SSS1.p3.4.m4" class="ltx_Math" alttext="\Theta" display="inline" intent=":literal"><semantics><mi mathvariant="normal">Θ</mi><annotation encoding="application/x-tex">\Theta</annotation></semantics></math> is derived from recent vLLM benchmarks <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib36" title="VLLM benchmark leaderboard" class="ltx_ref">36</a>]</cite>, reflecting vLLM’s continuous batching that dynamically optimizes batch sizes to maximize GPU utilization under memory constraints. Table <a href="#S3.T2" title="Table 2 ‣ 3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">2</span></a> reports average power and carbon emissions per instance.</p>
+</div>
+<figure id="S3.T2" class="ltx_table">
+
+<figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_table">Table 2: </span>Power usage and emissions per instance-hour.</figcaption><div class="ltx_flex_figure">
+<div class="ltx_flex_cell ltx_flex_size_1">
+<table id="S3.T2.3" class="ltx_tabular ltx_figure_panel ltx_guessed_headers ltx_align_middle">
+<tbody class="ltx_tbody">
+<tr id="S3.T2.3.4.1" class="ltx_tr">
+<th id="S3.T2.3.4.1.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_tt"><span id="S3.T2.3.4.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Instance</span></th>
+<td id="S3.T2.3.4.1.2" class="ltx_td ltx_align_center ltx_border_tt"><span id="S3.T2.3.4.1.2.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Idle</span></td>
+<td id="S3.T2.3.4.1.3" class="ltx_td ltx_align_center ltx_border_tt"><span id="S3.T2.3.4.1.3.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Power</span></td>
+<td id="S3.T2.3.4.1.4" class="ltx_td ltx_nopad_r ltx_align_center ltx_border_tt"><span id="S3.T2.3.4.1.4.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Emissions</span></td>
+</tr>
+<tr id="S3.T2.1.1" class="ltx_tr">
+<th id="S3.T2.1.1.2" class="ltx_td ltx_th ltx_th_row"></th>
+<td id="S3.T2.1.1.3" class="ltx_td ltx_align_center"><span id="S3.T2.1.1.3.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(W)</span></td>
+<td id="S3.T2.1.1.4" class="ltx_td ltx_align_center"><span id="S3.T2.1.1.4.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(W)</span></td>
+<td id="S3.T2.1.1.1" class="ltx_td ltx_nopad_r ltx_align_center"><span id="S3.T2.1.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(gCO<sub id="S3.T2.1.1.1.1.1" class="ltx_sub"><span id="S3.T2.1.1.1.1.1.1" class="ltx_text ltx_font_medium">2</span></sub>e/h)</span></td>
+</tr>
+<tr id="S3.T2.3.5.2" class="ltx_tr">
+<th id="S3.T2.3.5.2.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_t"><span id="S3.T2.3.5.2.1.1" class="ltx_text" style="font-size:80%;">p4d.24xlarge</span></th>
+<td id="S3.T2.3.5.2.2" class="ltx_td ltx_align_center ltx_border_t"><span id="S3.T2.3.5.2.2.1" class="ltx_text" style="font-size:80%;">744.8</span></td>
+<td id="S3.T2.3.5.2.3" class="ltx_td ltx_align_center ltx_border_t"><span id="S3.T2.3.5.2.3.1" class="ltx_text" style="font-size:80%;">3,781.8</span></td>
+<td id="S3.T2.3.5.2.4" class="ltx_td ltx_nopad_r ltx_align_center ltx_border_t"><span id="S3.T2.3.5.2.4.1" class="ltx_text" style="font-size:80%;">135.3</span></td>
+</tr>
+<tr id="S3.T2.2.2" class="ltx_tr">
+<th id="S3.T2.2.2.1" class="ltx_td ltx_align_left ltx_th ltx_th_row">
+<span id="S3.T2.2.2.1.1" class="ltx_text" style="font-size:80%;">p5.48xlarge</span><sup id="S3.T2.2.2.1.2" class="ltx_sup"><span id="S3.T2.2.2.1.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</th>
+<td id="S3.T2.2.2.2" class="ltx_td ltx_align_center"><span id="S3.T2.2.2.2.1" class="ltx_text" style="font-size:80%;">1150</span></td>
+<td id="S3.T2.2.2.3" class="ltx_td ltx_align_center"><span id="S3.T2.2.2.3.1" class="ltx_text" style="font-size:80%;">6,260</span></td>
+<td id="S3.T2.2.2.4" class="ltx_td ltx_nopad_r ltx_align_center"><span id="S3.T2.2.2.4.1" class="ltx_text" style="font-size:80%;">273</span></td>
+</tr>
+<tr id="S3.T2.3.3" class="ltx_tr">
+<th id="S3.T2.3.3.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_bb">
+<span id="S3.T2.3.3.1.1" class="ltx_text" style="font-size:80%;">p6-b200.48xlarge</span><sup id="S3.T2.3.3.1.2" class="ltx_sup"><span id="S3.T2.3.3.1.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</th>
+<td id="S3.T2.3.3.2" class="ltx_td ltx_align_center ltx_border_bb"><span id="S3.T2.3.3.2.1" class="ltx_text" style="font-size:80%;">1475</span></td>
+<td id="S3.T2.3.3.3" class="ltx_td ltx_align_center ltx_border_bb"><span id="S3.T2.3.3.3.1" class="ltx_text" style="font-size:80%;">8,800</span></td>
+<td id="S3.T2.3.3.4" class="ltx_td ltx_nopad_r ltx_align_center ltx_border_bb"><span id="S3.T2.3.3.4.1" class="ltx_text" style="font-size:80%;">508</span></td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="ltx_flex_break"></div>
+<div class="ltx_flex_cell ltx_flex_size_1">
+<p id="S3.T2.4" class="ltx_p ltx_align_left ltx_figure_panel ltx_align_center"><sup id="S3.T2.4.1" class="ltx_sup"><span id="S3.T2.4.1.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup><span id="S3.T2.4.2" class="ltx_text" style="font-size:80%;">Estimated values.</span></p>
+</div>
+</div>
+</figure>
+<div id="S3.SS4.SSS1.p4" class="ltx_para">
+<p id="S3.SS4.SSS1.p4.1" class="ltx_p">Table <a href="#S3.T3" title="Table 3 ‣ 3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">3</span></a> summarizes the throughput of several open-source foundation and reasoning models across quality tiers, evaluated on various GPU devices and AWS instance types. Each tier lists the model, approximate throughput in requests per second (reqs/sec) for different device and instance combinations, based on public vLLM benchmark data <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib36" title="VLLM benchmark leaderboard" class="ltx_ref">36</a>]</cite>. Throughput values are indicative and may vary depending on workload characteristics and optimization settings.</p>
+</div>
+<figure id="S3.T3" class="ltx_table">
+
+<figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_table">Table 3: </span>Throughput of representative open-source foundation and reasoning models across devices and hypothetical cloud instances.</figcaption><div class="ltx_flex_figure">
+<div class="ltx_flex_cell ltx_flex_size_1">
+<table id="S3.T3.13" class="ltx_tabular ltx_figure_panel ltx_guessed_headers ltx_align_middle">
+<thead class="ltx_thead">
+<tr id="S3.T3.13.14.1" class="ltx_tr">
+<th id="S3.T3.13.14.1.1" class="ltx_td ltx_align_center ltx_th ltx_th_column ltx_th_row ltx_border_tt"><span id="S3.T3.13.14.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Tier</span></th>
+<th id="S3.T3.13.14.1.2" class="ltx_td ltx_align_left ltx_th ltx_th_column ltx_th_row ltx_border_tt"><span id="S3.T3.13.14.1.2.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Model</span></th>
+<th id="S3.T3.13.14.1.3" class="ltx_td ltx_align_center ltx_th ltx_th_column ltx_border_tt"><span id="S3.T3.13.14.1.3.1" class="ltx_text ltx_font_bold" style="font-size:80%;">A100</span></th>
+<th id="S3.T3.13.14.1.4" class="ltx_td ltx_align_center ltx_th ltx_th_column ltx_border_tt"><span id="S3.T3.13.14.1.4.1" class="ltx_text ltx_font_bold" style="font-size:80%;">H100</span></th>
+<th id="S3.T3.13.14.1.5" class="ltx_td ltx_nopad_r ltx_align_center ltx_th ltx_th_column ltx_border_tt"><span id="S3.T3.13.14.1.5.1" class="ltx_text ltx_font_bold" style="font-size:80%;">B200</span></th>
+</tr>
+</thead>
+<tbody class="ltx_tbody">
+<tr id="S3.T3.1.1" class="ltx_tr">
+<th id="S3.T3.1.1.1" class="ltx_td ltx_align_center ltx_th ltx_th_column ltx_th_row"><span id="S3.T3.1.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(<math id="S3.T3.1.1.1.1.m1" class="ltx_Math" alttext="q" display="inline" intent=":literal"><semantics><mi>q</mi><annotation encoding="application/x-tex">q</annotation></semantics></math>)</span></th>
+<th id="S3.T3.1.1.2" class="ltx_td ltx_th ltx_th_column ltx_th_row"></th>
+<th id="S3.T3.1.1.3" class="ltx_td ltx_align_center ltx_th ltx_th_column"><span id="S3.T3.1.1.3.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(40GB)</span></th>
+<th id="S3.T3.1.1.4" class="ltx_td ltx_align_center ltx_th ltx_th_column"><span id="S3.T3.1.1.4.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(80GB)</span></th>
+<td id="S3.T3.1.1.5" class="ltx_td ltx_nopad_r"></td>
+</tr>
+<tr id="S3.T3.3.3" class="ltx_tr">
+<th id="S3.T3.2.2.1" class="ltx_td ltx_align_center ltx_th ltx_th_row ltx_border_t"><math id="S3.T3.2.2.1.m1" class="ltx_Math" alttext="q_{1}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">q</mi><mn mathsize="0.800em">1</mn></msub><annotation encoding="application/x-tex">q_{1}</annotation></semantics></math></th>
+<th id="S3.T3.3.3.3" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_t"><span id="S3.T3.3.3.3.1" class="ltx_text" style="font-size:80%;">LLaMA-3-8B</span></th>
+<td id="S3.T3.3.3.4" class="ltx_td ltx_align_center ltx_border_t"><span id="S3.T3.3.3.4.1" class="ltx_text" style="font-size:80%;">10.22</span></td>
+<td id="S3.T3.3.3.5" class="ltx_td ltx_align_center ltx_border_t"><span id="S3.T3.3.3.5.1" class="ltx_text" style="font-size:80%;">23.97</span></td>
+<td id="S3.T3.3.3.2" class="ltx_td ltx_nopad_r ltx_align_center ltx_border_t">
+<span id="S3.T3.3.3.2.1" class="ltx_text" style="font-size:80%;">35–45</span><sup id="S3.T3.3.3.2.2" class="ltx_sup"><span id="S3.T3.3.3.2.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+</tr>
+<tr id="S3.T3.5.5" class="ltx_tr">
+<th id="S3.T3.4.4.1" class="ltx_td ltx_align_center ltx_th ltx_th_row"><math id="S3.T3.4.4.1.m1" class="ltx_Math" alttext="q_{2}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">q</mi><mn mathsize="0.800em">2</mn></msub><annotation encoding="application/x-tex">q_{2}</annotation></semantics></math></th>
+<th id="S3.T3.5.5.3" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S3.T3.5.5.3.1" class="ltx_text" style="font-size:80%;">GPT-OSS-20B</span></th>
+<td id="S3.T3.5.5.2" class="ltx_td ltx_align_center">
+<span id="S3.T3.5.5.2.1" class="ltx_text" style="font-size:80%;">13</span><sup id="S3.T3.5.5.2.2" class="ltx_sup"><span id="S3.T3.5.5.2.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+<td id="S3.T3.5.5.4" class="ltx_td ltx_align_center"><span id="S3.T3.5.5.4.1" class="ltx_text" style="font-size:80%;">26.47</span></td>
+<td id="S3.T3.5.5.5" class="ltx_td ltx_nopad_r ltx_align_center"><span id="S3.T3.5.5.5.1" class="ltx_text" style="font-size:80%;">44.66</span></td>
+</tr>
+<tr id="S3.T3.7.7" class="ltx_tr">
+<th id="S3.T3.6.6.1" class="ltx_td ltx_align_center ltx_th ltx_th_row"><math id="S3.T3.6.6.1.m1" class="ltx_Math" alttext="q_{3}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">q</mi><mn mathsize="0.800em">3</mn></msub><annotation encoding="application/x-tex">q_{3}</annotation></semantics></math></th>
+<th id="S3.T3.7.7.3" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S3.T3.7.7.3.1" class="ltx_text" style="font-size:80%;">LLaMA-2-70B</span></th>
+<td id="S3.T3.7.7.4" class="ltx_td ltx_align_center"><span id="S3.T3.7.7.4.1" class="ltx_text" style="font-size:80%;">7.58</span></td>
+<td id="S3.T3.7.7.5" class="ltx_td ltx_align_center"><span id="S3.T3.7.7.5.1" class="ltx_text" style="font-size:80%;">10.71</span></td>
+<td id="S3.T3.7.7.2" class="ltx_td ltx_nopad_r ltx_align_center">
+<span id="S3.T3.7.7.2.1" class="ltx_text" style="font-size:80%;">25–30</span><sup id="S3.T3.7.7.2.2" class="ltx_sup"><span id="S3.T3.7.7.2.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+</tr>
+<tr id="S3.T3.10.10" class="ltx_tr">
+<th id="S3.T3.8.8.1" class="ltx_td ltx_align_center ltx_th ltx_th_row"><math id="S3.T3.8.8.1.m1" class="ltx_Math" alttext="q_{4}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">q</mi><mn mathsize="0.800em">4</mn></msub><annotation encoding="application/x-tex">q_{4}</annotation></semantics></math></th>
+<th id="S3.T3.10.10.4" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S3.T3.10.10.4.1" class="ltx_text" style="font-size:80%;">Mixtral-8x7B</span></th>
+<td id="S3.T3.9.9.2" class="ltx_td ltx_align_center">
+<span id="S3.T3.9.9.2.1" class="ltx_text" style="font-size:80%;">5</span><sup id="S3.T3.9.9.2.2" class="ltx_sup"><span id="S3.T3.9.9.2.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+<td id="S3.T3.10.10.5" class="ltx_td ltx_align_center"><span id="S3.T3.10.10.5.1" class="ltx_text" style="font-size:80%;">9.62</span></td>
+<td id="S3.T3.10.10.3" class="ltx_td ltx_nopad_r ltx_align_center">
+<span id="S3.T3.10.10.3.1" class="ltx_text" style="font-size:80%;">20–25</span><sup id="S3.T3.10.10.3.2" class="ltx_sup"><span id="S3.T3.10.10.3.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+</tr>
+<tr id="S3.T3.13.13" class="ltx_tr">
+<th id="S3.T3.11.11.1" class="ltx_td ltx_align_center ltx_th ltx_th_row ltx_border_bb"><math id="S3.T3.11.11.1.m1" class="ltx_Math" alttext="q_{5}" display="inline" intent=":literal"><semantics><msub><mi mathsize="0.800em">q</mi><mn mathsize="0.800em">5</mn></msub><annotation encoding="application/x-tex">q_{5}</annotation></semantics></math></th>
+<th id="S3.T3.13.13.4" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_bb"><span id="S3.T3.13.13.4.1" class="ltx_text" style="font-size:80%;">GPT-OSS-120B</span></th>
+<td id="S3.T3.12.12.2" class="ltx_td ltx_align_center ltx_border_bb">
+<span id="S3.T3.12.12.2.1" class="ltx_text" style="font-size:80%;">3</span><sup id="S3.T3.12.12.2.2" class="ltx_sup"><span id="S3.T3.12.12.2.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+<td id="S3.T3.13.13.5" class="ltx_td ltx_align_center ltx_border_bb"><span id="S3.T3.13.13.5.1" class="ltx_text" style="font-size:80%;">14.53</span></td>
+<td id="S3.T3.13.13.3" class="ltx_td ltx_nopad_r ltx_align_center ltx_border_bb">
+<span id="S3.T3.13.13.3.1" class="ltx_text" style="font-size:80%;">32</span><sup id="S3.T3.13.13.3.2" class="ltx_sup"><span id="S3.T3.13.13.3.2.1" class="ltx_text ltx_font_italic" style="font-size:80%;">†</span></sup>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<div class="ltx_flex_break"></div>
+<div class="ltx_flex_cell ltx_flex_size_1">
+<p id="S3.T3.14" class="ltx_p ltx_align_left ltx_figure_panel ltx_align_center"><span id="S3.T3.14.1" class="ltx_text" style="font-size:80%;">Throughput in req/s. Instance types: A100=p4d.24xlarge, H100=p5.48xlarge, B200=p6-b200.48xlarge. <sup id="S3.T3.14.1.1" class="ltx_sup"><span id="S3.T3.14.1.1.1" class="ltx_text ltx_font_italic">†</span></sup>Estimated values.</span></p>
+</div>
+</div>
+</figure>
+</section>
+<section id="S3.SS4.SSS2" class="ltx_subsubsection">
+<h4 class="ltx_title ltx_title_subsubsection">
+<span class="ltx_tag ltx_tag_subsubsection">3.4.2 </span>Workload and Carbon Intensity Traces</h4>
+
+<div id="S3.SS4.SSS2.p1" class="ltx_para">
+<p id="S3.SS4.SSS2.p1.1" class="ltx_p">We use a synthetic <span id="S3.SS4.SSS2.p1.1.1" class="ltx_text ltx_font_italic">Random</span> workload trace, where hourly requests are sampled from a normal distribution, to provide a generalized demand profile independent of application-specific traffic patterns. Carbon intensity traces are obtained from ElectricityMaps <cite class="ltx_cite ltx_citemacro_cite">[<a href="#bib.bib37" title="Electricity Maps: Real-time and Historical Electricity Mix, CO2 Intensity, Prices &amp; Cross-border Flows" class="ltx_ref">22</a>]</cite> for six regions: California (CISO), Germany (DE), Netherlands (NL), Tokyo (JP-TK), Ontario (CA-ON), and Queensland (AU-QLD).</p>
+</div>
+</section>
+</section>
+<section id="S3.SS5" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">3.5 </span>MILP Solution Approach</h3>
+
+<div id="S3.SS5.p1" class="ltx_para">
+<p id="S3.SS5.p1.2" class="ltx_p">The problem is formulated as a MILP with integer variables <math id="S3.SS5.p1.1.m1" class="ltx_Math" alttext="x^{i}_{m,q}" display="inline" intent=":literal"><semantics><msubsup><mi>x</mi><mrow><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mi>i</mi></msubsup><annotation encoding="application/x-tex">x^{i}_{m,q}</annotation></semantics></math> (provisioning) and continuous variables <math id="S3.SS5.p1.2.m2" class="ltx_Math" alttext="y^{i}_{u,m,q}" display="inline" intent=":literal"><semantics><msubsup><mi>y</mi><mrow><mi>u</mi><mo>,</mo><mi>m</mi><mo>,</mo><mi>q</mi></mrow><mi>i</mi></msubsup><annotation encoding="application/x-tex">y^{i}_{u,m,q}</annotation></semantics></math> (allocation), based on Eqs. (<a href="#S3.E3" title="In 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">3</span></a>)–(<a href="#S3.E6" title="In 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">6</span></a>). It is implemented in Python using PuLP and solved on an Intel i7-1370P processor.</p>
+</div>
+<div id="S3.SS5.p2" class="ltx_para">
+<p id="S3.SS5.p2.6" class="ltx_p">Given the small decision space (<math id="S3.SS5.p2.1.m1" class="ltx_Math" alttext="|\mathcal{U}|=2" display="inline" intent=":literal"><semantics><mrow><mrow><mo stretchy="false">|</mo><mi class="ltx_font_mathcaligraphic">𝒰</mi><mo stretchy="false">|</mo></mrow><mo>=</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">|\mathcal{U}|=2</annotation></semantics></math>, <math id="S3.SS5.p2.2.m2" class="ltx_Math" alttext="|\mathcal{M}|=3" display="inline" intent=":literal"><semantics><mrow><mrow><mo stretchy="false">|</mo><mi class="ltx_font_mathcaligraphic">ℳ</mi><mo stretchy="false">|</mo></mrow><mo>=</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">|\mathcal{M}|=3</annotation></semantics></math>, <math id="S3.SS5.p2.3.m3" class="ltx_Math" alttext="|\mathcal{Q}|=5" display="inline" intent=":literal"><semantics><mrow><mrow><mo stretchy="false">|</mo><mi class="ltx_font_mathcaligraphic">𝒬</mi><mo stretchy="false">|</mo></mrow><mo>=</mo><mn>5</mn></mrow><annotation encoding="application/x-tex">|\mathcal{Q}|=5</annotation></semantics></math>), the solver achieves fast convergence (under 0.5 s per step), enabling fine-grained temporal operation. An online iterative approach is adopted, where the MILP is solved independently at each time step <math id="S3.SS5.p2.4.m4" class="ltx_Math" alttext="i" display="inline" intent=":literal"><semantics><mi>i</mi><annotation encoding="application/x-tex">i</annotation></semantics></math> using current demand <math id="S3.SS5.p2.5.m5" class="ltx_Math" alttext="R^{i}_{u}" display="inline" intent=":literal"><semantics><msubsup><mi>R</mi><mi>u</mi><mi>i</mi></msubsup><annotation encoding="application/x-tex">R^{i}_{u}</annotation></semantics></math> and carbon intensity <math id="S3.SS5.p2.6.m6" class="ltx_Math" alttext="C^{i}" display="inline" intent=":literal"><semantics><msup><mi>C</mi><mi>i</mi></msup><annotation encoding="application/x-tex">C^{i}</annotation></semantics></math>, and the resulting decisions are applied sequentially.</p>
+</div>
+</section>
+</section>
+<section id="S4" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">4 </span>Results</h2>
+
+<div id="S4.p1" class="ltx_para">
+<p id="S4.p1.1" class="ltx_p">We evaluate each configuration in terms of total carbon emissions (gCO<math id="S4.p1.1.m1" class="ltx_Math" alttext="{}_{\textbf{2}}" display="inline" intent=":literal"><semantics><msub><mi></mi><mtext class="ltx_mathvariant_bold">2</mtext></msub><annotation encoding="application/x-tex">{}_{\textbf{2}}</annotation></semantics></math>e) from Eq. (<a href="#S3.E2" title="In 3.2 Carbon Emission Model ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">2</span></a>) and Quality of Responses per Eq. (<a href="#S3.E6" title="In 3.3 Optimization Problem ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">6</span></a>).</p>
+</div>
+<section id="S4.SS1" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">4.1 </span>Impact of Infrastructure Heterogeneity on Carbon Savings</h3>
+
+<div id="S4.SS1.p1" class="ltx_para">
+<p id="S4.SS1.p1.1" class="ltx_p">To quantify the benefits of hardware diversification, we compare the proposed heterogeneous framework against a homogeneous baseline constrained to <span id="S4.SS1.p1.1.1" class="ltx_text ltx_font_typewriter">p4d.24xlarge</span> (A100) instances. The heterogeneous framework dynamically provisions <span id="S4.SS1.p1.1.2" class="ltx_text ltx_font_typewriter">p4d</span>, <span id="S4.SS1.p1.1.3" class="ltx_text ltx_font_typewriter">p5.48xlarge</span> (H100), and <span id="S4.SS1.p1.1.4" class="ltx_text ltx_font_typewriter">p6-b200.48xlarge</span> (B200) instances via the MILP solution. Figure <a href="#S4.F2" title="Figure 2 ‣ 4.1 Impact of Infrastructure Heterogeneity on Carbon Savings ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">2</span></a> shows the percentage carbon savings across QoR targets and regions.</p>
+</div>
+<figure id="S4.F2" class="ltx_figure"><img src="2612.19040v1/Figures/carbon_savings_legacy_plot.png" id="S4.F2.g1" class="ltx_graphics ltx_centering ltx_img_landscape" width="539" height="406" alt="Refer to caption">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 2: </span>Relative carbon savings of the heterogeneous approach across QoR<sub id="S4.F2.2.1" class="ltx_sub">target</sub> levels and geographic regions.</figcaption>
+</figure>
+<div id="S4.SS1.p2" class="ltx_para">
+<p id="S4.SS1.p2.2" class="ltx_p">A strong positive correlation exists between stricter QoR targets and carbon savings: from 15.5%–20.6% at <math id="S4.SS1.p2.1.m1" class="ltx_Math" alttext="\text{QoR}_{\text{target}}=0.1" display="inline" intent=":literal"><semantics><mrow><msub><mtext>QoR</mtext><mtext>target</mtext></msub><mo>=</mo><mn>0.1</mn></mrow><annotation encoding="application/x-tex">\text{QoR}_{\text{target}}=0.1</annotation></semantics></math> to 19.2%–25.3% at <math id="S4.SS1.p2.2.m2" class="ltx_Math" alttext="\text{QoR}_{\text{target}}=1.0" display="inline" intent=":literal"><semantics><mrow><msub><mtext>QoR</mtext><mtext>target</mtext></msub><mo>=</mo><mn>1.0</mn></mrow><annotation encoding="application/x-tex">\text{QoR}_{\text{target}}=1.0</annotation></semantics></math>. This reflects the efficiency gap between legacy and modern hardware: stringent throughput requirements force the homogeneous baseline to scale horizontally, incurring idle power and embodied carbon penalties. In contrast, the heterogeneous optimizer routes high-density requests to <span id="S4.SS1.p2.2.1" class="ltx_text ltx_font_typewriter">p6-b200</span> instances with superior throughput-per-watt (Table <a href="#S3.T3" title="Table 3 ‣ 3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">3</span></a>), reducing node count for strict SLOs. The peak 25.3% reduction demonstrates that heterogeneity is a critical sustainability enabler: the MILP framework assigns legacy hardware to latency-tolerant requests while reserving modern accelerators for high-tier tasks.</p>
+</div>
+</section>
+<section id="S4.SS2" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">4.2 </span>Temporal Emission Profiles Across Regions</h3>
+
+<div id="S4.SS2.p1" class="ltx_para">
+<p id="S4.SS2.p1.1" class="ltx_p">We analyze cumulative carbon emissions from the simulated LLM inference service over 2024 across six regions under a normally distributed workload with QoR target of 0.5. Figure <a href="#S4.F3" title="Figure 3 ‣ 4.2 Temporal Emission Profiles Across Regions ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">3</span></a> presents the cumulative CO<sub id="S4.SS2.p1.1.1" class="ltx_sub">2</sub> trajectories.</p>
+</div>
+<div id="S4.SS2.p2" class="ltx_para">
+<p id="S4.SS2.p2.7" class="ltx_p">Results show nearly six-fold variation in annual emissions. Ontario (CA-ON) achieved the lowest at 213.7 tCO<sub id="S4.SS2.p2.7.1" class="ltx_sub">2</sub> due to its hydro/nuclear mix (avg. 25 gCO<sub id="S4.SS2.p2.7.2" class="ltx_sub">2</sub>/kWh), while Queensland (AU-QLD) reached 1,249.2 tCO<sub id="S4.SS2.p2.7.3" class="ltx_sub">2</sub> from heavy coal reliance (avg. 780 gCO<sub id="S4.SS2.p2.7.4" class="ltx_sub">2</sub>/kWh). Tokyo (JP-TK: 1,139.2), Germany (DE: 714.1), Netherlands (NL: 592.9), and California (US-CAL-CISO: 501.2 tCO<sub id="S4.SS2.p2.7.5" class="ltx_sub">2</sub>) were intermediate. Regions with stable low-carbon supplies (CA-ON, US-CAL-CISO) show near-linear accumulation, while fossil-dependent regions (AU-QLD, JP-TK) exhibit steeper gradients; Germany shows moderate seasonal fluctuation from variable renewables. Region selection alone can cause annual emission variations exceeding 1,000 tCO<sub id="S4.SS2.p2.7.6" class="ltx_sub">2</sub>—equivalent to <math id="S4.SS2.p2.7.m7" class="ltx_Math" alttext="\approx" display="inline" intent=":literal"><semantics><mo>≈</mo><annotation encoding="application/x-tex">\approx</annotation></semantics></math>217 gasoline vehicles annually—under identical workloads.</p>
+</div>
+<figure id="S4.F3" class="ltx_figure"><img src="2612.19040v1/Figures/multiregion_emission_time.png" id="S4.F3.g1" class="ltx_graphics ltx_centering ltx_img_landscape" width="539" height="400" alt="Refer to caption">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 3: </span>Cumulative CO<sub id="S4.F3.4.1" class="ltx_sub">2</sub> emissions over the year across regions, under a normally distributed workload and QoR target of 0.5.</figcaption>
+</figure>
+</section>
+<section id="S4.SS3" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">4.3 </span>Regional Variations in the Emissions-QoR Trade-off</h3>
+
+<div id="S4.SS3.p1" class="ltx_para">
+<p id="S4.SS3.p1.1" class="ltx_p">Figure <a href="#S4.F4" title="Figure 4 ‣ 4.3 Regional Variations in the Emissions-QoR Trade-off ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">4</span></a> shows cumulative annual CO<sub id="S4.SS3.p1.1.1" class="ltx_sub">2</sub> emissions as a function of QoR target (0.10–1.0) across six regions.</p>
+</div>
+<figure id="S4.F4" class="ltx_figure"><img src="2612.19040v1/Figures/multiregion_emission_qor.png" id="S4.F4.g1" class="ltx_graphics ltx_centering ltx_img_landscape" width="214" height="161" alt="Refer to caption">
+<figcaption class="ltx_caption ltx_centering"><span class="ltx_tag ltx_tag_figure">Figure 4: </span>Cumulative CO<sub id="S4.F4.4.1" class="ltx_sub">2</sub> emissions vs. QoR target across regions.</figcaption>
+</figure>
+<figure id="S4.T4" class="ltx_table">
+<figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_table">Table 4: </span>Regional emissions across QoR levels and marginal carbon cost of quality improvement.</figcaption>
+<table id="S4.T4.6" class="ltx_tabular ltx_centering ltx_guessed_headers ltx_align_middle">
+<thead class="ltx_thead">
+<tr id="S4.T4.2.2" class="ltx_tr">
+<th id="S4.T4.2.2.3" class="ltx_td ltx_align_left ltx_th ltx_th_column ltx_th_row ltx_border_tt"><span id="S4.T4.2.2.3.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Region</span></th>
+<th id="S4.T4.2.2.4" class="ltx_td ltx_align_right ltx_th ltx_th_column ltx_border_tt"><span id="S4.T4.2.2.4.1" class="ltx_text ltx_font_bold" style="font-size:80%;">QoR=0.10</span></th>
+<th id="S4.T4.2.2.5" class="ltx_td ltx_align_right ltx_th ltx_th_column ltx_border_tt"><span id="S4.T4.2.2.5.1" class="ltx_text ltx_font_bold" style="font-size:80%;">QoR=0.90</span></th>
+<th id="S4.T4.1.1.1" class="ltx_td ltx_align_right ltx_th ltx_th_column ltx_border_tt"><span id="S4.T4.1.1.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Abs. <math id="S4.T4.1.1.1.1.m1" class="ltx_Math" alttext="\Delta" display="inline" intent=":literal"><semantics><mi mathvariant="normal">Δ</mi><annotation encoding="application/x-tex">\Delta</annotation></semantics></math></span></th>
+<th id="S4.T4.2.2.2" class="ltx_td ltx_align_right ltx_th ltx_th_column ltx_border_tt"><span id="S4.T4.2.2.2.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Rel. <math id="S4.T4.2.2.2.1.m1" class="ltx_Math" alttext="\Delta" display="inline" intent=":literal"><semantics><mi mathvariant="normal">Δ</mi><annotation encoding="application/x-tex">\Delta</annotation></semantics></math></span></th>
+<th id="S4.T4.2.2.6" class="ltx_td ltx_nopad_r ltx_align_right ltx_th ltx_th_column ltx_border_tt"><span id="S4.T4.2.2.6.1" class="ltx_text ltx_font_bold" style="font-size:80%;">Slope</span></th>
+</tr>
+<tr id="S4.T4.6.6" class="ltx_tr">
+<th id="S4.T4.6.6.5" class="ltx_td ltx_th ltx_th_row"></th>
+<th id="S4.T4.3.3.1" class="ltx_td ltx_align_right ltx_th ltx_th_column"><span id="S4.T4.3.3.1.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(tCO<sub id="S4.T4.3.3.1.1.1" class="ltx_sub"><span id="S4.T4.3.3.1.1.1.1" class="ltx_text ltx_font_medium">2</span></sub>)</span></th>
+<th id="S4.T4.4.4.2" class="ltx_td ltx_align_right ltx_th ltx_th_column"><span id="S4.T4.4.4.2.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(tCO<sub id="S4.T4.4.4.2.1.1" class="ltx_sub"><span id="S4.T4.4.4.2.1.1.1" class="ltx_text ltx_font_medium">2</span></sub>)</span></th>
+<th id="S4.T4.5.5.3" class="ltx_td ltx_align_right ltx_th ltx_th_column"><span id="S4.T4.5.5.3.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(tCO<sub id="S4.T4.5.5.3.1.1" class="ltx_sub"><span id="S4.T4.5.5.3.1.1.1" class="ltx_text ltx_font_medium">2</span></sub>)</span></th>
+<th id="S4.T4.6.6.6" class="ltx_td ltx_align_right ltx_th ltx_th_column"><span id="S4.T4.6.6.6.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(%)</span></th>
+<th id="S4.T4.6.6.4" class="ltx_td ltx_nopad_r ltx_align_right ltx_th ltx_th_column"><span id="S4.T4.6.6.4.1" class="ltx_text ltx_font_bold" style="font-size:80%;">(tCO<sub id="S4.T4.6.6.4.1.1" class="ltx_sub"><span id="S4.T4.6.6.4.1.1.1" class="ltx_text ltx_font_medium">2</span></sub>/QoR)</span></th>
+</tr>
+</thead>
+<tbody class="ltx_tbody">
+<tr id="S4.T4.6.7.1" class="ltx_tr">
+<th id="S4.T4.6.7.1.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_t"><span id="S4.T4.6.7.1.1.1" class="ltx_text" style="font-size:80%;">CA-ON</span></th>
+<td id="S4.T4.6.7.1.2" class="ltx_td ltx_align_right ltx_border_t"><span id="S4.T4.6.7.1.2.1" class="ltx_text" style="font-size:80%;">77.81</span></td>
+<td id="S4.T4.6.7.1.3" class="ltx_td ltx_align_right ltx_border_t"><span id="S4.T4.6.7.1.3.1" class="ltx_text" style="font-size:80%;">101.63</span></td>
+<td id="S4.T4.6.7.1.4" class="ltx_td ltx_align_right ltx_border_t"><span id="S4.T4.6.7.1.4.1" class="ltx_text" style="font-size:80%;">23.82</span></td>
+<td id="S4.T4.6.7.1.5" class="ltx_td ltx_align_right ltx_border_t"><span id="S4.T4.6.7.1.5.1" class="ltx_text" style="font-size:80%;">30.61</span></td>
+<td id="S4.T4.6.7.1.6" class="ltx_td ltx_nopad_r ltx_align_right ltx_border_t"><span id="S4.T4.6.7.1.6.1" class="ltx_text" style="font-size:80%;">29.78</span></td>
+</tr>
+<tr id="S4.T4.6.8.2" class="ltx_tr">
+<th id="S4.T4.6.8.2.1" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S4.T4.6.8.2.1.1" class="ltx_text" style="font-size:80%;">US-CAL</span></th>
+<td id="S4.T4.6.8.2.2" class="ltx_td ltx_align_right"><span id="S4.T4.6.8.2.2.1" class="ltx_text" style="font-size:80%;">163.25</span></td>
+<td id="S4.T4.6.8.2.3" class="ltx_td ltx_align_right"><span id="S4.T4.6.8.2.3.1" class="ltx_text" style="font-size:80%;">214.78</span></td>
+<td id="S4.T4.6.8.2.4" class="ltx_td ltx_align_right"><span id="S4.T4.6.8.2.4.1" class="ltx_text" style="font-size:80%;">51.53</span></td>
+<td id="S4.T4.6.8.2.5" class="ltx_td ltx_align_right"><span id="S4.T4.6.8.2.5.1" class="ltx_text" style="font-size:80%;">31.57</span></td>
+<td id="S4.T4.6.8.2.6" class="ltx_td ltx_nopad_r ltx_align_right"><span id="S4.T4.6.8.2.6.1" class="ltx_text" style="font-size:80%;">64.41</span></td>
+</tr>
+<tr id="S4.T4.6.9.3" class="ltx_tr">
+<th id="S4.T4.6.9.3.1" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S4.T4.6.9.3.1.1" class="ltx_text" style="font-size:80%;">NL</span></th>
+<td id="S4.T4.6.9.3.2" class="ltx_td ltx_align_right"><span id="S4.T4.6.9.3.2.1" class="ltx_text" style="font-size:80%;">190.26</span></td>
+<td id="S4.T4.6.9.3.3" class="ltx_td ltx_align_right"><span id="S4.T4.6.9.3.3.1" class="ltx_text" style="font-size:80%;">250.63</span></td>
+<td id="S4.T4.6.9.3.4" class="ltx_td ltx_align_right"><span id="S4.T4.6.9.3.4.1" class="ltx_text" style="font-size:80%;">60.37</span></td>
+<td id="S4.T4.6.9.3.5" class="ltx_td ltx_align_right"><span id="S4.T4.6.9.3.5.1" class="ltx_text" style="font-size:80%;">31.73</span></td>
+<td id="S4.T4.6.9.3.6" class="ltx_td ltx_nopad_r ltx_align_right"><span id="S4.T4.6.9.3.6.1" class="ltx_text" style="font-size:80%;">75.46</span></td>
+</tr>
+<tr id="S4.T4.6.10.4" class="ltx_tr">
+<th id="S4.T4.6.10.4.1" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S4.T4.6.10.4.1.1" class="ltx_text" style="font-size:80%;">DE</span></th>
+<td id="S4.T4.6.10.4.2" class="ltx_td ltx_align_right"><span id="S4.T4.6.10.4.2.1" class="ltx_text" style="font-size:80%;">226.24</span></td>
+<td id="S4.T4.6.10.4.3" class="ltx_td ltx_align_right"><span id="S4.T4.6.10.4.3.1" class="ltx_text" style="font-size:80%;">298.41</span></td>
+<td id="S4.T4.6.10.4.4" class="ltx_td ltx_align_right"><span id="S4.T4.6.10.4.4.1" class="ltx_text" style="font-size:80%;">72.17</span></td>
+<td id="S4.T4.6.10.4.5" class="ltx_td ltx_align_right"><span id="S4.T4.6.10.4.5.1" class="ltx_text" style="font-size:80%;">31.90</span></td>
+<td id="S4.T4.6.10.4.6" class="ltx_td ltx_nopad_r ltx_align_right"><span id="S4.T4.6.10.4.6.1" class="ltx_text" style="font-size:80%;">90.21</span></td>
+</tr>
+<tr id="S4.T4.6.11.5" class="ltx_tr">
+<th id="S4.T4.6.11.5.1" class="ltx_td ltx_align_left ltx_th ltx_th_row"><span id="S4.T4.6.11.5.1.1" class="ltx_text" style="font-size:80%;">JP-TK</span></th>
+<td id="S4.T4.6.11.5.2" class="ltx_td ltx_align_right"><span id="S4.T4.6.11.5.2.1" class="ltx_text" style="font-size:80%;">352.80</span></td>
+<td id="S4.T4.6.11.5.3" class="ltx_td ltx_align_right"><span id="S4.T4.6.11.5.3.1" class="ltx_text" style="font-size:80%;">466.62</span></td>
+<td id="S4.T4.6.11.5.4" class="ltx_td ltx_align_right"><span id="S4.T4.6.11.5.4.1" class="ltx_text" style="font-size:80%;">113.82</span></td>
+<td id="S4.T4.6.11.5.5" class="ltx_td ltx_align_right"><span id="S4.T4.6.11.5.5.1" class="ltx_text" style="font-size:80%;">32.26</span></td>
+<td id="S4.T4.6.11.5.6" class="ltx_td ltx_nopad_r ltx_align_right"><span id="S4.T4.6.11.5.6.1" class="ltx_text" style="font-size:80%;">142.28</span></td>
+</tr>
+<tr id="S4.T4.6.12.6" class="ltx_tr">
+<th id="S4.T4.6.12.6.1" class="ltx_td ltx_align_left ltx_th ltx_th_row ltx_border_bb"><span id="S4.T4.6.12.6.1.1" class="ltx_text" style="font-size:80%;">AU-QLD</span></th>
+<td id="S4.T4.6.12.6.2" class="ltx_td ltx_align_right ltx_border_bb"><span id="S4.T4.6.12.6.2.1" class="ltx_text" style="font-size:80%;">385.40</span></td>
+<td id="S4.T4.6.12.6.3" class="ltx_td ltx_align_right ltx_border_bb"><span id="S4.T4.6.12.6.3.1" class="ltx_text" style="font-size:80%;">510.00</span></td>
+<td id="S4.T4.6.12.6.4" class="ltx_td ltx_align_right ltx_border_bb"><span id="S4.T4.6.12.6.4.1" class="ltx_text" style="font-size:80%;">124.60</span></td>
+<td id="S4.T4.6.12.6.5" class="ltx_td ltx_align_right ltx_border_bb"><span id="S4.T4.6.12.6.5.1" class="ltx_text" style="font-size:80%;">32.33</span></td>
+<td id="S4.T4.6.12.6.6" class="ltx_td ltx_nopad_r ltx_align_right ltx_border_bb"><span id="S4.T4.6.12.6.6.1" class="ltx_text" style="font-size:80%;">155.75</span></td>
+</tr>
+</tbody>
+</table>
+</figure>
+<div id="S4.SS3.p2" class="ltx_para">
+<p id="S4.SS3.p2.6" class="ltx_p">All regions exhibit monotonically increasing emissions with QoR, but marginal carbon cost varies substantially (Table <a href="#S4.T4" title="Table 4 ‣ 4.3 Regional Variations in the Emissions-QoR Trade-off ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">4</span></a>). Low-carbon grids (CA-ON) show the smallest growth (23.82 tCO<sub id="S4.SS3.p2.6.1" class="ltx_sub">2</sub>), while fossil-dependent grids (AU-QLD, JP-TK) show much larger growth (124.60 and 113.82 tCO<sub id="S4.SS3.p2.6.2" class="ltx_sub">2</sub>). Notably, relative emission increases are consistent across regions (30.6%–32.3%), indicating QoR scaling imposes proportionally similar computational overhead, but the environmental penalty scales linearly with grid carbon intensity. The marginal cost in CA-ON (29.78 tCO<sub id="S4.SS3.p2.6.3" class="ltx_sub">2</sub>/QoR) versus AU-QLD (155.75 tCO<sub id="S4.SS3.p2.6.4" class="ltx_sub">2</sub>/QoR)—a fivefold difference—mirrors the baseline emissions gap (77.81 vs. 385.40 tCO<sub id="S4.SS3.p2.6.5" class="ltx_sub">2</sub> at QoR<math id="S4.SS3.p2.6.m6" class="ltx_Math" alttext="\,=\," display="inline" intent=":literal"><semantics><mo>=</mo><annotation encoding="application/x-tex">\,=\,</annotation></semantics></math>0.10).</p>
+</div>
+</section>
+<section id="S4.SS4" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">4.4 </span>Sensitivity Analysis of Resource Utilization</h3>
+
+<div id="S4.SS4.p1" class="ltx_para">
+<p id="S4.SS4.p1.2" class="ltx_p">Figure <a href="#S4.F6" title="Figure 6 ‣ 4.4 Sensitivity Analysis of Resource Utilization ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">6</span></a> shows Active Machines and Overall Utilization across three instance generations (solid lines: aggregated mean across regions; shaded areas: 95% confidence interval). As QoR increases from <math id="S4.SS4.p1.1.m1" class="ltx_Math" alttext="0.1" display="inline" intent=":literal"><semantics><mn>0.1</mn><annotation encoding="application/x-tex">0.1</annotation></semantics></math> to <math id="S4.SS4.p1.2.m2" class="ltx_Math" alttext="1.0" display="inline" intent=":literal"><semantics><mn>1.0</mn><annotation encoding="application/x-tex">1.0</annotation></semantics></math>, a structural shift in resource consumption emerges:</p>
+</div>
+<div id="S4.SS4.p2" class="ltx_para">
+<ul id="S4.I1" class="ltx_itemize">
+<li id="S4.I1.i1" class="ltx_item" style="list-style-type:none;">
+<span class="ltx_tag ltx_tag_item">•</span> 
+<div id="S4.I1.i1.p1" class="ltx_para">
+<p id="S4.I1.i1.p1.8" class="ltx_p"><span id="S4.I1.i1.p1.1.1" class="ltx_text ltx_font_bold">Workload Migration (<span id="S4.I1.i1.p1.1.1.1" class="ltx_text ltx_font_italic">p5<math id="S4.I1.i1.p1.1.1.1.m1" class="ltx_Math" alttext="\to" display="inline" intent=":literal"><semantics><mo stretchy="false">→</mo><annotation encoding="application/x-tex">\to</annotation></semantics></math>p6</span>):</span> A strong inverse correlation exists between <span id="S4.I1.i1.p1.8.2" class="ltx_text ltx_font_italic">p5</span> and <span id="S4.I1.i1.p1.8.3" class="ltx_text ltx_font_italic">p6</span> usage. At low QoR (<math id="S4.I1.i1.p1.2.m1" class="ltx_Math" alttext="0.1" display="inline" intent=":literal"><semantics><mn>0.1</mn><annotation encoding="application/x-tex">0.1</annotation></semantics></math>–<math id="S4.I1.i1.p1.3.m2" class="ltx_Math" alttext="0.6" display="inline" intent=":literal"><semantics><mn>0.6</mn><annotation encoding="application/x-tex">0.6</annotation></semantics></math>), the system favors <span id="S4.I1.i1.p1.8.4" class="ltx_text ltx_font_italic">p5.48xlarge</span> for lower embodied emissions and idle power, reaching <math id="S4.I1.i1.p1.4.m3" class="ltx_Math" alttext="\approx 80\%" display="inline" intent=":literal"><semantics><mrow><mi></mi><mo>≈</mo><mrow><mn>80</mn><mo>%</mo></mrow></mrow><annotation encoding="application/x-tex">\approx 80\%</annotation></semantics></math> utilization. At QoR <math id="S4.I1.i1.p1.5.m4" class="ltx_Math" alttext="\approx 0.75" display="inline" intent=":literal"><semantics><mrow><mi></mi><mo>≈</mo><mn>0.75</mn></mrow><annotation encoding="application/x-tex">\approx 0.75</annotation></semantics></math>, throughput limits necessitate migration to <span id="S4.I1.i1.p1.8.5" class="ltx_text ltx_font_italic">p6-b200</span>, which reaches <math id="S4.I1.i1.p1.6.m5" class="ltx_Math" alttext="\approx 55\%" display="inline" intent=":literal"><semantics><mrow><mi></mi><mo>≈</mo><mrow><mn>55</mn><mo>%</mo></mrow></mrow><annotation encoding="application/x-tex">\approx 55\%</annotation></semantics></math> utilization at high QoR (<math id="S4.I1.i1.p1.7.m6" class="ltx_Math" alttext="0.9" display="inline" intent=":literal"><semantics><mn>0.9</mn><annotation encoding="application/x-tex">0.9</annotation></semantics></math>–<math id="S4.I1.i1.p1.8.m7" class="ltx_Math" alttext="1.0" display="inline" intent=":literal"><semantics><mn>1.0</mn><annotation encoding="application/x-tex">1.0</annotation></semantics></math>).</p>
+</div>
+</li>
+<li id="S4.I1.i2" class="ltx_item" style="list-style-type:none;">
+<span class="ltx_tag ltx_tag_item">•</span> 
+<div id="S4.I1.i2.p1" class="ltx_para">
+<p id="S4.I1.i2.p1.1" class="ltx_p"><span id="S4.I1.i2.p1.1.1" class="ltx_text ltx_font_bold">Baseline Inelasticity (<span id="S4.I1.i2.p1.1.1.1" class="ltx_text ltx_font_italic">p4d</span>):</span> The <span id="S4.I1.i2.p1.1.2" class="ltx_text ltx_font_italic">p4d.24xlarge</span> instances maintain flat provisioning with moderate utilization (<math id="S4.I1.i2.p1.1.m1" class="ltx_Math" alttext="\approx 20\%" display="inline" intent=":literal"><semantics><mrow><mi></mi><mo>≈</mo><mrow><mn>20</mn><mo>%</mo></mrow></mrow><annotation encoding="application/x-tex">\approx 20\%</annotation></semantics></math>) regardless of QoR, serving as a stable capacity sink for best-effort traffic.</p>
+</div>
+</li>
+</ul>
+</div>
+<figure id="S4.F6" class="ltx_figure">
+<div class="ltx_flex_figure">
+<div class="ltx_flex_cell ltx_flex_size_1"><img src="2612.19040v1/Figures/avg_machines_aggregated_results.png" id="S4.F6.g1" class="ltx_graphics ltx_figure_panel ltx_img_landscape" width="568" height="306" alt="Refer to caption"></div>
+</div>
+<figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_figure">Figure 5: </span>Impact of QoR on the average count of Active Machines.</figcaption><div class="ltx_flex_figure">
+<div class="ltx_flex_cell ltx_flex_size_1"><img src="2612.19040v1/Figures/overall_util_aggregated_results.png" id="S4.F6.g2" class="ltx_graphics ltx_figure_panel ltx_img_landscape" width="568" height="315" alt="Refer to caption"></div>
+</div>
+<figcaption class="ltx_caption"><span class="ltx_tag ltx_tag_figure">Figure 6: </span>System utilization (%) by QoR, aggregated across regions; shaded areas denote 95% confidence intervals.</figcaption>
+</figure>
+</section>
+</section>
+<section id="S5" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">5 </span>Discussion</h2>
+
+<div id="S5.p1" class="ltx_para">
+<p id="S5.p1.1" class="ltx_p">Our evaluation reveals that reducing carbon emissions in large-scale LLM inference requires balancing QoR, hardware heterogeneity, and grid carbon intensity—not hardware efficiency alone.</p>
+</div>
+<section id="S5.SS1" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">5.1 </span>Regional Elasticity of Quality</h3>
+
+<div id="S5.SS1.p1" class="ltx_para">
+<p id="S5.SS1.p1.2" class="ltx_p">The marginal carbon cost of increasing QoR varies fivefold between low-carbon grids (CA-ON: 29.78 tCO<sub id="S5.SS1.p1.2.1" class="ltx_sub">2</sub>/QoR) and fossil-dependent grids (AU-QLD: 155.75 tCO<sub id="S5.SS1.p1.2.2" class="ltx_sub">2</sub>/QoR), rendering static global QoR targets environmentally inefficient. Our framework treats QoR as a dynamic resource—spent aggressively in low-intensity regions and conserved in high-intensity ones.</p>
+</div>
+</section>
+<section id="S5.SS2" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">5.2 </span>Hardware Specialization via Multi-Tier Routing</h3>
+
+<div id="S5.SS2.p1" class="ltx_para">
+<p id="S5.SS2.p1.1" class="ltx_p">Carbon savings stem not only from temporal shifting but from <span id="S5.SS2.p1.1.1" class="ltx_text ltx_font_italic">dynamic hardware specialization</span>. The MILP solver stratifies infrastructure: newest-generation hardware handles high-tier requests via superior FLOPS-per-watt, while legacy hardware absorbs lower-tier traffic. This shows sustainable computing need not retire older hardware—assigning latency-tolerant tiers to instances with amortized embodied carbon mitigates manufacturing demand. The 25.3% emission reduction (Figure <a href="#S4.F2" title="Figure 2 ‣ 4.1 Impact of Infrastructure Heterogeneity on Carbon Savings ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">2</span></a>) is largely attributable to this decoupling of service tiers from uniform hardware assumptions.</p>
+</div>
+</section>
+<section id="S5.SS3" class="ltx_subsection">
+<h3 class="ltx_title ltx_title_subsection">
+<span class="ltx_tag ltx_tag_subsection">5.3 </span>Hardware Crossover Thresholds</h3>
+
+<div id="S5.SS3.p1" class="ltx_para">
+<p id="S5.SS3.p1.1" class="ltx_p">We observe a critical efficiency crossover at <math id="S5.SS3.p1.1.m1" class="ltx_Math" alttext="QoR\approx 0.75" display="inline" intent=":literal"><semantics><mrow><mrow><mi>Q</mi><mo lspace="0em" rspace="0em">​</mo><mi>o</mi><mo lspace="0em" rspace="0em">​</mo><mi>R</mi></mrow><mo>≈</mo><mn>0.75</mn></mrow><annotation encoding="application/x-tex">QoR\approx 0.75</annotation></semantics></math> (Figure <a href="#S4.F6" title="Figure 6 ‣ 4.4 Sensitivity Analysis of Resource Utilization ‣ 4 Results ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">6</span></a>). Below this threshold, the system favors <span id="S5.SS3.p1.1.1" class="ltx_text ltx_font_typewriter">p5</span> to minimize idle power and embodied penalties; above it, throughput constraints force a shift to <span id="S5.SS3.p1.1.2" class="ltx_text ltx_font_typewriter">p6</span> despite its higher footprint. Green routing is thus non-monotonic: beyond a specific quality threshold, savings from lower-tier models are eclipsed by throughput demands, triggering a step-function increase in resource provisioning.</p>
+</div>
+</section>
+</section>
+<section id="S6" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">6 </span>Threats to Validity</h2>
+
+<div id="S6.p1" class="ltx_para">
+<p id="S6.p1.1" class="ltx_p">Our findings may be affected by several factors. Synthetic traces based on normal distributions may not capture real-world burstiness or diurnal traffic patterns, potentially missing extreme cases. Hardware performance parameters are extrapolated from vendor data and prior generations, which may not reflect production conditions such as multi-tenancy or thermal effects. Additionally, the limited set of regions and model configurations may restrict generalizability. Future work will address these limitations using real-world traces, broader geographic coverage, and more detailed hardware characterization.</p>
+</div>
+</section>
+<section id="S7" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">
+<span class="ltx_tag ltx_tag_section">7 </span>Conclusions</h2>
+
+<div id="S7.p1" class="ltx_para">
+<p id="S7.p1.1" class="ltx_p">This work presents a framework for reducing the carbon footprint of LLM inference by combining multi-tier quality adaptation with heterogeneous infrastructure routing, formulated as a MILP model. By aligning QoR with real-time grid carbon intensity and leveraging hardware efficiency trade-offs, the approach enables intelligent computation rather than simple load shedding. Simulations across six regions show up to 25.3% carbon reduction compared to homogeneous deployments. Results highlight dynamic hardware specialization, where legacy accelerators handle lower-quality, latency-tolerant tasks while modern hardware serves high-fidelity requests, extending hardware lifespan and reducing embodied emissions. Additionally, significant regional variation in marginal carbon cost (30–155 tCO<sub id="S7.p1.1.1" class="ltx_sub">2</sub>/QoR) emphasizes the need for location-aware QoR policies.
+Future work will incorporate real-world production traces, extend the framework to multi-region spatial shifting, and explore online reinforcement learning approaches for joint QoR and routing adaptation under uncertainty.</p>
+</div>
+</section>
+<section id="Sx1" class="ltx_section">
+<h2 class="ltx_title ltx_title_section">Acknowledgment</h2>
+
+<div id="Sx1.p1" class="ltx_para">
+<p id="Sx1.p1.1" class="ltx_p">This publication has emanated from research conducted with the financial support of Taighde Éireann – Research Ireland under Grant number 13/RC/2094_2.</p>
+</div>
+</section>
+<section id="bib" class="ltx_bibliography">
+<h2 class="ltx_title ltx_title_bibliography">References</h2>
+
+<ul id="bib.L1" class="ltx_biblist">
+<li id="bib.bib33" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[1]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">M. Alex, S. O. Ojo, and F. M. Awuor</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon-aware, energy-efficient, and sla-compliant virtual machine placement in cloud data centers using deep q-networks and agglomerative clustering</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">Computers</span> <span class="ltx_text ltx_bib_volume">14</span> (<span class="ltx_text ltx_bib_number">7</span>), <span class="ltx_text ltx_bib_pages"> pp. 280</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p2.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib42" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[2]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Amazon ec2 p5 instances powered by nvidia h100 tensor core gpus</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note"><a href="https://aws.amazon.com/ec2/instance-types/p5/" title="" class="ltx_ref ltx_url ltx_font_typewriter">https://aws.amazon.com/ec2/instance-types/p5/</a>Accessed: 2025-02-01</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS4.SSS1.p2.1" title="3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.1</span></a>.
+</span>
+</li>
+<li id="bib.bib43" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[3]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Amazon ec2 p6 instances powered by nvidia blackwell gpus</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note"><a href="https://aws.amazon.com/ec2/instance-types/p6/" title="" class="ltx_ref ltx_url ltx_font_typewriter">https://aws.amazon.com/ec2/instance-types/p6/</a>Accessed: 2025-02-01</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS4.SSS1.p2.1" title="3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.1</span></a>.
+</span>
+</li>
+<li id="bib.bib32" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[4]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">N. Asadov, V. C. Coroamă, M. Franzil, S. Galantino, and M. Finkbeiner</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon-aware spatio-temporal workload shifting in edge–cloud environments: a review and novel algorithm</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">Sustainability</span> <span class="ltx_text ltx_bib_volume">17</span> (<span class="ltx_text ltx_bib_number">14</span>), <span class="ltx_text ltx_bib_pages"> pp. 6433</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p2.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib9" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[5]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">N. Bashir, P. Donti, J. Cuff, S. Sroka, M. Ilic, V. Sze, C. Delimitrou, and E. Olivetti</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">The climate and sustainability implications of generative ai</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">An MIT Exploration of Generative AI</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib12" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[6]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Z. Cao, X. Zhou, H. Hu, Z. Wang, and Y. Wen</span><span class="ltx_text ltx_bib_year"> (2022)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Toward a systematic survey for carbon neutral data centers</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">IEEE Communications Surveys &amp; Tutorials</span> <span class="ltx_text ltx_bib_volume">24</span> (<span class="ltx_text ltx_bib_number">2</span>), <span class="ltx_text ltx_bib_pages"> pp. 895–936</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p2.3" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib11" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[7]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">A. A. Chien, L. Lin, H. Nguyen, V. Rao, T. Sharma, and R. Wijayawardana</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Reducing the carbon impact of generative ai inference (today and in 2035)</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the 2nd workshop on sustainable computer systems</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 1–7</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p2.3" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib39" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[8]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">A. d’ORGEVAL, E. ASSOUMOU, V. SESSA, I. COLAK, S. SHEEHAN, and Q. AVENAS</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon footprint of ai data centers: a life cycle approach</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">International Conference on Applied Energy</span>,
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS2.p1.11" title="3.2 Carbon Emission Model ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.2</span></a>.
+</span>
+</li>
+<li id="bib.bib15" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[9]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">E. Frantar, S. Ashkboos, T. Hoefler, and D. Alistarh</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">GPTQ: accurate post-training quantization for generative pre-trained transformers</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2210.17323</span>,
+<a href="https://arxiv.org/abs/2210.17323" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p3.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib6" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[10]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Google</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">2024 environmental report</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note">Accessed: 2025-08-27</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib31" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[11]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">J. Gorka, N. Rhodes, and L. Roald</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Electricityemissions. jl: a framework for the comparison of carbon intensity signals</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the 16th ACM International Conference on Future and Sustainable Energy Systems</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 19–30</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib27" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[12]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">V. U. Gsteiger, P. H. Long, Y. Sun, P. Javanrood, and M. Shahrad</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Caribou: fine-grained geospatial shifting of serverless applications for sustainability</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the ACM SIGOPS 30th Symposium on Operating Systems Principles</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 403–420</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib18" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[13]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">S. Hall, F. Micheli, G. Belgioioso, A. Radovanović, and F. Dörfler</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon-aware computing for data centers with probabilistic performance guarantees</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2410.21510</span>,
+<a href="https://arxiv.org/abs/2410.21510" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p2.3" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib14" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[14]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">S. Han, H. Mao, and W. J. Dally</span><span class="ltx_text ltx_bib_year"> (2016)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Deep compression: compressing deep neural networks with pruning, trained quantization and huffman coding</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">1510.00149</span>,
+<a href="https://arxiv.org/abs/1510.00149" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p3.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib21" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[15]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">W. A. Hanafy, Q. Liang, N. Bashir, D. Irwin, and P. Shenoy</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbonscaler: leveraging cloud workload elasticity for optimizing carbon-efficiency</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">Proceedings of the ACM on Measurement and Analysis of Computing Systems</span> <span class="ltx_text ltx_bib_volume">7</span> (<span class="ltx_text ltx_bib_number">3</span>), <span class="ltx_text ltx_bib_pages"> pp. 1–28</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p2.3" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib2" class="ltx_bibitem ltx_bib_report">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[16]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">International Energy Agency (IEA)</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Energy and ai — energy demand from ai</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_type">Technical report</span>
+</span>
+<span class="ltx_bibblock"> <span class="ltx_text ltx_bib_publisher">International Energy Agency</span>,  <span class="ltx_text ltx_bib_place">Paris</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note">CC BY 4.0 licence</span>
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><a href="https://www.iea.org/reports/energy-and-ai/energy-demand-from-ai" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib5" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[17]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">P. Jiang, C. Sonne, W. Li, F. You, and S. You</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Preventing the immense increase in the life-cycle energy and carbon footprints of llm-powered intelligent chatbots</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">Engineering</span> <span class="ltx_text ltx_bib_volume">40</span>, <span class="ltx_text ltx_bib_pages"> pp. 202–210</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib16" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[18]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Y. Jiang, F. Fu, X. Yao, G. He, X. Miao, A. Klimovic, B. Cui, B. Yuan, and E. Yoneki</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Demystifying cost-efficiency in llm serving over heterogeneous gpus</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2502.00722</span>,
+<a href="https://arxiv.org/abs/2502.00722" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p3.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib3" class="ltx_bibitem ltx_bib_report">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[19]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">G. Kamiya and V. C. Coroamă</span><span class="ltx_text ltx_bib_year"> (2025-03)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Data centre energy use: critical review of models and results</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_type">Technical report</span>
+</span>
+<span class="ltx_bibblock"> <span class="ltx_text ltx_bib_publisher">EDNA – IEA 4E TCP</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note">Accessed 2025-12-01</span>
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><a href="https://www.iea-4e.org/wp-content/uploads/2025/05/Data-Centre-Energy-Use-Critical-Review-of-Models-and-Results.pdf" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib13" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[20]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Y. Li, M. Mughees, Y. Chen, and Y. R. Li</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">The unseen ai disruptions for power grids: llm-induced transients</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2409.11416</span>,
+<a href="https://arxiv.org/abs/2409.11416" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib22" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[21]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">S. Luccioni, Y. Jernite, and E. Strubell</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Power hungry processing: watts driving the cost of ai deployment?</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the 2024 ACM conference on fairness, accountability, and transparency</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 85–99</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p3.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib37" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[22]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">E. Maps</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Electricity Maps: Real-time and Historical Electricity Mix, CO<sub id="bib.bib37.1.1a" class="ltx_sub">2</sub> Intensity, Prices &amp; Cross-border Flows</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note"><a href="https://www.electricitymaps.com/" title="" class="ltx_ref ltx_url ltx_font_typewriter">https://www.electricitymaps.com/</a>Accessed: 2025-08-20</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS4.SSS2.p1.1" title="3.4.2 Workload and Carbon Intensity Traces ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.2</span></a>.
+</span>
+</li>
+<li id="bib.bib7" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[23]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Meta Platforms Inc.</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">2023 sustainability report</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note">Accessed: 2025-08-27</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib23" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[24]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">J. J. Meza, T. Gowda, A. Eid, T. Ijaware, D. Chernyshev, Y. Yu, M. N. Uddin, R. Das, C. Nachiappan, S. Tran, <span class="ltx_text ltx_bib_etal">et al.</span></span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Defcon: preventing overload with graceful feature degradation</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">17th USENIX Symposium on Operating Systems Design and Implementation (OSDI 23)</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 607–622</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib8" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[25]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Microsoft</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">2024 environmental sustainability report</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note">Accessed: 2025-08-27</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib40" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[26]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">NVIDIA h100 power consumption guide</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note"><a href="https://www.trgdatacenters.com/resource/nvidia-h100-power-consumption/" title="" class="ltx_ref ltx_url ltx_font_typewriter">https://www.trgdatacenters.com/resource/nvidia-h100-power-consumption/</a>Accessed: 2025-02-01</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS4.SSS1.p2.1" title="3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.1</span></a>.
+</span>
+</li>
+<li id="bib.bib38" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[27]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">M. Özcan, P. Wiesner, P. Weiß, and O. Kao</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Quantifying the energy consumption and carbon emissions of llm inference via simulations</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2507.11417</span>,
+<a href="https://arxiv.org/abs/2507.11417" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS2.p1.11" title="3.2 Carbon Emission Model ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.2</span></a>.
+</span>
+</li>
+<li id="bib.bib24" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[28]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">J. Park, J. Park, Y. Jung, H. Lim, H. Yeo, and D. Han</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">TopFull: an adaptive top-down overload control for slo-oriented microservices</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the ACM SIGCOMM 2024 Conference</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 876–890</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib29" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[29]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">A. Radovanović, R. Koningstein, I. Schneider, B. Chen, A. Duarte, B. Roy, D. Xiao, M. Haridasan, P. Hung, N. Care, <span class="ltx_text ltx_bib_etal">et al.</span></span><span class="ltx_text ltx_bib_year"> (2022)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon-aware computing for datacenters</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">IEEE Transactions on Power Systems</span> <span class="ltx_text ltx_bib_volume">38</span> (<span class="ltx_text ltx_bib_number">2</span>), <span class="ltx_text ltx_bib_pages"> pp. 1270–1280</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib4" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[30]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">S&amp;P Global Market Intelligence</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">2024 trends in datacenter services &amp; infrastructure</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note">451 Research, 2024 Preview</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib1" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[31]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">A. Souza, S. Jasoria, B. Chakrabarty, A. Bridgwater, A. Lundberg, F. Skogh, A. Ali-Eldin, D. Irwin, and P. Shenoy</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">CASPER: carbon-aware scheduling and provisioning for distributed web services</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the 14th International Green and Sustainable Computing Conference</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_series">IGSC ’23</span>, <span class="ltx_text ltx_bib_pages"> pp. 67–73</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><a href="http://dx.doi.org/10.1145/3634769.3634812" title="" class="ltx_ref ltx_bib_external">Link</a>,
+<a href="https://dx.doi.org/10.1145/3634769.3634812" title="" class="ltx_ref doi ltx_bib_external">Document</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib30" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[32]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">T. Sukprasert, A. Souza, N. Bashir, D. Irwin, and P. Shenoy</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">On the limitations of carbon-aware temporal and spatial workload shifting in the cloud</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the Nineteenth European Conference on Computer Systems</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 924–941</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib41" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[33]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">TweakTown</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">NVIDIA’s full-spec blackwell b200 ai gpu uses 1200w of power</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note"><a href="https://www.tweaktown.com/news/97059/nvidias-full-spec-blackwell-b200-ai-gpu-uses-1200w-of-power/index.html" title="" class="ltx_ref ltx_url ltx_font_typewriter">https://www.tweaktown.com/news/97059/nvidias-full-spec-blackwell-b200-ai-gpu-uses-1200w-of-power/index.html</a>Accessed: 2025-02-01</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS4.SSS1.p2.1" title="3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.1</span></a>.
+</span>
+</li>
+<li id="bib.bib26" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[34]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">M. Vitali, P. Schmiedmayer, and V. Bootz</span><span class="ltx_text ltx_bib_year"> (2023)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Enriching cloud-native applications with sustainability features</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">2023 IEEE International Conference on Cloud Engineering (IC2E)</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 21–31</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p2.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib25" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[35]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">M. Vitali</span><span class="ltx_text ltx_bib_year"> (2022)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Towards greener applications: enabling sustainable cloud native applications design</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2201.11631</span></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p1.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>.
+</span>
+</li>
+<li id="bib.bib36" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[36]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">vLLM Project</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">VLLM benchmark leaderboard</span>.
+</span>
+<span class="ltx_bibblock">Note: <span class="ltx_text ltx_bib_note"><a href="https://hud.pytorch.org/benchmark/llms?repoName=vllm-project/vllm" title="" class="ltx_ref ltx_url ltx_font_typewriter">https://hud.pytorch.org/benchmark/llms?repoName=vllm-project/vllm</a>Accessed: 2025-09-19</span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS4.SSS1.p3.4" title="3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.1</span></a>,
+<a href="#S3.SS4.SSS1.p4.1" title="3.4.1 System Setting ‣ 3.4 Experimental Setup ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.4.1</span></a>.
+</span>
+</li>
+<li id="bib.bib19" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[37]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">K. West, F. Lehmann, V. Bountris, U. Leser, Y. Elkhatib, and L. Thamsen</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Exploring the potential of carbon-aware execution for scientific workflows</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">2025 IEEE 25th International Symposium on Cluster, Cloud and Internet Computing (CCGrid)</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 325–328</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p2.3" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib20" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[38]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">P. Wiesner, I. Behnke, D. Scheinert, K. Gontarska, and L. Thamsen</span><span class="ltx_text ltx_bib_year"> (2021)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Let’s wait awhile: how temporal workload shifting can reduce carbon emissions in the cloud</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the 22nd International Middleware Conference</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_series">Middleware ’21</span>, <span class="ltx_text ltx_bib_pages"> pp. 260–272</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><a href="http://dx.doi.org/10.1145/3464298.3493399" title="" class="ltx_ref ltx_bib_external">Link</a>,
+<a href="https://dx.doi.org/10.1145/3464298.3493399" title="" class="ltx_ref doi ltx_bib_external">Document</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p2.3" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib34" class="ltx_bibitem ltx_bib_inproceedings">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[39]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">P. Wiesner, D. Grinwald, P. Weiß, P. Wilhelm, R. Khalili, and O. Kao</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon-aware quality adaptation for energy-intensive services</span>.
+</span>
+<span class="ltx_bibblock">In <span class="ltx_text ltx_bib_inbook">Proceedings of the 16th ACM International Conference on Future and Sustainable Energy Systems</span>,
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_pages"> pp. 415–422</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S2.p2.1" title="2 Related Work ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§2</span></a>,
+<a href="#S3.SS1.p1.10" title="3.1 Quality of Responses (QoR) ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.1</span></a>.
+</span>
+</li>
+<li id="bib.bib10" class="ltx_bibitem ltx_bib_article">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[40]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">C. Wu, B. Acun, R. Raghavendra, and K. Hazelwood</span><span class="ltx_text ltx_bib_year"> (2024)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Beyond efficiency: scaling ai sustainably</span>.
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_journal">IEEE Micro</span> <span class="ltx_text ltx_bib_volume">44</span> (<span class="ltx_text ltx_bib_number">5</span>), <span class="ltx_text ltx_bib_pages"> pp. 37–46</span>.
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p1.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+<li id="bib.bib35" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[41]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">Y. Zhang, Y. Song, and S. Sahoo</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Carbon and reliability-aware computing for heterogeneous data centers</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2504.00518</span>,
+<a href="https://arxiv.org/abs/2504.00518" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S3.SS2.p1.11" title="3.2 Carbon Emission Model ‣ 3 Methodology ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§3.2</span></a>.
+</span>
+</li>
+<li id="bib.bib17" class="ltx_bibitem ltx_bib_misc">
+<span class="ltx_tag ltx_bib_key ltx_role_refnum ltx_tag_bibitem">[42]</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_author">R. Zhen, J. Li, Y. Ji, Z. Yang, T. Liu, Q. Xia, X. Duan, Z. Wang, B. Huai, and M. Zhang</span><span class="ltx_text ltx_bib_year"> (2025)</span>
+</span>
+<span class="ltx_bibblock"><span class="ltx_text ltx_bib_title">Taming the titans: a survey of efficient llm inference serving</span>.
+</span>
+<span class="ltx_bibblock">External Links: <span class="ltx_text ltx_bib_links"><span class="ltx_text ltx_bib_external">2504.19720</span>,
+<a href="https://arxiv.org/abs/2504.19720" title="" class="ltx_ref ltx_bib_external">Link</a></span>
+</span>
+<span class="ltx_bibblock ltx_bib_cited">Cited by: <a href="#S1.p3.1" title="1 Introduction ‣ Carbon-Aware Multi-Tier Quality Adaptation in LLM Routing on Heterogeneous Data Centres" class="ltx_ref"><span class="ltx_text ltx_ref_tag">§1</span></a>.
+</span>
+</li>
+</ul>
+</section>
+</article>
+</div>
+</div>
+<footer class="arxiv-html-footer">
+  <div class="ltx_page_logo">
+    Experimental support, please
+    <a href="./2612.19040v1/__stdout.txt" class="ltx_ref"
+    target="_blank" rel="nofollow">view the build logs</a>
+    for errors. Generated by
+    <a href="https://math.nist.gov/~BMiller/LaTeXML/" target="_blank" class="ltx_ref ltx_LaTeXML_logo">
+      <span style="letter-spacing: -0.2em; margin-right: 0.1em;">
+        L
+        <span style="font-size: 70%; position: relative; bottom: 2.2pt;">A</span>
+        T
+        <span style="position: relative; bottom: -0.4ex;">E</span>
+      </span>
+      <span class="ltx_font_smallcaps">xml</span>
+      <img alt="[LOGO]"
+        src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAsAAAAOCAYAAAD5YeaVAAAAAXNSR0IArs4c6QAAAAZiS0dEAP8A/wD/oL2nkwAAAAlwSFlzAAALEwAACxMBAJqcGAAAAAd0SU1FB9wKExQZLWTEaOUAAAAddEVYdENvbW1lbnQAQ3JlYXRlZCB3aXRoIFRoZSBHSU1Q72QlbgAAAdpJREFUKM9tkL+L2nAARz9fPZNCKFapUn8kyI0e4iRHSR1Kb8ng0lJw6FYHFwv2LwhOpcWxTjeUunYqOmqd6hEoRDhtDWdA8ApRYsSUCDHNt5ul13vz4w0vWCgUnnEc975arX6ORqN3VqtVZbfbTQC4uEHANM3jSqXymFI6yWazP2KxWAXAL9zCUa1Wy2tXVxheKA9YNoR8Pt+aTqe4FVVVvz05O6MBhqUIBGk8Hn8HAOVy+T+XLJfLS4ZhTiRJgqIoVBRFIoric47jPnmeB1mW/9rr9ZpSSn3Lsmir1fJZlqWlUonKsvwWwD8ymc/nXwVBeLjf7xEKhdBut9Hr9WgmkyGEkJwsy5eHG5vN5g0AKIoCAEgkEkin0wQAfN9/cXPdheu6P33fBwB4ngcAcByHJpPJl+fn54mD3Gg0NrquXxeLRQAAwzAYj8cwTZPwPH9/sVg8PXweDAauqqr2cDjEer1GJBLBZDJBs9mE4zjwfZ85lAGg2+06hmGgXq+j3+/DsixYlgVN03a9Xu8jgCNCyIegIAgx13Vfd7vdu+FweG8YRkjXdWy329+dTgeSJD3ieZ7RNO0VAXAPwDEAO5VKndi2fWrb9jWl9Esul6PZbDY9Go1OZ7PZ9z/lyuD3OozU2wAAAABJRU5ErkJggg==">
+    </a>.
+  </div>
+  <div class="keyboard-glossary">
+    <h2>Instructions for reporting errors</h2>
+    <p>We are continuing to improve HTML versions of papers, and your feedback helps enhance accessibility and mobile
+      support. To report errors in the HTML that will help us improve conversion and rendering, choose any of the
+      methods listed below:</p>
+    <ul>
+      <li>Click the "Report Issue" <span class="mobile-only">(<svg role="presentation"
+            style="display: inline-block; vertical-align: middle; fill: var(--text-color);" aria-hidden="true"
+            height="1em" viewBox="0 0 640 640">
+            <path
+              d="M224 160C224 107 267 64 320 64C373 64 416 107 416 160L416 163.6C416 179.3 403.3 192 387.6 192L252.5 192C236.8 192 224.1 179.3 224.1 163.6L224.1 160zM569.6 172.8C580.2 186.9 577.3 207 563.2 217.6L465.4 290.9C470.7 299.8 474.7 309.6 477.2 320L576 320C593.7 320 608 334.3 608 352C608 369.7 593.7 384 576 384L480 384L480 416C480 418.6 479.9 421.3 479.8 423.9L563.2 486.4C577.3 497 580.2 517.1 569.6 531.2C559 545.3 538.9 548.2 524.8 537.6L461.7 490.3C438.5 534.5 395.2 566.5 344 574.2L344 344C344 330.7 333.3 320 320 320C306.7 320 296 330.7 296 344L296 574.2C244.8 566.5 201.5 534.5 178.3 490.3L115.2 537.6C101.1 548.2 81 545.3 70.4 531.2C59.8 517.1 62.7 497 76.8 486.4L160.2 423.9C160.1 421.3 160 418.7 160 416L160 384L64 384C46.3 384 32 369.7 32 352C32 334.3 46.3 320 64 320L162.8 320C165.3 309.6 169.3 299.8 174.6 290.9L76.8 217.6C62.7 207 59.8 186.9 70.4 172.8C81 158.7 101.1 155.8 115.2 166.4L224 248C236.3 242.9 249.8 240 264 240L376 240C390.2 240 403.7 242.8 416 248L524.8 166.4C538.9 155.8 559 158.7 569.6 172.8z" />
+          </svg>)</span> button, located in the page header.</li>
+    </ul>
+    <p><strong>Tip:</strong> You can select the relevant text first, to include it in your report.</p>
+    <p>Our team has already identified <a class="ltx_ref" href="https://github.com/arXiv/html_feedback/issues"
+        target="_blank">the following issues</a>. We appreciate your time reviewing and reporting rendering errors we
+      may not have found yet. Your efforts will help us improve the HTML versions for all readers, because disability
+      should not be a barrier to accessing research. Thank you for your continued support in championing open access for
+      all.</p>
+    <p>Have a free development cycle? Help support accessibility at arXiv! Our collaborators at LaTeXML maintain a <a
+        class="ltx_ref" href="https://github.com/brucemiller/LaTeXML/wiki/Porting-LaTeX-packages-for-LaTeXML"
+        target="_blank">list of packages that need conversion</a>, and welcome <a class="ltx_ref"
+        href="https://github.com/brucemiller/LaTeXML/issues" target="_blank">developer contributions</a>.</p>
+  </div>
+</footer><footer class="ds-site-footer">
+  <div class="ds-site-footer-grid">
+    <div class="ds-site-footer-main">
+      <div class="ds-site-footer-ack">
+        We gratefully acknowledge support from our <a href="https://info.arxiv.org/about/major_funders.html"><strong>major funders</strong></a>,
+        <a href="https://info.arxiv.org/about/ourmembers.html"><strong>member institutions</strong></a><span class="ack-member-inline" hidden>, <strong></strong></span>,
+        and all contributors.
+      </div>
+      <nav class="ds-site-footer-links" aria-label="Site navigation">
+        <a href="https://info.arxiv.org/about">About</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://info.arxiv.org/help">Help</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://info.arxiv.org/help/contact.html">Contact</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://info.arxiv.org/help/subscribe.html">Subscribe</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://info.arxiv.org/help/license/index.html">Copyright</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://info.arxiv.org/help/policies/privacy_policy.html">Privacy</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://info.arxiv.org/help/web_accessibility.html">Accessibility</a> <span class="ds-site-footer-sep" aria-hidden="true">&middot;</span>
+        <a href="https://status.arxiv.org/" target="_blank" rel="noopener noreferrer">Operational Status<span class="is-sr-only"> (opens in new tab)</span></a>
+      </nav>
+    </div>
+  </div>
+</footer><div id="fixed-buttons-container">
+  <a id="disable-reading-mode-btn" class="header-button" href="javascript:toggleReadingMode();"
+    title="Disable reading mode, show header and footer">
+    <svg role="presentation" height="1.25rem"
+      viewBox="0 0 448 512"><!--!Font Awesome Free v7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free Copyright 2026 Fonticons, Inc.-->
+      <path
+        d="M0 96C0 78.3 14.3 64 32 64l384 0c17.7 0 32 14.3 32 32s-14.3 32-32 32L32 128C14.3 128 0 113.7 0 96zM0 256c0-17.7 14.3-32 32-32l384 0c17.7 0 32 14.3 32 32s-14.3 32-32 32L32 288c-17.7 0-32-14.3-32-32zM448 416c0 17.7-14.3 32-32 32L32 448c-17.7 0-32-14.3-32-32s14.3-32 32-32l384 0c17.7 0 32 14.3 32 32z" />
+    </svg>
+  </a>
+</div></body>
+</html>
