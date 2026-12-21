@@ -4,7 +4,8 @@ Wires the four pieces together (hybrid reward learner, K-bit tail-cost
 estimator, dual-speed shadow price, retry gate) into a per-task policy:
 
 * ``select`` scores every candidate endpoint with
-  ``score(a) = UCB solve-probability(a) - shadow_price * pre-call cost bound(a)``
+  ``score(a) = UCB solve-probability(a) - shadow_price * cost_fraction(a)``
+  (where ``cost_fraction`` is the pre-call cost bound divided by the budget)
   and returns the argmax (or a stop/refusal when nothing is affordable or
   worth spending on).
 * ``observe`` ingests the actual outcome of a call and updates the ledger,
