@@ -54,18 +54,25 @@ data/           原始检索结果 + 种子核实结果
 raw/            原始论文全文 dump（成本-延迟口径逐字复核依据）
 ```
 
-## 6. 已实现的基线（`implementations/`，2026-12-22 修订：删 P1）
+## 6. 已实现的基线（`implementations/`，2026-12-22：12 篇全部实现）
 
-按 `SELECTION.md` 的 P0 选型，由 dsh-superagent 实现、lead 验收合并（每个目录自带 pytest 与 README fidelity 边界）。
+按 `WORKPLAN.md` 实现（由 dsh-superagent 实现、lead 验收合并；每个目录自带 pytest 与 README fidelity 边界）。
+架构文档在 `architectures/<slug>/`：`plan.md`（架构方案·据论文）、`views.md`（架构视图+设计视图·据架构方案）、`code-4plus1.md`（4+1 视图·据代码）；实现审视见 `IMPLEMENTATION_AUDIT.md`。
 
-| 目录 | 算法 | arXiv | pytest |
-|---|---|---|---|
-| `babr` | BABR | 2612.02027 | 42 passed |
-| `consroute` | ConsRoute | 2603.21237 | 18 passed |
-| `hera` | Hera | 2605.24598 | 40 passed |
-| `hybrid-llm` | Hybrid-LLM | 2404.14618 | 20 passed |
-| `pace` | PACE | 2609.10372 | 33 passed |
+| 目录 | 算法 | arXiv | 综合分 | pytest |
+|---|---|---|---|---|
+| `hybrid-llm` | Hybrid-LLM | 2404.14618 | 94 | 20 passed |
+| `self-ref` | Self-REF | 2410.13284 | 67 | 21 passed |
+| `hera` | Hera | 2605.24598 | 54 | 40 passed |
+| `babr` | BABR | 2612.02027 | 50 | 42 passed |
+| `pro-router` | Pro-Router | 2608.28726 | 47 | 24 passed |
+| `consroute` | ConsRoute | 2603.21237 | 39 | 18 passed |
+| `pace` | PACE | 2609.10372 | 31 | 33 passed |
+| `rsi-router` | RSI-Router | 2609.34712 | 28 | 44 passed |
+| `delegent` | Delegent | 2611.33098 | 26 | 25 passed |
+| `structure-aware-uncertainty` | Structure-Aware-Uncertainty | 2612.22031 | 26 | 42 passed |
+| `hybridinfer` | HybridInfer | 2609.30270 | 20 | 46 passed |
+| `feasibility-condition` | Feasibility-Condition | 2611.05394 | 12 | 61 passed |
 
-> RouteLLM（2406.18665）由 baseline-repos 侧接入官方库实现（`implementations/routellm`），本仓不重复实现。
-> 各实现为离线参考实现：按工单要求以可注入接口 + 合成数据降级，fidelity 边界见各目录 README。
-> **2026-12-22 用户决定：删掉 P1 实现。** 原 P1 三个纯云端多模型路由实现（RouterDC `routerdc`、ADP-HT `adp-ht`、RouteWeaver `routeweaver`，仅算法范式借用、非端边云基线）已删除；`implementations/` 保留 5 个端边云直接可比基线（ConsRoute / Hybrid-LLM / Hera / PACE / BABR）。拓扑/定位见 `SELECTION_RATIONALE.md`。
+> 各实现为离线参考实现：按工单要求以可注入接口 + 合成数据降级；fidelity 边界见各目录 README。Pro-Router、Delegent 为接入官方实现；其余为论文复现（Structure-Aware-Uncertainty 的 4open.science 复现包未能接入 → 按论文本地参考实现）。
+> 已删除的纯云端 P1 实现（RouterDC、ADP-HT、RouteWeaver）与旧 baseline-repos 实现不再恢复。
