@@ -18,7 +18,7 @@
 > 分工原则（避免同一算法两边各做一遍；owner 唯一）：
 > - **papers 侧（本仓 baseline-papers）= 开发实现**：① 论文复现（本地参考实现）——「无可用官方代码」的算法（Hybrid-LLM / ConsRoute / Hera / PACE / Self-REF）+ 官方码依赖过重的 BABR（纯 numpy 重写核心，见下）；② 接入官方实现——「有官方/复现代码」的 Pro-Router / Delegent / Structure-Aware-Uncertainty（工单 #66/#67/#68 建在本仓，不论文复现）。
 > - **repos 侧（baseline-repos）= 只登记、不做实现**：仅在 `INTEGRATION.md` §二登记「有官方/复现代码」的仓库事实与链接（BABR 官方 / Pro-Router / Delegent / Structure-Aware-Uncertainty），**不论文复现、不接入实现、不恢复已删除的 implementations**。
-> - **两边都不做**：不可实现的 3 篇（RSI-Router / HybridInfer / Feasibility-Condition），原因显式见 §二/§四。
+> - **两边都不做**：3 篇——RSI-Router（显式移出待办）、HybridInfer（仓库 404）、Feasibility-Condition（position paper），原因显式见 §二/§四。
 
 | # | 算法 | arXiv | 综合分(§3.4) | 唯一归属 | 分工 | 当前状态 |
 |---|---|---|---|---|---|---|
