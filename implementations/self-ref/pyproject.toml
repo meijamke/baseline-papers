@@ -1,0 +1,10 @@
+[project]
+name = "self-ref-router"
+version = "0.1.0"
+description = "Offline reference implementation of Self-REF (arXiv 2410.13284) confidence-token routing"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
