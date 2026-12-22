@@ -2,6 +2,8 @@
 
 > 触发：用户质疑「入选的实现里，一些模型路由算法属于云侧模型路由」。本文件逐条判明 P0 的 8 个算法的拓扑归属，说明云侧项为何仍入选、在 DeviceRouterBench 上如何评测，并给出修订后的选型。红线与原文依据见 `notes/` 与 `INDEX.md`。
 
+> **2026-12-22 更新：用户决定删掉 P1 实现。** 本文件判明的 3 个纯云端「仅算法范式借用」项（RouterDC / ADP-HT / RouteWeaver）的实现已从 `implementations/` 删除（`routerdc`/`adp-ht`/`routeweaver`）。`implementations/` 现只保留 5 个端边云直接可比基线（ConsRoute / Hybrid-LLM / Hera / PACE / BABR）。端边云/端端代表的影响力审视与补选结论见 `审视与选型修订.md`。
+
 ## 一、结论先行（正面回答）
 
 **质疑成立。** P0 的 8 个算法中，**5 个是端边云、3 个是纯云端多模型路由**：
@@ -67,8 +69,8 @@
 | 优先级 | 算法 | 拓扑 | 定位 |
 |---|---|---|---|
 | **P0（端边云直接基线，5）** | ConsRoute、Hybrid-LLM、Hera、PACE、BABR | 端边云 | 直接可比 edge-router；去成本轴退化可比 AgentRouter |
-| **P1（仅算法范式借用，3）** | RouterDC、ADP-HT、RouteWeaver | 纯云端 | 拓扑无关重实现套到端边云端点集；非端边云基线 |
+| ~~P1（仅算法范式借用，3）~~ | ~~RouterDC、ADP-HT、RouteWeaver~~ | 纯云端 | **2026-12-22 用户决定删除**（拓扑无关重实现套到端边云端点集；非端边云基线，已从 `implementations/` 移除） |
 
-3. **是否补选**：125 篇内**无原生「端端（质量-延迟）」设备路由算法**（INDEX 结论 4），端端由 ConsRoute / PACE 去成本轴覆盖；**bandit 范式无端边云代表**，ADP-HT 以「范式借用」降 P1 保留——如需 P0 端边云 bandit，需专项检索（超出本轮 125 篇范围，另行派单）。
+3. **是否补选**：125 篇内**无原生「端端（质量-延迟）」设备路由算法**（INDEX 结论 4），端端由 ConsRoute / PACE 去成本轴覆盖；**bandit 范式无端边云代表**，ADP-HT 原以「范式借用」降 P1，但**2026-12-22 用户已决定删除**——如需 P0 端边云 bandit，需专项检索（超出本轮 125 篇范围，另行派单）。
 
-4. **执行影响**：8 个算法（#43~#50）已按原 P0 全部落盘为 `implementations/` 离线参考实现（各目录自带 pytest，已按 lead 通用要求以可注入接口 + 合成数据降级、README 写明 fidelity 边界）。本修订**不推翻已实现代码**，作用是**评测定位**——在 DeviceRouterBench 帕累托评测中，5 个端边云（ConsRoute / Hybrid-LLM / Hera / PACE / BABR）作为「直接可比基线」，3 个云侧（RouterDC / ADP-HT / RouteWeaver）作为「算法范式借用」**单独分组报告**，不得与端边云基线混同。`SELECTION.md` 的 P0/P1 归类由 lead 按本修订更新。
+4. **执行影响**：8 个算法（#43~#50）曾按原 P0 全部落盘为 `implementations/` 离线参考实现（各目录自带 pytest，已按 lead 通用要求以可注入接口 + 合成数据降级、README 写明 fidelity 边界）。**2026-12-22 用户决定删除 3 个纯云端实现**（RouterDC / ADP-HT / RouteWeaver），`implementations/` 现只保留 5 个端边云直接可比基线（ConsRoute / Hybrid-LLM / Hera / PACE / BABR），在 DeviceRouterBench 帕累托评测中作为「直接可比基线」报告。补选/换人的审视结论见 `审视与选型修订.md`。
