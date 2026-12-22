@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "feasibility-condition"
+version = "0.1.0"
+description = "Feasibility-Condition (arXiv:2611.05394) — offline reference implementation: closed-form feasibility calculator (kappa < 1 - e_q), ROC operating-point sweeps and a three-tier threshold-routing topology"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "CC BY 4.0" }
+# 纯标准库，无第三方运行时依赖（pytest 仅用于测试）。
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Paper = "https://arxiv.org/abs/2611.05394"
+
+[tool.setuptools]
+packages = ["feasibility_condition"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
