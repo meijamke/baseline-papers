@@ -71,3 +71,4 @@ raw/            原始论文全文 dump（成本-延迟口径逐字复核依据�
 
 > RouteLLM（2406.18665）由 baseline-repos 侧接入官方库实现（`implementations/routellm`），本仓不重复实现。
 > 各实现为离线参考实现：按工单要求以可注入接口 + 合成数据降级，fidelity 边界见各目录 README。
+> **拓扑/定位（2026-12-22 修订）**：见 `SELECTION_RATIONALE.md`——ConsRoute / Hybrid-LLM / Hera / PACE / BABR 为端边云直接可比基线；RouterDC / ADP-HT / RouteWeaver 属纯云端多模型路由，**仅作算法范式借用**（P1，非端边云基线）。
