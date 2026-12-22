@@ -3,6 +3,8 @@
 > 目的：从 `notes/` 125 篇精读 + `INDEX.md` + `成本延迟口径辨析.md` 中，选出值得在 DeviceRouterBench 上实现为帕累托评测基线的**模型路由算法**（以 step-level 模型/端点选择为核心），并排出实现工单。本轮只选型 + 排工单，不写实现代码。
 >
 > 依据守则：AGENTS.md 红线（精确到原文、成本口径判明、延迟三选一、诚实标注代码状态）。每行口径均可回 recipe 到 `notes/<id>.md` 与 `INDEX.md`。
+>
+> **2026-12-22 修订（lead，依据 `SELECTION_RATIONALE.md`）**：原 P0 的 8 个算法经复核为 **5 个端边云直接可比**（ConsRoute、Hybrid-LLM、Hera、PACE、BABR）＋**3 个纯云端仅算法范式借用**（RouterDC、ADP-HT、RouteWeaver，降 P1、评测时单独分组）。原 P0/P1 标注以本节为准；已实现的代码不推翻，只改评测定位。
 
 ## 一、入选标准（5 条，每条可复查）
 
@@ -12,18 +14,18 @@
 4. **官方代码可得性**：`notes` 标注有官方代码且可运行的标「接入官方实现」，否则标「论文复现」。
 5. **工作量分级**：低/中/高；P0（本轮必须）/ P1（可选）/ P2（候补）。
 
-## 二、P0 入选清单（本轮必须，9 个）
+## 二、P0 入选清单（2026-12-21 原 9 个；2026-12-22 修订：P0=5、P1=3，见 SELECTION_RATIONALE.md）
 
 > 列含义：范式（决策单元）；质量/成本/延迟口径来自 notes 逐字结论；「为何入选」给出可比性/范式/可实现性/代码依据。
 
 | 算法 | arXiv 编号+链接 | 范式 | 质量口径 | 成本口径 | 延迟口径 | 为何入选 | 官方代码状态 | 难度 | P0/P1 |
 |---|---|---|---|---|---|---|---|---|---|
 | **RouteLLM** | [2406.18665](https://arxiv.org/abs/2406.18665) | LTR/排序（偏好数据练胜率预测 `P_θ(win_s|q)` + 成本阈值 α，Eq1/2）+ 学习式 router | 响应质量 r(·)（MMLU 正确率 / 1–10 评分）+ PGR（Eq6） | 纯货币 $/token（Eq4 强模型调用% proxy + 附录 D 折算 $/百万 token） | 缺失（未定义，仅叙述提及） | LTR/排序与学习式 router 双范式奠基代表；决策单元=query→强/弱二选一，与 edge-router/AgentRouter「每 query 选 endpoint」口径一致；官方代码（lm-sys/RouteLLM）可直接接入 | ✅官方（lm-sys/RouteLLM；notes 标未实测=待核实） | 中 | **P0** |
-| **RouterDC** | [2409.19886](https://arxiv.org/abs/2409.19886) | 学习式 router（双对比学习：样本-LLM 对比 + 样本-样本对比，Eq4/5/6；embedding→余弦→softmax→argmax） | 监督式 testing accuracy（score Eq1/2） | 未明确定义（附录 I `c_i^(t)` 取自 RouterBench，量纲未给） | 独立轴（总推理时间 Time(m) 报告列，非 per-query） | 学习式单模型 router 范式最简代表：只调一次 LLM、输入仅 query embedding，DeviceRouterBench query 直接供；成本口径论文缺 → 用 bench token/成本补 | 官方仓库存在（shuhao02/RouterDC；待核实） | 中 | **P0** |
+| **RouterDC** | [2409.19886](https://arxiv.org/abs/2409.19886) | 学习式 router（双对比学习：样本-LLM 对比 + 样本-样本对比，Eq4/5/6；embedding→余弦→softmax→argmax） | 监督式 testing accuracy（score Eq1/2） | 未明确定义（附录 I `c_i^(t)` 取自 RouterBench，量纲未给） | 独立轴（总推理时间 Time(m) 报告列，非 per-query） | 学习式单模型 router 范式最简代表：只调一次 LLM、输入仅 query embedding，DeviceRouterBench query 直接供；成本口径论文缺 → 用 bench token/成本补 | 官方仓库存在（shuhao02/RouterDC；待核实） | 中 | **P1**（仅范式借用） |
 | **Hybrid-LLM** | [2404.14618](https://arxiv.org/abs/2404.14618) | cascade/阈值（查询难度路由 edge-cloud：DeBERTa 编码器预测 `Pr[H(x)≥0]`，可调阈值分「easy→小模型/其余→大模型」§3/§4.5） | BART score q(z) + quality gap H(x)（§3） | 效率代理（cost advantage=路由到小模型占比，无量纲，§2.3；非货币） | 缺失（未定义；§4.4 仅证 router 开销可忽略） | cascade/阈值 + 端边云「查询难度 + 可调质量阈值」路由的原型（edge-router「可配置阈值旋钮」；门槛低、BERT router + 单阈值实现简单）；无代码 → 论文复现 | 无公开代码 → 论文复现 | 低 | **P0** |
-| **ADP-HT** | [2611.05835](https://arxiv.org/abs/2611.05835) | 预算/在线 bandit（contextual bandit 学 solve 概率 + K-bit 分位数尾成本估计 + shadow price 按剩余预算调惩罚，Eq5/6/8–11） | solve indicator r_s∈{0,1}（Eq5/6），目标=停机前解决数（Eq3） | 纯货币 $/token（Eq1），预算 B 固定 | 缺失（全文 0 命中 latency） | 预算/在线 bandit 范式代表，显式「预算约束」形式化（对口 mapping.md 缺口①）；输入仅任务难度 + token 成本 + solve 标签，DeviceRouterBench 直接供；纯 Python bandit 离线拟合可复现 | 无公开代码 → 论文复现 | 中 | **P0** |
+| **ADP-HT** | [2611.05835](https://arxiv.org/abs/2611.05835) | 预算/在线 bandit（contextual bandit 学 solve 概率 + K-bit 分位数尾成本估计 + shadow price 按剩余预算调惩罚，Eq5/6/8–11） | solve indicator r_s∈{0,1}（Eq5/6），目标=停机前解决数（Eq3） | 纯货币 $/token（Eq1），预算 B 固定 | 缺失（全文 0 命中 latency） | 预算/在线 bandit 范式代表，显式「预算约束」形式化（对口 mapping.md 缺口①）；输入仅任务难度 + token 成本 + solve 标签，DeviceRouterBench 直接供；纯 Python bandit 离线拟合可复现 | 无公开代码 → 论文复现 | 中 | **P1**（仅范式借用） |
 | **Hera** | [2605.24598](https://arxiv.org/abs/2605.24598) | RL + agent 多步（step-level device-cloud：IL 冷启动 + cost-aware RL + state grouping，ε 控 success vs cloud-cost） | 任务成功率（average task success rate；RL 侧 trajectory return） | 云调用次数（RL）/ 云 API 费用 $（评测 Table1） | 独立报告（端到端轨迹 Time(s)，不进目标） | RL 范式 + agent 多步 step-level 设备-云路由双覆盖；survey T1「最接近 AgentRouter 场景的多步直接 RL」；决策单元=每步选设备/云 endpoint，与 DeviceRouterBench step 数据天然对齐；无代码 → 论文复现（高工作量） | 无公开代码 → 论文复现 | 高 | **P0** |
-| **RouteWeaver** | [2610.19705](https://arxiv.org/abs/2610.19705) | agent 多步状态感知（单策略先选模式 single/multi/agentic，再 step 级选 Worker；COMET-GRPO） | r_task∈{1,0,-1}→accuracy（5 领域平均 61.4%） | 货币 token×固定参考价 $（排除 router，Table7） | 缺失（latency/wall-clock 零出现） | agent 多步状态感知范式代表 + 官方代码可跑（Apache-2.0）；模式选择+step 级「Worker 池」可映射设备/云端点；「接入官方实现」（训练需 GPU，策略推理可剥离参考） | ✅官方可跑（LaughKing/RouteWeaver，Apache-2.0；6 Worker 需本地 A100 或 OpenRouter API） | 高 | **P0** |
+| **RouteWeaver** | [2610.19705](https://arxiv.org/abs/2610.19705) | agent 多步状态感知（单策略先选模式 single/multi/agentic，再 step 级选 Worker；COMET-GRPO） | r_task∈{1,0,-1}→accuracy（5 领域平均 61.4%） | 货币 token×固定参考价 $（排除 router，Table7） | 缺失（latency/wall-clock 零出现） | agent 多步状态感知范式代表 + 官方代码可跑（Apache-2.0）；模式选择+step 级「Worker 池」可映射设备/云端点；「接入官方实现」（训练需 GPU，策略推理可剥离参考） | ✅官方可跑（LaughKing/RouteWeaver，Apache-2.0；6 Worker 需本地 A100 或 OpenRouter API） | 高 | **P1**（仅范式借用） |
 | **PACE** | [2609.10372](https://arxiv.org/abs/2609.10372) | latency-aware（PTFR 感知延迟为显式 QoE 主目标，质量+成本约束，三级级联 cache/检索/LLM + filler 控制，§III-A 式(4)） | LLM-as-judge 答案质量 + cache error rate + filler–answer conflict rate（§IV-C） | 纯货币 $/token（约束项，§IV-C） | (A) 独立轴且为主目标（PTFR Eq1、PL Eq2；质量-延迟-成本 trade-off Eq4） | latency-aware 范式代表，延迟=第一性目标轴且成本不含延迟（INDEX 核心结论 2 的实证）；端边云三级级联可映射 edge-router；无代码 → 论文复现（filler 控制可裁剪） | 无公开仓库 → 论文复现 | 中 | **P0** |
 | **ConsRoute** | [2603.21237](https://arxiv.org/abs/2603.21237) | 端边云 3D（一致性感知阈值路由：DLM 隐状态→MLP 预测一致性→K-means 分簇选 (τ1,τ2)→贝叶斯优化最大化 λ1·Acc−λ2·Latency−λ3·Cost） | Acc(π)=average correctness（exact match / LLM judge） | 算力（激活参数×生成 token，非$） | (A) 独立轴（端到端 ms，含计算+通信） | 质量-成本-延迟三维齐全、端边云三层、与 edge-router 完全对齐（可比性最强）；MLP+阈值+BO 纯离线可复现；需 DLM prefill 最后 token 隐状态作 query 表示（标难度）；无代码 → 论文复现 | 无公开代码 → 论文复现 | 中（需 hidden states） | **P0** |
 | **BABR** | [2612.02027](https://arxiv.org/abs/2612.02027) | cascade/多阶段（commit/continue/defer-human 轨迹成本最小化 + selective-risk ≤α 与 automation-coverage ≥κ 联合约束 + 有限样本证书，Boundary-Adaptive Bellman Routing） | 正确率（MMLU exact match / HotpotQA normalized EM）；约束=selective risk + automation coverage | 轨迹成本（A10 等值 GPU-seconds；云端 $ 按 r_A10=0.203$/h 换算） | 缺失（仅 intro 一句） | 多阶段级联 + 有限样本部署证书，端边云「本地+云+人工」级联拓扑；官方代码 → 接入官方实现；成本=GPU-seconds 需 DeviceRouterBench 换算（GPU-hours/endpoint 规格） | ✅官方（XLIAaron/BABR，仓库存在；未实测可运行） | 中 | **P0** |
