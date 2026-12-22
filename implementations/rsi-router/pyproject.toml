@@ -1,0 +1,10 @@
+[project]
+name = "rsi-router"
+version = "0.1.0"
+description = "Offline reference implementation of RSI-Router (arXiv 2609.34712) subtask-level LLM routing"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
