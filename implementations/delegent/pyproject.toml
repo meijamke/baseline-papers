@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "delegent-harness"
+version = "0.1.0"
+description = "Delegent (arXiv:2611.33098) — official-implementation adapter: edge-cloud multi-agent harness (frontier + local SLM), cost/latency口径 and DeviceRouterBench mapping"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+# 契约级（contract.py）仅标准库；完整 harness 需官方 delegent 包（requests + numpy）。
+dependencies = []
+
+[project.optional-dependencies]
+# 官方实现（本 adapter 的运行时后端；pip 依赖仅 requests + numpy）。
+# 无 GPU、无 API key 也可跑离线单测与 demo。
+official = ["delegent @ git+https://github.com/castorini/delegent"]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/castorini/delegent"
+Paper = "https://arxiv.org/abs/2611.33098"
+
+[tool.setuptools]
+packages = ["delegent_harness"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
