@@ -87,23 +87,21 @@ def cost_of(outcome: TierOutcome) -> float:
 
 
 def route_tier(score: float, tau1: float, tau2: float) -> str:
-    """Map a consistency score to a tier via the two thresholds.
+    """Map a consistency score to a tier via the two thresholds (Algorithm 1).
 
-    High consistency -> cheapest (device), low -> strongest (cloud):
+    Higher consistency -> cheaper tier, exactly as the paper's Algorithm 1
+    (``tau1`` is the DLM/device gate, ``tau2`` the ELM/edge gate, ``tau1 >
+    tau2``, boundaries are *strict* ``>``):
 
-    * ``score >= tau2`` -> ``"device"``
-    * ``tau1 <= score < tau2`` -> ``"edge"``
-    * ``score < tau1`` -> ``"cloud"``
-
-    The paper gives only the *semantic* direction of this branch (higher
-    consistency => a cheaper tier), so this mapping is the documented implicit
-    choice; see README.
+    * ``score > tau1`` -> ``"device"`` (DLM)
+    * ``score > tau2`` -> ``"edge"``   (ELM)
+    * otherwise        -> ``"cloud"``  (CLM)
     """
-    if tau1 > tau2:
-        raise ValueError(f"tau1 ({tau1}) must be <= tau2 ({tau2})")
-    if score >= tau2:
+    if tau1 <= tau2:
+        raise ValueError(f"tau1 ({tau1}) must be > tau2 ({tau2})")
+    if score > tau1:
         return "device"
-    if score >= tau1:
+    if score > tau2:
         return "edge"
     return "cloud"
 
@@ -123,7 +121,7 @@ def cluster_objective(
     items = [(idx, samples[idx], scores[idx]) for idx in scores]
 
     def objective(tau1: float, tau2: float) -> float:
-        if tau1 > tau2:
+        if tau1 <= tau2:
             return -1e9  # invalid configuration is simply never chosen
         total = 0.0
         for _idx, sample, score in items:

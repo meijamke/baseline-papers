@@ -3,8 +3,8 @@
 The paper learns a *lightweight MLP* ``f_theta`` that predicts ``S_hat(x)``,
 the semantic consistency of the DLM (device) response with a higher tier
 (0..1).  Here ``f_theta`` is a single-hidden-layer sigmoid MLP trained with
-binary cross-entropy by mini-batch gradient descent — pure Python (no
-NumPy/torch), deterministic given ``seed``.
+mean squared error (MSE) against the fused soft label (Eq.8) by mini-batch
+gradient descent — pure Python (no NumPy/torch), deterministic given ``seed``.
 """
 
 from __future__ import annotations
@@ -111,8 +111,10 @@ class MLPConsistencyPredictor(ConsistencyPredictor):
         for x_raw, y in batch:
             x = standardize(x_raw, self._mean, self._std)
             h, out = self._forward(x)
-            out = min(max(out, 1e-7), 1.0 - 1e-7)
-            d_z2 = out - float(y)  # dL/dz2 for sigmoid output + BCE
+            # MSE loss L = (out - y)^2 (Eq.8); with a sigmoid output the
+            # gradient is dL/dz2 = 2 * (out - y) * out * (1 - out).  The
+            # constant factor 2 is absorbed into the learning rate.
+            d_z2 = (out - float(y)) * out * (1.0 - out)
             # output weights
             for j in range(self.hidden_dim):
                 gw2[j] += d_z2 * h[j]
