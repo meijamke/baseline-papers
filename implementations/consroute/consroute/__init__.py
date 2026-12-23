@@ -10,8 +10,8 @@ device / edge / cloud topology:
 * per cluster, two thresholds ``(tau1, tau2)`` are learned with Bayesian
   optimisation to maximise ``U = lam1*Acc - lam2*Latency - lam3*Cost``;
 * a query is routed to the cheapest tier expected to be semantically
-  consistent with the stronger model (score >= tau2 -> device,
-  tau1 <= score < tau2 -> edge, score < tau1 -> cloud).
+  consistent with the stronger model (score > tau1 -> device,
+  tau2 < score <= tau1 -> edge, score <= tau2 -> cloud).
 
 This is a *paper reproduction* (no official code).  Where the paper leaves a
 decision implicit, the choices are documented in ``README.md`` and in the

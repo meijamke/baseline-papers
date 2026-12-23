@@ -79,4 +79,6 @@ Mermaid 依赖方向与代码 import 一致；开发视图「纯 Python 标准�
 5. **λ1/λ2/λ3 论文未给数值**，默认 `(1.0, 0.2, 0.2)`（`objective.py:28`，README 已声明）。
 6. **elbow 用 Kneedle 风格**（`cluster.py:82`）：论文只说「elbow 定 K」（README 已声明）。
 
-**建议**（本轮部分落实）：① ~~更正审计/README「MSE」为「BCE」~~ **方向错误**（应保留「MSE」忠于论文、判定改为代码 BCE 偏离，见 §0 修复记录①）；② README 降级表补「MLP 规模」一行——**已修复**；③ 为还原在线能力加「新批量到达 → 相关簇增量 BO」入口（仍待实现）；④ 复核 §V-C1「5M 参数」出处——**已证实**（§V-C1 确有「only 5M parameters」）。
+> **修复记录**：C10 前文第 3 条「在线增量 BO 未实现」gap 已关闭——在线增量 BO 已实现（见 PR #114：`router.refresh_thresholds`），fidelity 边界（需窗口各 tier outcomes 注入）保留。
+
+**建议**（本轮部分落实）：① ~~更正审计/README「MSE」为「BCE」~~ **方向错误**（应保留「MSE」忠于论文、判定改为代码 BCE 偏离，见 §0 修复记录①）；② README 降级表补「MLP 规模」一行——**已修复**；③ 为还原在线能力加「新批量到达 → 相关簇增量 BO」入口——**已实现**（PR #114 `router.refresh_thresholds`）；④ 复核 §V-C1「5M 参数」出处——**已证实**（§V-C1 确有「only 5M parameters」）。

@@ -11,7 +11,7 @@
 | hybrid-llm | **部分符合** | 三种标签式(1)(2)(4)、`score>τ→small`、cost advantage 口径、BCE 训练 | DeBERTa→哈希 n-gram；BART score→词法代理；MixInstruct→合成语料 |
 | hera | **部分符合** | 两阶段 IL+RL、ε 偏好式(10)、R̂/Ĉ 决策条件估计、BCE+IL 正则 | 500M→小规模 Transformer；hidden states→哈希回退；真机环境→合成 |
 | babr | **部分符合** | dual Bellman、continuation ridge、CP 证书、两阶段边界搜索、widthcap | logistic C 固定（弃 CV）；分流比例改 fractions；合成标定集 |
-| consroute | **部分符合** | MLP 一致性预测、K-means+elbow、`U=λ1Acc−λ2Lat−λ3Cost`、cost=激活参数×token | `h_T`/reranker 标签合成降级；**在线增量 BO 未实现** |
+| consroute | **部分符合** | MLP 一致性预测、K-means+elbow、`U=λ1Acc−λ2Lat−λ3Cost`、cost=激活参数×token | `h_T`/reranker 标签合成降级；在线增量 BO 已实现（fidelity：需窗口各 tier outcomes 注入） |
 | pace | **部分符合** | 式(1)–(11) 逐字转写、三级级联、filler 投机+取消、稳态门控、无拟合参数 | 编码/相似度/TTFT/filler 合成替身；**真实 Q/C 未计算** |
 
 > 五个实现均为「结构复现」（路由规则/训练管线/证书/启发式按论文实现），输入信号与模态模型用**可注入接口 + 合成数据**显式降级——符合工单约定（README 各 fidelity 表已诚实标注），**无伪造**。无一达到「完全符合」（真实 encoder/judge/环境/在线闭环均未接），也无一「不符合」（核心算法忠实）。
@@ -146,7 +146,7 @@
 
 ### gap / 偏差 / 风险
 
-1. **在线增量 BO 未实现**（论文式(10)）：实现只在离线 `fit` 时每簇跑一次 BO（`router.py:107`），README 第四节明言「不实现在线增量更新」。→ 这是相对论文最实质的缺失（分布漂移在线适应能力缺失）。
+1. **在线增量 BO 已实现**（论文式(10)/Algorithm 2 L.12–26）：`router.py` 新增 `refresh_thresholds(new_samples, window=None)`，批量新查询到达后对相关簇在滑窗上增量刷新阈值。fidelity 边界保留：真实在线仅观测被服务 tier 的结果，反事实效用需窗口各 tier outcomes 注入（`TrainingSample`），与离线 fit 同口径，未伪装完整在线闭环。见 PR #114。
 2. **τ1/τ2 符号约定与论文对调**（`objective.py:89-108`）：论文 Algorithm 1 给了确切约束 τ1>τ2 与逐字分支 `Ŝ>τ1→DLM / Ŝ>τ2→ELM / else→CLM`；代码把 device 门限命名为 `tau2`、cloud 门限命名为 `tau1`（要求 `tau1 ≤ tau2`），边界从论文严格 `>` 改为 `>=`（README 第五节第 1 条已声明）。
 3. **λ1/λ2/λ3 论文未给数值**，默认 `(1.0, 0.2, 0.2)`（`objective.py:28`）。
 4. **elbow 用 Kneedle 风格**（`cluster.py:82`）：论文只说「elbow 定 K」，实现选「到首尾连线距离最大」判肘（README 第五节第 4 条）。

@@ -1,10 +1,14 @@
 """Per-cluster threshold learning via Bayesian optimisation (and grid fallback).
 
 For each cluster the paper learns ``(tau1, tau2)`` with Bayesian optimisation,
-maximising ``U = lam1*Acc - lam2*Latency - lam3*Cost`` (with online incremental
-BO updates in deployment — out of scope for this offline reproduction).
+maximising ``U = lam1*Acc - lam2*Latency - lam3*Cost``.  The same optimisers are
+reused by :meth:`consroute.router.ConsRouteRouter.refresh_thresholds` for the
+paper's online incremental BO updates (Algorithm 2); the offline-only case just
+calls them once per cluster during ``fit``.
 
-Two deterministic optimisers over the valid triangle ``0 <= tau1 <= tau2 <= 1``:
+Two deterministic optimisers over the valid triangle ``0 <= tau2 < tau1 <= 1``
+(``tau1`` is the DLM/device gate, ``tau2 > 0`` the ELM/edge gate, so ``tau1 >
+tau2`` strictly; the diagonal is excluded):
 
 * :class:`GridSearchOptimizer` — exhaustive grid (baseline, trivially
   reproducible);
@@ -25,7 +29,7 @@ PolicyObjectiveFn = Callable[[float, float], float]
 
 def _candidate_grid(steps: int = 21) -> List[Tuple[float, float]]:
     vals = [i / (steps - 1) for i in range(steps)]
-    return [(t1, t2) for t1 in vals for t2 in vals if t1 <= t2]
+    return [(t1, t2) for t1 in vals for t2 in vals if t1 > t2]
 
 
 class GridSearchOptimizer:
@@ -132,8 +136,10 @@ class BayesianOptimizer:
         self, objective: PolicyObjectiveFn, seed: int = 0
     ) -> Tuple[float, float, float]:
         candidates = _candidate_grid(self.grid_steps)
-        # Initial observations: corners + centre of the valid triangle.
-        initials = [(0.0, 0.0), (0.0, 0.5), (0.0, 1.0), (0.5, 0.5), (0.5, 1.0), (1.0, 1.0)]
+        # Initial observations: interior points of the valid triangle
+        # ``0 <= tau2 < tau1 <= 1`` (mirroring corners + centre of the old
+        # upper triangle).
+        initials = [(0.5, 0.0), (1.0, 0.0), (0.5, 0.25), (0.25, 0.0), (1.0, 0.5), (0.75, 0.25)]
         observed_x: List[Tuple[float, float]] = []
         observed_y: List[float] = []
         best = None

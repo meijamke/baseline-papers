@@ -83,7 +83,7 @@ print(dec.tier, dec.endpoint.name, dec.consistency, dec.thresholds)
 | DLM prefill 的 `[EOS]` 隐状态 `h_T` | 无真机/GPU | ① `HiddenStateRepresenter` 读 `Observation.representation` 提供 `h_T`（**可注入接口**，真机接上 DLM prefill 即用）；② `HashFeatureRepresenter` 用 query 词元的确定性哈希向量作**离线回退**——它**不是**隐状态，仅保证「无模型也能跑」 |
 | Qwen3-Reranker-4B 相似度 / DeepSeek-V3 judge 作一致性标签 | 无重排器/judge/付费 API | 监督标签经 `TrainingSample.consistency` **注入**（离线用 `simulator.generate_samples` 的合成标签） |
 | 轻量 MLP `f_θ`（"only 5M parameters"，§V-C1） | 无 5M 参数规模的训练/运行条件 | `MLPConsistencyPredictor(hidden_dim=16)`（`router.py:81`，≈百级参数）单隐层**离线替身**——结构复现，非 5M 规模（实现降级声明） |
-| 贝叶斯优化（在线增量 BO 更新） | 无在线环境 | 每簇在**离线拟合数据**上跑一次确定性 BO（RBF GP + EI），不实现在线增量更新 |
+| 贝叶斯优化（在线增量 BO 更新） | 在线环境真实反事实反馈不可得（仅观测被服务 tier） | 离线 `fit` 每簇跑一次确定性 BO（RBF GP + EI）；在线增量**已实现** `refresh_thresholds(new_samples, window=None)`（论文式(10)/Algorithm 2），对相关簇在滑窗重跑 BO；**fidelity：需窗口各 tier 的 outcomes 注入**（`TrainingSample`），未伪装完整在线闭环 |
 | 成本轴换算成 $ | 论文本就用计算量口径 | 保持 `激活参数 × token`（非 $），换算到货币需外部 bench 提供价格，未做 |
 
 **明确不做的**：不对 hidden state / logprob / GPU 观测做任何伪造——拿不到就用上面的注入接口
