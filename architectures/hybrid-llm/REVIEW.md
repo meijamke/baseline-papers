@@ -12,11 +12,11 @@
 
 | 论文成分 | 证据 | 判定 |
 |---|---|---|
-| 式(1) 确定标签 `1[q(S)≥q(L)]` | `labels.py:41 deterministic_labels` | ✅ 一致 |
-| 式(2) 概率标签样本均值 `E[1[q(S)≥q(L)]]` | `labels.py:71 probabilistic_labels` | ✅ 一致 |
-| 式(3) `y^trans(t) = Pr[q(S)>q(L)−t]` | `labels.py:79 transformed_labels` | ✅ 一致 |
+| 确定标签（无号行内公式）`1[q(S)≥q(L)]` | `labels.py:41 deterministic_labels` | ✅ 一致 |
+| 概率标签样本均值（无号行内公式）`E[1[q(S)≥q(L)]]` | `labels.py:71 probabilistic_labels` | ✅ 一致 |
+| 变换标签 `y^trans(t) = Pr[q(S)>q(L)−t]`（无号行内公式） | `labels.py:79 transformed_labels` | ✅ 一致 |
 | 式(3) `t*` 网格搜索（spread 目标） | `labels.py:110 select_transform_threshold`、`labels.py:90-100` | ✅ 一致 |
-| 式(4) BCE 训练 | `router.py:54 fit`（全批量 BCE 梯度，`router.py:74-85`） | ✅ 一致 |
+| 式(1)/(2)/(4) BCE 训练 | `router.py:54 fit`（全批量 BCE 梯度，`router.py:74-85`） | ✅ 一致 |
 | 路由 `score > τ → small`（§4.5） | `routing.py:20-36 route`（`score > threshold`） | ✅ 一致 |
 | cost advantage = 路由到小模型占比（§2.3） | `routing.py:108 cost_advantage = n_small/n` | ✅ 一致 |
 
