@@ -174,7 +174,7 @@ Structure-Aware-Uncertainty 离线 demo（合成数据，确定性）
 | token 熵 `H_t` | 真实 LLM 全词表 `p_t(v)` | `shannon_entropy`：stdlib 逐字实现式 (1) | 输入熵由调用方/合成提供，不伪造 logprobs |
 | 行级聚合 / AST 映射 | 论文 §II | `analyze`：`ast`+`tokenize` 逐字实现式 (2)(3)、Table I | comment 深度取「最近前驱语句深度」启发式（注释不在 AST 中） |
 | 29 特征 | 论文 §IV-C | `features.py` 逐项实现 | cell/轴向 CDF 用 ECDF（`P(X≤x)=rank/n`）；轴向「mean/max」按论文压缩表述的忠实解读实现 |
-| 预测器 LR+RF | sklearn | `LogisticRisk`+`RandomForestRisk`（stdlib，Gini 树 + GD） | Combined=两者平均保留；不声称与 sklearn/scikit-learn 输出逐位一致 |
+| 预测器 LR+RF | sklearn | `LogisticRisk`+`RandomForestRisk`（stdlib，Gini 树 + GD） | Combined=两者平均保留；**sklearn→stdlib 为有意 fidelity 降级、不回改**；不声称与 sklearn/scikit-learn 输出逐位一致 |
 | 无监督对齐 | 论文 §IV-D | `align.py` 分位数映射逐字实现 | 边界分位跟随 ECDF（min 映射到近 min 而非恰 min） |
 | 训练/评测数据 | 7 LLM × 3 benchmark × 16,735 程序 | `synthetic.py` 确定性合成（6 函数模板 × 正确/错误） | 熵与 label 均为合成；无真实 LLM / 真实 benchmark |
 | 云端 LLM | GLM-5.3 | 无（仅 `endpoint="cloud"` 标记） | 不接真机、不付费 API |
