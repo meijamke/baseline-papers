@@ -34,7 +34,7 @@
 
 1. **「路由 + 拒答」的次序论文未逐字定义**：论文 §5.1 路由（accuracy vs routing rate）与 §4.2/Figure 3 拒答（TPR vs FPR）是两套独立曲线，未给出同一置信分上「先路由还是先拒答」的统一分支。实现用固定次序 `c>=route_threshold→local`、`c>=abstain_threshold→cloud`、否则 abstain，并要求 `0<=abstain_threshold<=route_threshold<=1`（`router.py:73-83`）。→ 属语义一致的合理选择且已声明，但非论文逐字复现，需标注。
 2. **合成语料「云恒正确」**：`make_synthetic_data` 里 `cloud_answer` 恒为正确（`synthetic.py:112`），故 `sweep_thresholds` 的「路由到云不降准确率」单调性（`test_sweep.py:29-42`）在真实云模型非恒正确时不成立。→ 风险：accuracy-routing rate 曲线形态在真实数据下会变。
-3. **「梯度 mask」是窄化复现**：论文 "Gradients from the incorrect answers ... are masked out"（§3.2）在真实 LM 里通常指**整个不正确样本的梯度/损失被 mask**；实现只 mask **answer 侧**参数梯度（`train.py:135-137`），query 侧共享权重仍被不正确样本更新。→ README 已声明，但这是对机制的窄化解释，接真实 LM 时需对齐 mask 粒度。
+3. **「梯度 mask」粒度（勘误）**：实现只 mask **answer 侧**参数梯度（`train.py:132-137`），query 侧共享权重仍被不正确样本更新。论文 §3.2 逐字为「Gradients from the **incorrect answers** … are masked out」+ 目的句「avoid increasing the probability of an **incorrect answer**」——两处都指向 **answer 侧**，实现与其**逐字一致**，**并非窄化**。论文 §3.2 与 §5.4（"masking gradients on samples with `<UN>` tokens"）措辞有张力，以更具体、更机制化的 §3.2 answer 侧为准。
 4. **置信分与正确率的对齐无理论保证**（note）：论文对 mask 设计只做经验验证；实现只有「easy 分高于 hard」的单调性单测（`test_train.py:38-42`），无「微调后 c 与 ŷ 正确率相关性」的端到端验收。→ 建议补该用例。
 5. **数值不可比**：置信分数值取自离线小模型（合成/哈希特征），不可与论文 Llama3-8B/Mistral-7B 报告数值比较（README 第六节）。
 
@@ -43,3 +43,7 @@
 - 接真实 `ConfidenceProvider`（`confidence.py:38`，返回 `<CN>`/`<UN>` 真实 logits/log-probs）即还原置信分精度，路由/训练代码不变。
 - 与论文数值对齐需接真实基座 LM 自生成答案 + 真实 LM 微调（`features.py:15`、`train.py:79` 接口已就位）。
 - 补「微调后置信分与正确率相关性」的经验验收用例，验证 mask 设计的下游收益假设。
+
+## 修复记录（勘误）
+
+- 2026-12-23：撤除 gap3 上一轮的「窄化复现 / 建议对齐 mask 粒度到整个样本」结论。据 `VERIFY.md` 汇总表 #4，论文 §3.2 逐字为「Gradients from the **incorrect answers** … are masked out」+「avoid increasing the probability of an **incorrect answer**」，两处均指向 **answer 侧**；实现 `train.py:132-137` 只 mask answer 侧梯度与其**逐字一致**，并非窄化。gap3 现改为「实现 answer 侧 mask 与论文 §3.2 逐字一致；§3.2 与 §5.4 措辞有张力，以 §3.2 的 answer 侧为准」。仅文档勘误，代码未改。
