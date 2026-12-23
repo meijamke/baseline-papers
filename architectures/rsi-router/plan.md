@@ -37,7 +37,7 @@
 ### 1.7 质量 / 成本 / 延迟口径（引原文）
 
 - **质量**：§3.1——*"We report task success rate (%) on all benchmarks except WebShop, where we use reward (0–1)."* ＝ 成功率（%）/ 奖励（0–1）。
-- **成本**：§3.1——*"Costs are reported in USD using the official DeepSeek-V4.1-Flash input and output prices. We estimate the corresponding small-model prices using a fixed 1:30 reference ratio informed by GPU-hour measurements on H200 … Costs include all test-time LLM calls and tokens, including subtask routing and skill context."* ＝ **纯货币 $/token**；大模型官方价 $0.30/M 输入、$1.20/M 输出（附录 C），小模型按 **1:30** 参考比 → $0.01/$0.04；**含路由与 skill 上下文 token**。
+- **成本**：§3.1——*"Costs are reported in USD using the official DeepSeek-V4.1-Flash input and output prices. We estimate the corresponding small-model prices using a fixed 1:30 reference ratio informed by GPU-hour measurements on H200 … Costs include all test-time LLM calls and tokens, including subtask routing and skill context."* ＝ **纯货币 $/token**；大模型具体单价——论文 notes §3.1 只给「官方输入/输出价」口径、未给具体美元数字（**无法溯源**，实现用占位价，代码 docstring 已诚实声明）；小模型按 **1:30** 固定参考比（附录 C 估算，非官方价）；**含路由与 skill 上下文 token**。
 - **延迟**：**论文未明确定义**（全文为「性能-成本」二元框架，无端到端延迟/TTFT/时间字眼）。延迟三选一 = **(C) 缺失·未定义**。
 
 > 帕累托维度 = **质量（成功率/reward）× 成本（USD）二维，无延迟维**；端边云映射：大模型≈云/边、小模型≈端，子任务级分工。基准：ALFWorld / ScienceWorld / WebShop / SWE-bench Verified / Terminal-Bench 2.0。

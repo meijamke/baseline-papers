@@ -16,7 +16,7 @@
 | 推理依前 3 步历史预测子任务（§3.1 K=3） | `models.py:28` `HISTORY_STEPS = 3`；`router.py:40` `history[-HISTORY_STEPS:]` | ✅ 一致 |
 | 小模型当路由器（§2 推理时） | `router.py:25-31` `SubtaskPredictor` 注入接口 | ✅ 一致（结构） |
 | 路由 = 预测子任务→选模型→拼 skill（§2.1） | `router.py:67-71` `predict → model_for → skill_for` | ✅ 一致 |
-| 未知子任务兜底到大模型 | `models.py:99-101` `model_for` 默认 `MODEL_LARGE` | ✅ 一致（安全默认） |
+| 未知子任务兜底到大模型 | `models.py:99-101` `model_for` 默认 `MODEL_LARGE` | 论文未规定=实现选择（代码侧安全兜底） |
 | Stage ④ 帕累托 + 被支配作负例（§2.1） | `evolution.py:189-204` `pareto_select` 返回（前沿, 负例）；`evolution.py:282-286` 负例入 `avoid` | ✅ 逐字一致 |
 | 演化轮数/候选数 G=6 / N=4（notes/§2.2） | `evolution.py:40-42` `N_CANDIDATES=4`、`N_ROUNDS=6` | ✅ 一致 |
 | 成本 = 纯货币 $/token，含路由 + skill 上下文（§3.1） | `cost.py:62-81` `route_cost_usd`（执行调用含 skill token + 小模型路由调用） | ✅ 逐字一致 |
@@ -41,9 +41,14 @@
 2. **子任务识别是无监督性降级**：论文 Stage ① 是 proposal agent 无监督地「定义 + 聚类」子任务再派生识别规则，且第 2 轮起 retain/split/merge 更新；实现按**合成标签**分组、**不做跨轮修订**（`mining.py` 每一轮 `evolve_router` 里 `mine` 只在循环外调用一次，`evolution.py:249`）。→ 建议：追加「子任务 split/merge + 重放校验」的显式 hook 以贴近论文跨轮语义。风险：识别规则强依赖于目录关键词（`synthetic.py:38`），接真实轨迹时规则式挖掘不具备可迁移性。
 3. **skill 的收益是显式合成参数**（`evolution.py:146/159` `boost=SKILL_BOOST=0.05`）：论文的 skill 带来**经验性**质量提升、且只影响被指派子任务的执行；实现用固定 +0.05 成功概率模拟，且 `score_strategy`（`evolution.py:178-184`）对每个子任务都注入其（子任务,模型）skill。→ 风险：ablation（论文 §3.3「去掉 skill」）在本实现中只能近似模拟，无法复现论文「skill 在 SWE-bench/Terminal-Bench 上反而提升性能」的发现。
 4. **策略候选无真实多样性**（`evolution.py:101-113`）：全大/全小/贪心 + 贪心扰动是启发式，非论文「proposal agent 依据历史路由的指派/定义/训练+验证性能与成本探索替代指派」。→ 建议：若要贴近论文，替换为可注入 `CandidateProposer` 接口（接真实 LLM）。
-5. **成本单价是占位价**（`cost.py:25-26`）：`notes` 只给了「官方价 + 1:30」口径、未给具体美元数字，故 `$1.00/$2.00` 是文档化占位。→ 建议：bench 侧注入真实 DeepSeek-V4.1-Flash 官方价（$0.30/$1.20）并核对 1:30 后的小模型价（$0.01/$0.04）。
+5. **成本单价是占位价**（`cost.py:25-26`）：`notes` §3.1 只给了「官方价 + 1:30」口径、未给具体美元数字（$0.30/$1.20 无法溯源），故 `$1.00/$2.00` 是文档化占位，`cost.py:10-11` docstring 已诚实声明「笔记未给出具体美元单价」。→ 建议：**保留代码占位价 + 诚实声明**；如需与论文数值对齐，应先核实 DeepSeek-V4.1-Flash 官方价原文，再经 `Pricing`（`cost.py:36`）注入覆盖。
 
 ## 建议（本轮不改）
 
 - 接真实 `SubtaskPredictor`（`router.py:25` 接口已就位）与真实 `Pricing`（`cost.py:36`）即可还原推理与成本数值；演化侧需换 LLM 驱动的 proposer/miner/skill-generator（或注入真实轨迹 + 真实演化 agent）才能复现论文数值。
 - 本实现可作为 DeviceRouterBench 的**结构演示基线**（验证四阶段演化管线 + 质量×成本帕累托 + 可复现性），数值上与论文不可比。
+
+## 修复记录
+
+- **R12**（`plan.md:40` / 本文件 gap #5）：`$0.30/$1.20` 官方单价无法在 notes §3.1 逐字原文中溯源（论文只给「官方输入/输出价」口径、未给具体美元数字，且「附录 C」在 notes 指 1:30 估算而非大模型单价）。已改写为「无法溯源，保留代码占位价 + 诚实声明」，并同步 `notes/2609.34712-RSI-Router.md` 存疑项。
+- **R5**（符合项表）：未知子任务兜底到大模型由「✅ 一致（安全默认）」更正为「论文未规定=实现选择（代码侧安全兜底）」——论文无此明文，属代码侧安全兜底。
