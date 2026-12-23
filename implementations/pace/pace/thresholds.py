@@ -57,7 +57,7 @@ class _Window:
         The window is split into ``rate_bin_s``-second bins; each bin's arrival
         rate is its count divided by the bin's length, and ``F_w`` is the
         population std of those per-bin rates over their mean.  Under a constant
-        arrival rate the per-bin rates coincide (``F_w == 0``); a within-window
+        arrival rate the per-bin rates coincide (``F_w ≈ 0``); a within-window
         rate change spreads the bins apart (``F_w`` grows).  The paper's
         ``trailing-window rate CV`` (§IV-F) refers to this rate dispersion, not
         the inter-arrival-gap CV.
