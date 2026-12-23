@@ -73,3 +73,7 @@ Mermaid 图与依赖方向（`risk→models`、`bellman→features`、`dual→ce
 4. **延迟缺失**（论文未定义，非 gap）：代码不建模延迟（`cost.py` 注释、README），与本组口径一致。
 
 **建议**（本轮不改）：① 如需数值对齐，回填 logistic CV；② 真实校准用 DeviceRouterBench 缓存替换 `make_calibration`。BABR 所需输入（置信特征+正确性标签）均可离线缓存计算，**无需 hidden states/logprob 降级伪造**，故 fidelity 最高。
+
+## 4. 修复记录
+
+- **B1 回填**（据 `VERIFY.md` B1 终核结论）：将人工 deferral 成本倍率集合 `m` 由简写 `{0.1,…,10}` 回填为论文 Supplementary §S3.2 的 8 个离散值 `{0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 10}`。改动位置：`plan.md:40`、`notes/2612.02027-BABR.md:6`。

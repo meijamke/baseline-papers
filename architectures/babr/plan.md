@@ -37,7 +37,7 @@
 ### 1.7 质量 / 成本 / 延迟口径（引原文）
 
 - **质量**：正确性（exact match）——*"Correctness is defined by exact option-letter match on MMLU and normalized exact match on HotpotQA"*；约束口径 = selective risk（自动化答案的条件错误率）+ automation coverage（自动化比例）。
-- **成本**：**轨迹成本**（A10 等值 GPU-seconds）——*"the cumulative trajectory cost incurred before the system produces a final automated response or defers the query to a human reviewer"*。本地模型=4-bit 量化 A10 的 aggregate GPU-hours；GPT-5.4 token 费用按 `r_A10=$0.203/A10 GPU-hour` 换算成 GPU-seconds；`h = m·c_GPT`，`m∈{0.1,…,10}`（部署场景参数，非声称的普适人工成本）。
+- **成本**：**轨迹成本**（A10 等值 GPU-seconds）——*"the cumulative trajectory cost incurred before the system produces a final automated response or defers the query to a human reviewer"*。本地模型=4-bit 量化 A10 的 aggregate GPU-hours；GPT-5.4 token 费用按 `r_A10=$0.203/A10 GPU-hour` 换算成 GPU-seconds；`h = m·c_GPT`，`m ∈ {0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 10}`（部署场景参数，非声称的普适人工成本）。
 - **延迟**：**未定义**——latency 仅 intro 一句（*"models differ markedly in capability, latency, and cost"*），不进成本/约束/目标。
 
 > 帕累托维度 = certified cost-coverage 前沿（轨迹成本 vs 自动化覆盖率），质量作为约束（risk ≤ α）而非自由轴。拓扑：本地（A10 4-bit Llama-3.2-3B/Qwen3-14B/Llama-3.3-70B）+ 云（GPT-5.4）+ 人工 deferral。
