@@ -3,9 +3,9 @@
 Notation from the paper (``q`` = response quality, ``S`` = small model,
 ``L`` = large model, ``x`` = query):
 
-* deterministic (Eq. 1): ``y_i^det = 1[q(S(x_i)) >= q(L(x_i))]``
-* probabilistic (Eq. 2): ``y_i^prob = E[1[q(S(x_i)) >= q(L(x_i))]]``
-* data transformation (Eq. 3): ``y_i^trans(t) = Pr[q(S(x_i)) > q(L(x_i)) - t]``,
+* deterministic (unnumbered inline): ``y_i^det = 1[q(S(x_i)) >= q(L(x_i))]``
+* probabilistic (unnumbered inline): ``y_i^prob = E[1[q(S(x_i)) >= q(L(x_i))]]``
+* data transformation (unnumbered inline): ``y_i^trans(t) = Pr[q(S(x_i)) > q(L(x_i)) - t]``,
   for ``t > 0``
 * threshold selection (Eq. 3 objective):
 
@@ -42,7 +42,7 @@ def deterministic_labels(
     small_quality: Sequence[Number],
     large_quality: Sequence[Number],
 ) -> list[float]:
-    """Eq. 1: ``1[q(S(x_i)) >= q(L(x_i))]`` using one sampled response each."""
+    """Deterministic label: ``1[q(S(x_i)) >= q(L(x_i))]`` using one sampled response each."""
     if len(small_quality) != len(large_quality):
         raise ValueError("small_quality and large_quality must have equal length")
     return [1.0 if s >= l else 0.0 for s, l in zip(small_quality, large_quality)]
@@ -72,7 +72,7 @@ def probabilistic_labels(
     small_quality: Sequence[Number] | Sequence[Sequence[Number]],
     large_quality: Sequence[Number] | Sequence[Sequence[Number]],
 ) -> list[float]:
-    """Eq. 2: sample-mean of ``1[q(S) >= q(L)]``, one probability per query."""
+    """Probabilistic label: sample-mean of ``1[q(S) >= q(L)]``, one probability per query."""
     return _mean_indicator(small_quality, large_quality, lambda s, l: s >= l)
 
 
@@ -81,7 +81,7 @@ def transformed_labels(
     large_quality: Sequence[Number] | Sequence[Sequence[Number]],
     t: float,
 ) -> list[float]:
-    """Eq. 3: sample-mean of ``1[q(S) > q(L) - t]`` for ``t > 0``."""
+    """Transformed label: sample-mean of ``1[q(S) > q(L) - t]`` for ``t > 0``."""
     if t <= 0:
         raise ValueError("t must be > 0")
     return _mean_indicator(small_quality, large_quality, lambda s, l: s > l - t)
