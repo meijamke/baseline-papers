@@ -10,6 +10,17 @@ from pace import (
     adaptive_thresholds,
     affine_normalize,
 )
+from pace.thresholds import _Window
+
+
+def _fill_window(gate: SteadyStateGate, idx: int, n: int = 60, lam: float = 0.5) -> None:
+    """Feed ``n`` evenly-spaced arrivals (1 per second) into window ``idx``.
+
+    Evenly-spaced arrivals keep every 10 s rate bin equal, so the constant-load
+    CV trigger is exactly 0 (the corrected ``F_w`` statistic).
+    """
+    for k in range(n):
+        gate.observe(idx * gate.window_s + k, lam)
 
 
 def test_affine_normalize():
@@ -68,24 +79,51 @@ def test_gate_cold_start_adaptive():
     assert SteadyStateGate().mode == "adaptive"
 
 
+def test_cv_rate_constant_is_zero():
+    # Constant arrival rate -> every bin has the same rate -> CV == 0.
+    w = _Window(0, 60.0)
+    w.arrivals = [float(i) for i in range(60)]  # 1 req/s over the window
+    assert w.cv_rate(10.0) == approx(0.0)
+
+
+def test_cv_rate_burst_exceeds_threshold():
+    # Same total count, but arrivals cluster (rate change within the window).
+    w = _Window(0, 60.0)
+    w.arrivals = [float(i) for i in range(0, 30, 2)] + [30.0 + float(i) for i in range(30)]
+    assert w.cv_rate(10.0) > 0.25
+
+
 def test_gate_pins_static_after_hold():
     gate = SteadyStateGate(hold=3)
-    gate.observe(0.0, 0.5); gate.observe(20.0, 0.5)     # window 0
-    gate.observe(60.0, 0.5); gate.observe(80.0, 0.5)    # window 1 (finalize w0)
-    gate.observe(120.0, 0.5); gate.observe(140.0, 0.5)  # window 2 (finalize w1)
-    gate.observe(180.0, 0.5); gate.observe(200.0, 0.5)  # window 3 (finalize w2)
+    _fill_window(gate, 0)
+    _fill_window(gate, 1)  # finalize w0
+    _fill_window(gate, 2)  # finalize w1
+    _fill_window(gate, 3)  # finalize w2 -> hold exhausted
     assert gate.mode == "static"
 
 
 def test_gate_rate_jump_reenters_adaptive():
     gate = SteadyStateGate(hold=2)
-    gate.observe(0.0, 0.5); gate.observe(20.0, 0.5)     # window 0
-    gate.observe(60.0, 0.5); gate.observe(80.0, 0.5)    # finalize w0 -> hold 1
-    gate.observe(120.0, 0.5); gate.observe(140.0, 0.5)  # finalize w1 -> hold 0 -> static
+    _fill_window(gate, 0)
+    _fill_window(gate, 1)  # finalize w0
+    _fill_window(gate, 2)  # finalize w1 -> static
     assert gate.mode == "static"
-    for j in range(20):
-        gate.observe(180.0 + j * 2.0, 0.5)              # burst in window 3
-    gate.observe(240.0, 0.5)                            # finalize w3 -> rate jump
+    for j in range(600):
+        gate.observe(180.0 + j * 0.1, 0.5)  # burst in window 3
+    gate.observe(240.0, 0.5)  # finalize w3 -> rate jump
+    assert gate.mode == "adaptive"
+
+
+def test_gate_cv_rate_trigger_reenters_adaptive():
+    # Window-level rate and load are unchanged, but the arrivals inside window 2
+    # cluster, so only the trailing-window rate CV trigger fires.
+    gate = SteadyStateGate(hold=1)
+    _fill_window(gate, 0)
+    _fill_window(gate, 1)  # finalize w0 -> static
+    assert gate.mode == "static"
+    for k in range(60):
+        gate.observe(120.0 + k * 0.2, 0.5)  # 60 arrivals packed into 12 s
+    gate.observe(180.0, 0.5)  # finalize w2 -> rate CV fires
     assert gate.mode == "adaptive"
 
 
