@@ -62,6 +62,7 @@ def run_demo(seed: int = 0) -> None:
             f"  {name:<14} -> {d.tier.value:<10}"
             f"  quality={d.signals.quality:.2f}"
             f"  latency={d.signals.latency_ms:.0f}ms"
+            f"  ttft={d.signals.ttft_ms:.0f}ms"
             f"  cost={d.signals.cost_usd:.4f}usd"
         )
 

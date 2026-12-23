@@ -27,7 +27,7 @@ Python、仅标准库、可测试复现**。它是 `DeviceRouterBench` 基线之
 
 | 论文/工单概念 | 本实现 | 说明 |
 |---|---|---|
-| 质量/延迟/成本信号 | `SignalsProvider.signals(tier, complexity_bin) -> TierSignals` | 可注入；默认 `DefaultSignals` |
+| 质量/总延迟/TTFT/成本信号 | `SignalsProvider.signals(tier, complexity_bin) -> TierSignals` | 可注入；默认 `DefaultSignals`（TTFT 默认占位） |
 | 热惩罚 | `ThermalPenaltyModel.penalty(tier, headroom_bin) -> float` | 可注入；默认 `DefaultThermalPenalty` |
 | 观测（热裕量 + 词数 + 多步） | `Observation(word_count, multi_step, thermal_headroom)` | 决定状态 |
 | 状态 | `state_index(headroom_bin, complexity_bin)` ∈ [0,14] | 5×3=15 |
@@ -47,7 +47,7 @@ router = HybridInferRouter(q)
 
 # 2) 推理时路由：观测 → 状态 → argmax Q → tier
 d = router.route(Observation(word_count=12, multi_step=False, thermal_headroom=4))
-print(d.tier, d.signals.quality, d.signals.latency_ms, d.signals.cost_usd)
+print(d.tier, d.signals.quality, d.signals.latency_ms, d.signals.ttft_ms, d.signals.cost_usd)
 ```
 
 ## 三、质量 / 成本 / 延迟口径（逐字引原文）
@@ -63,8 +63,11 @@ print(d.tier, d.signals.quality, d.signals.latency_ms, d.signals.cost_usd)
   实测单位 USD/query）」*。＝ **纯货币（USD/query）**，**不含延迟成分**（延迟独立轴）。
 - **延迟**（笔记原文）：*「每查询总延迟(ms) + TTFT；cloud 6303ms、edge 17991ms、
   on-device 28522ms、C7 19124ms；吞吐 token/s（on-device 冷 14–24、edge 18、
-  cloud 90–97）」*。＝ **A 独立轴**（总延迟 ms + TTFT，进奖励 `w_l·ℓ` 项；本实现只用
-  总延迟这一项，TTFT 未单独建模）。
+  cloud 90–97）」*。＝ **A 独立轴**（总延迟 ms + TTFT 两项）。本实现把两项**分开建模**：
+  总延迟进奖励 `w_l·ℓ` 项（`latency_ms`），TTFT 作为独立字段 `ttft_ms` 随信号在
+  路由/报告链路传递、**不并入奖励**（论文奖励式的 ℓ 未明言是否含 TTFT，本实现不替
+  论文补权重/组合方式）；TTFT 数值 notes 未给、无法二次核实，默认值与质量一样是
+  **文档化占位、非论文数值**。
 
 **帕累托维度**：质量(BERTScore-F1) × 延迟(ms) × 成本(USD/query) **三维齐全**，另多
 一条正交「热裕量/热惩罚」维度。端边云三层，与 edge-router 完全对齐；去掉成本轴可退化
@@ -76,7 +79,7 @@ print(d.tier, d.signals.quality, d.signals.latency_ms, d.signals.cost_usd)
 
 ```bash
 cd implementations/hybridinfer
-python -m pytest -q          # 46 个单测（契约级，离线确定性）
+python -m pytest -q          # 51 个单测（契约级，离线确定性）
 python -m hybridinfer        # 端到端 demo（合成转移 → Q-learning → 策略表 + b_local 消融）
 ```
 
@@ -117,7 +120,7 @@ bonus 后 on-device 完全消失（全 offload）。
 | 动作 | 3 tier | `Tier`（on-device/edge/cloud） | 与论文一致。 |
 | 奖励 | `w_q·q−w_l·ℓ−w_c·c−w_t·p+b_local·1[a=on-device]` | `compute_reward` 逐项实现 | 结构**逐字保留**；但权重 `w_q/w_l/w_c/w_t/b_local` 论文**未逐字给出**，本实现用文档化默认值。 |
 | 质量 q | 真实 BERTScore-F1 (roberta-large) | `DefaultSignals` 占位质量（0.94/0.86/0.82 …，按 cloud≥edge≥on-device 单调） | 笔记**未给逐 tier 质量数值**；占位值仅用于结构复现，接真实 BERTScore 只需替换 `SignalsProvider`。 |
-| 延迟 ℓ | 实测总延迟 ms + TTFT | `DefaultSignals`：6303/17991/28522 ms | 三档总延迟**引论文实测**；TTFT 未单独建模。 |
+| 延迟 ℓ | 实测总延迟 ms + TTFT | `DefaultSignals`：总延迟 6303/17991/28522 ms；TTFT 独立字段 `ttft_ms` 默认 0 | 三档总延迟**引论文实测**；TTFT 单独建模为 `ttft_ms`，但 notes **未给数值、无法二次核实**，默认 0 为文档化占位**非论文数值**（真实值经 `SignalsProvider` 注入）。 |
 | 成本 c | 实测 USD/query（cloud 0.0053±0.0005，on-device/edge 0） | `DefaultSignals`：0.0053/0.0/0.0 | **引论文实测**；奖励项 c 归一化公式论文**未逐字给出**，本实现用文档化参考值 `cost_ref_usd=0.0053` 缩放。 |
 | 热惩罚 p | 论文未逐字给出 p 表达式 | `DefaultThermalPenalty`：on-device 裕量越低惩罚越大、edge/cloud=0 | 文档化解释（on-device 本机产热），**非论文原文**。 |
 | 转移数据 | 真实部署轨迹（60 test prompt） | `make_synthetic_transitions`：128 条合成转移，行为策略=均匀随机，热漂移确定性 | 真实轨迹不可得（代码 404）；合成数据仅验证管线与可复现性。 |
@@ -153,6 +156,7 @@ implementations/hybridinfer/
     ├── test_models.py         # 契约单测
     ├── test_state.py          # 15 状态 / 阈值 30·70 / 双向映射
     ├── test_signals.py        # 奖励公式 / 热惩罚 / locality bonus / 默认信号
+    ├── test_ttft.py           # H17 回归：TTFT 单独建模 / 默认占位 / 可注入 / 不并入奖励
     ├── test_qlearning.py      # 表形状 / 更新公式 / 收敛 / 确定性
     ├── test_synthetic.py      # 128 转移 / 可复现 / 热漂移一致性
     ├── test_router.py         # argmax 路由 / 注入信号 / 批量
