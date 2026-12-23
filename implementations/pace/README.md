@@ -21,7 +21,7 @@ endpoint 列表（映射为 L0 语义缓存 / L1 检索 / L2 纯 LLM 三级）�
 | 式 (5) | TTFT EWMA `TTFT̂_n = TTFT̂_{n-1} + α(TTFT_n − TTFT̂_{n-1})`，`α=0.3`，冷启动 1.5 s | `load.py::LoadMonitor.observe_ttft` |
 | 式 (6) | 负载指数 `λ = clip(0.7·z(TTFT̂) + 0.3·z(r))`；TTFT 锚 [1,4]s、速率锚 [0,8]req/s | `load.py::LoadMonitor.load_index` |
 | 式 (7)/(8) | `θ = θ_hi − λ(θ_hi − θ_lo)`；cache∈[0.90,0.98]、direct∈[0.70,0.85] | `thresholds.py::adaptive_thresholds` |
-| §III-C 门控 | 稳态 kill switch：rate 突变 / 负载 CV>0.25 / \|Δλ\|>0.05，hold=10 窗，静态点 0.95/0.75 | `thresholds.py::SteadyStateGate` |
+| §III-C 门控 | 稳态 kill switch：rate 突变 / trailing-window rate CV>0.25 / \|Δλ\|>0.05，hold=10 窗，静态点 0.95/0.75 | `thresholds.py::SteadyStateGate` |
 | 式 (9) | filler 启动 `s = 1[P(inst) ≤ 0.7]`，`P(inst)` 为最近 N=32 次中即时路径占比，冷启动 0.3 | `filler.py::FillerController.launch` |
 | 式 (10) | 等待预算 `B = clip(0.8·TTFT̂ − t_elapsed, 0.2, 1.2)` | `filler.py::FillerController.budget` |
 | 式 (11) | 波动感知缓存准入：volatile→TTL_v=3600s（或 reject）、stable→LRU/LFU | `cache.py::SemanticCache` |
@@ -34,7 +34,7 @@ endpoint 列表（映射为 L0 语义缓存 / L1 检索 / L2 纯 LLM 三级）�
 
 ```bash
 cd implementations/pace
-python -m pytest            # 33 个单测
+python -m pytest            # 36 个单测
 python -m pace.cli          # 离线合成负载下的路由演示
 ```
 
@@ -75,7 +75,7 @@ endpoint 列表」，输出「选中 endpoint + filler 决策 + 预算」，与 
 
 此外，论文**未公开代码**（正文无 GitHub/代码 URL），本实现为论文复现；波动分类器
 `LexicalVolatilityClassifier` 是汽车销售领域的**一种**正则实例（`vol(q)→{stable,volatile}` 接口的默认实现），
-跨域需替换词典。稳态门控的「窗口内变异系数」按窗口内相邻到达间隔的 CV 计算（论文仅描述为 window CV，未给精确统计量）。
+跨域需替换词典。稳态门控的「窗口内变异系数」按窗口内分箱到达率序列的 CV 计算（§III-C 的 window CV，§IV-F 限定为 trailing-window **rate** CV；分箱粒度 `rate_bin_s=10s` 为实现选择，论文未给精确粒度）。
 
 **因此：本实现的数值（分数/层级/延迟秒数）只用于验证路由决策结构与可复现性，不得当作论文在 CarQA 等真实 benchmark 上的复现结论。**
 
