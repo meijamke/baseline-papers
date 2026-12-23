@@ -20,7 +20,7 @@
 | 延迟口径 | 四类（信号/端到端/吞吐/RTT），独立轴 | notes 一致 | ✅ |
 | 拓扑 | 边缘-云端两层、多模态（无设备层） | notes 一致 | ✅ |
 
-分层符合定稿模板；`plan.md`/`views.md` 明确标注「据论文，不是据实现代码」。论文「不提统一标量目标函数」已在 plan.md §1.6 诚实标注（不伪造目标函数）。
+分层符合定稿模板；`plan.md`/`views.md` 明确标注「据论文，不是据实现代码」。`plan.md` §1.6 已按论文 Eq.1 更正为「标量 gain 函数 G（吞吐导向的有效吞吐 req/s），非质量-成本-延迟效用；仍无货币成本轴」（见 §4 修复记录）。
 
 ## 2. 代码侧审视：code-4plus1.md（本轮补写）
 
@@ -61,3 +61,10 @@
 5. **成本轴缺位（论文本身缺失，非实现缺陷）**：路由决策不计算成本/延迟（`adapter.py:74-75` docstring），DeviceRouterBench 需成本轴时 Pro-Router 降级为「质量-延迟-吞吐」（README §五）。
 
 **建议**（本轮不改）：① 如需还原「两段渐进」，在 adapter 增加可选 pre-scorer 注入点（官方 `prorouter/prescorer`）；② 成本/延迟轴由 bench 侧用 `RouteResult.small_latency_s/large_latency_s` + token 计数回填；③ Ray+vllm+GPU 环境回填 serving/train 与真实 PGR。
+
+## 4. 修复记录（据 VERIFY.md 终核 P1/P3）
+
+> 上一轮 REVIEW §1 对「论文未给统一标量目标函数」的「诚实标注」背书，经 `VERIFY.md` 终核（P1）判为文档偏离论文，本记录撤销该背书并更正；P3 的 RTT 吞吐保留分档一并回填。
+
+1. **P1 目标函数（文档偏离论文，已更正）**：论文 §Problem Formulation 式(1) 实际给出标量 gain 函数 `G=ΣηL·L + ΣηS·S·s(a−λ(1−a))`（吞吐导向，单位为有效吞吐 req/s），非「质量-成本-延迟」效用式。`plan.md` §1.6 原「论文未给统一标量目标函数」已更正；本 REVIEW 原「诚实标注」背书撤销。「无货币成本轴」结论不变（VERIFY P2 仍成立，λ 为抽象错误罚、无 $ 单位）。
+2. **P3 RTT 吞吐保留分档（轻微偏离，已回填）**：`plan.md` 延迟口径与 `notes/2608.28726-Pro-Router.md:7` 原合并为「90–96%」，丢失 200ms 档上界；已回填分档——200ms 保留 90–95%、1000ms 保留 90–96%（论文原文 "keeps 90 to 95% of its un-delayed throughput at 200 ms and 90 to 96% even at 1000 ms across the three models"）。

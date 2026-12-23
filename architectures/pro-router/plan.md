@@ -31,13 +31,13 @@
 
 ### 1.6 目标函数
 
-论文**未给统一标量目标函数**。实际追求的是「质量回收 × 延迟/吞吐」的 trade-off：所谓 "accuracy-cost frontier" 实为 **PGR**（质量回收比例，见下），成本轴缺位（notes 存疑①）。
+论文 **Eq.1 给出标量 gain 函数 `G=ΣηL·L + ΣηS·S·s(a−λ(1−a))`**（吞吐导向的有效吞吐 req/s），**非质量-成本-延迟效用**，仍**无货币成本轴**。实际追求的是「质量回收 × 延迟/吞吐」的 trade-off：所谓 "accuracy-cost frontier" 实为 **PGR**（质量回收比例，见下），成本轴缺位（notes 存疑①）。
 
 ### 1.7 质量 / 成本 / 延迟口径（引原文）
 
 - **质量**：AUROC（路由信号区分好坏答案的能力）+ shipping accuracy + **PGR = (acc_pipeline − acc_small) / (acc_large − acc_small)**（质量回收比例）。小模型 Qwen2.5-VL-7B 等，云端 Qwen2.5-VL-72B；15 个 benchmark（文本/单图/多图）。
 - **成本**：**论文未定义货币成本（成本轴缺位）**——正文 "cost" 指计算开销/资源占用（设备容量 req/s、抢占 GPU 算力、侧模型大小）；"accuracy-cost frontier" 实为 PGR。
-- **延迟**：独立轴（A），四类——路由信号时延（verifier 2–3ms vs scorer 47–119ms）、端到端 serving 时延(ms)、端到端吞吐(req/s)、网络时延鲁棒性（RTT 0/200/1000ms 吞吐保留 90–96%）。
+- **延迟**：独立轴（A），四类——路由信号时延（verifier 2–3ms vs scorer 47–119ms）、端到端 serving 时延(ms)、端到端吞吐(req/s)、网络时延鲁棒性（RTT 0/200/1000ms 吞吐保留：200ms 90–95%、1000ms 90–96%）。
 
 > 帕累托维度 = **质量(AUROC/PGR) × 延迟 × 吞吐/资源**，**无货币成本轴**（降级为「质量-延迟-吞吐」）。拓扑：边缘-云端两层（无设备层），多模态。
 
