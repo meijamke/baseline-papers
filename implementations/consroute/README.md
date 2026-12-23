@@ -82,6 +82,7 @@ print(dec.tier, dec.endpoint.name, dec.consistency, dec.thresholds)
 |---|---|---|
 | DLM prefill 的 `[EOS]` 隐状态 `h_T` | 无真机/GPU | ① `HiddenStateRepresenter` 读 `Observation.representation` 提供 `h_T`（**可注入接口**，真机接上 DLM prefill 即用）；② `HashFeatureRepresenter` 用 query 词元的确定性哈希向量作**离线回退**——它**不是**隐状态，仅保证「无模型也能跑」 |
 | Qwen3-Reranker-4B 相似度 / DeepSeek-V3 judge 作一致性标签 | 无重排器/judge/付费 API | 监督标签经 `TrainingSample.consistency` **注入**（离线用 `simulator.generate_samples` 的合成标签） |
+| 轻量 MLP `f_θ`（"only 5M parameters"，§V-C1） | 无 5M 参数规模的训练/运行条件 | `MLPConsistencyPredictor(hidden_dim=16)`（`router.py:81`，≈百级参数）单隐层**离线替身**——结构复现，非 5M 规模（实现降级声明） |
 | 贝叶斯优化（在线增量 BO 更新） | 无在线环境 | 每簇在**离线拟合数据**上跑一次确定性 BO（RBF GP + EI），不实现在线增量更新 |
 | 成本轴换算成 $ | 论文本就用计算量口径 | 保持 `激活参数 × token`（非 $），换算到货币需外部 bench 提供价格，未做 |
 
@@ -90,12 +91,12 @@ print(dec.tier, dec.endpoint.name, dec.consistency, dec.thresholds)
 
 ---
 
-## 5. 论文未逐字给出、由本实现显式规定并声明的设计选择
+## 5. 由本实现显式规定并声明的设计选择（第 1 条为 τ1/τ2 符号约定对调）
 
-论文只给语义方向、未给逐字 `if` 分支（笔记「存疑」①），以下为本实现的选择：
+论文 Algorithm 1 Lines 6–11 已给逐字三分支（τ1>τ2）；除第 1 条符号约定对调外，其余论文未逐字给出，以下为本实现的选择：
 
-1. **τ1/τ2 分支方向**：`Ŝ ≥ τ2 → device`（最便宜），`τ1 ≤ Ŝ < τ2 → edge`，
-   `Ŝ < τ1 → cloud`（最强）。与「最便宜且预期一致」语义一致。
+1. **τ1/τ2 符号约定与论文对调**：论文用 τ1 作 device（DLM）门限、τ2 作 cloud（CLM）门限（τ1>τ2，分支 `Ŝ>τ1→DLM / Ŝ>τ2→ELM / else→CLM`）；本实现把 device 门限命名为 `tau2`、cloud 门限命名为 `tau1`（要求 `tau1 ≤ tau2`），即 `Ŝ ≥ τ2 → device`（最便宜），`τ1 ≤ Ŝ < τ2 → edge`，
+   `Ŝ < τ1 → cloud`（最强）。路由语义（高一致性→最便宜 tier）与论文一致，仅符号命名对调、边界由论文严格 `>` 改为 `>=`。
 2. **λ1/λ2/λ3**：论文未给数值；默认 `(1.0, 0.2, 0.2)`（`objective.DEFAULT_LAMBDAS`），可注入调参。
 3. **归一化**：延迟与成本分别线性映射到 device=0、cloud=1（对应论文
    `device=(0,0)、cloud=(100,100)`），参考 token 数取拟合集均值。

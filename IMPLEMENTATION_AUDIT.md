@@ -130,7 +130,7 @@
 
 | 论文成分 | 证据 | 判定 |
 |---|---|---|
-| MLP `f_θ` 预测一致性 `Ŝ(x)`（式(7)/(8)） | `predictor.py:38 MLPConsistencyPredictor`（MSE `fit:75`） | ✅ 一致 |
+| MLP `f_θ` 预测一致性 `Ŝ(x)`（式(7)/(8)） | `predictor.py:38 MLPConsistencyPredictor`（论文 Eq.8 = **MSE**；代码 `predictor.py:115` 实现为 **BCE**，偏离论文 Eq.8） | ⚠️ 偏离论文 Eq.8 |
 | K-means + elbow 定 K | `cluster.py:19 kmeans`、`cluster.py:82 elbow_k` | ✅ 一致 |
 | `U=λ1·Acc−λ2·Latency−λ3·Cost`（式(9)） | `objective.py:76 utility` | ✅ 一致 |
 | cost = 激活参数 × 生成 token | `objective.py:84 cost_of` | ✅ 一致 |
@@ -147,7 +147,7 @@
 ### gap / 偏差 / 风险
 
 1. **在线增量 BO 未实现**（论文式(10)）：实现只在离线 `fit` 时每簇跑一次 BO（`router.py:107`），README 第四节明言「不实现在线增量更新」。→ 这是相对论文最实质的缺失（分布漂移在线适应能力缺失）。
-2. **τ1/τ2 分支方向是隐式选择**（`objective.py:89-108`）：论文未给逐字 `if` 分支，实现用 `Ŝ≥τ2→device` 等语义一致的映射并声明（README 第五节第 1 条）。
+2. **τ1/τ2 符号约定与论文对调**（`objective.py:89-108`）：论文 Algorithm 1 给了确切约束 τ1>τ2 与逐字分支 `Ŝ>τ1→DLM / Ŝ>τ2→ELM / else→CLM`；代码把 device 门限命名为 `tau2`、cloud 门限命名为 `tau1`（要求 `tau1 ≤ tau2`），边界从论文严格 `>` 改为 `>=`（README 第五节第 1 条已声明）。
 3. **λ1/λ2/λ3 论文未给数值**，默认 `(1.0, 0.2, 0.2)`（`objective.py:28`）。
 4. **elbow 用 Kneedle 风格**（`cluster.py:82`）：论文只说「elbow 定 K」，实现选「到首尾连线距离最大」判肘（README 第五节第 4 条）。
 
