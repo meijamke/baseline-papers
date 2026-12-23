@@ -48,7 +48,7 @@ flowchart LR
 
 ### 关键设计决策与原因（引论文）
 
-1. **语义一致性而非标量质量差**（§IV-C1）：*"Mapping rich, structured text outputs to a single scalar inevitably discards fine-grained semantic information"*——标量质量差会漏掉「同高分但语义不一致」的情形（Fig.5 例证）。
+1. **语义一致性而非标量质量差**（§I Introduction）：*"Mapping rich, structured text outputs to a single scalar inevitably discards fine-grained semantic information"*——标量质量差会漏掉「同高分但语义不一致」的情形（Fig.5 例证）。
 2. **复用 DLM prefill 隐状态**（§IV-B）：避免额外 encoder 或外部 embedding API 的算力/通信开销，适配实时移动场景。
 3. **提示引导表示**（§V-C2）：固定指令引导 `h_T` 编码一致性信息，比无提示隐状态更准、比显式 CoT 路由更快。
 4. **聚类 + 贝叶斯优化阈值**（§IV-D）：单一全局阈值无法适配异质查询/任务敏感性/分布漂移，簇级阈值 + 在线增量 BO 跟踪变化。
