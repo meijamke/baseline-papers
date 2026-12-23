@@ -36,8 +36,14 @@ def test_observation_fields():
 
 
 def test_tier_signals_fields():
+    s = TierSignals(quality=0.8, latency_ms=28522.0, cost_usd=0.0, ttft_ms=1200.0)
+    assert (s.quality, s.latency_ms, s.cost_usd, s.ttft_ms) == (0.8, 28522.0, 0.0, 1200.0)
+
+
+def test_tier_signals_ttft_defaults_to_placeholder():
+    # H17：TTFT 字段单独建模；默认 0.0 是文档化占位（notes 未给数值，非论文数值）。
     s = TierSignals(quality=0.8, latency_ms=28522.0, cost_usd=0.0)
-    assert (s.quality, s.latency_ms, s.cost_usd) == (0.8, 28522.0, 0.0)
+    assert s.ttft_ms == 0.0
 
 
 def test_transition_fields():

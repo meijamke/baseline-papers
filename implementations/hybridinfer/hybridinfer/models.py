@@ -38,13 +38,17 @@ class TierSignals:
 
     - `quality`：质量，论文口径为 **BERTScore-F1 (roberta-large)**，取值 [0,1]，
       是「语义相似度而非准确率」。
-    - `latency_ms`：每查询**总延迟 (ms)**（论文另报 TTFT；本实现只用总延迟这一项）。
+    - `latency_ms`：每查询**总延迟 (ms)**（论文延迟口径「总延迟 + TTFT」两项中的第一项）。
+    - `ttft_ms`：每查询 **TTFT (ms)**（论文延迟口径中的第二项）。论文仅在 notes 转述
+      「总延迟(ms) + TTFT」两项，**未给 TTFT 数值、无法二次核实**；默认 0.0 是
+      文档化占位值，**非论文数值**，真实值须由调用方通过注入接口提供。
     - `cost_usd`：每查询货币成本 **USD/query**（on-device / edge 为 0.0）。
     """
 
     quality: float
     latency_ms: float
     cost_usd: float
+    ttft_ms: float = 0.0
 
 
 @dataclass(frozen=True)
